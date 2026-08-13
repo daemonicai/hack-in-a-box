@@ -20,9 +20,10 @@
 - [x] 2.5 Set `BASH_ENV` to the user's `.bashrc` and restructure `.bashrc` so Debian's stock body
       sits behind an interactive guard and appended installer lines run in both shell kinds
 - [x] 2.6 Verify: a tool installer appending to `.bashrc` is picked up by a non-interactive shell,
-      and interactive-only setup does not run in command shells — **confirmed by the Product Owner
-      2026-08-13** against a live `hackinabox-base` container: an appended `PATH` line resolved in a
-      later non-interactive `bash -c`, and `~/.bashrc.debian` held only Debian's stock body
+      and interactive-only setup does not run in command shells — **confirmed in full by the Product
+      Owner 2026-08-13** against a live container: the real `nvm` installer's append resolved in a
+      later non-interactive `bash -c`; `PS1` empty and `_completion_loader` absent, so Debian's stock
+      body does not leak into command shells; exit status clean under `bash -c` and `bash -ec`
 
 ## 3. Start-time bootstrap
 

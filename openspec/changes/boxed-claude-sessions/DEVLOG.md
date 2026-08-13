@@ -1631,3 +1631,31 @@ the image.
 Section 2's code is complete and its runtime behaviour is confirmed on the real target. The image
 does the thing the whole change exists to make possible: a session can install a toolchain and the
 box's tool shells will find it.
+
+**[architect]** Supervisor's six additional `2.6` checks all run by the Product Owner, all passing.
+**`2.6` ticked, in full this time. Section 2 is closed.**
+
+- **B — 2.6's actual second half**, which my original handover omitted: `PS1` empty and
+  `_completion_loader` absent in a command shell. Debian's stock body does not leak out from behind
+  the interactive guard. The task's literal wording is now verified rather than reasoned about.
+- **C** — the *real* `nvm` installer, not my simulated append: installs and resolves.
+- **D** — `bash -c 'true'` → 0 and `bash -ec 'echo E-OK'` → `E-OK`. `.bashrc` is now sourced by every
+  non-interactive bash via `BASH_ENV`, so a trailing conditional in it could have poisoned every
+  command's exit status. It does not.
+- **F** — re-ran the bootstrap against the live volume *after* `nvm` had appended: checksums
+  unchanged, `nvm` still resolving.
+
+**What F does and does not settle, precisely.** It proves the presence-only guard is a correct no-op
+on the **happy path** — an already-restructured box with tool lines appended is not damaged by a
+re-run, which is the case §3 will hit on virtually every start. It does **not** touch the supervisor's
+finding `3a`, which is about the **interrupted** path: `image/bootstrap.sh:66`'s `cp` and `:71`'s
+`cat >` are not atomic against a persisted volume, so a container killed between them leaves
+`.bashrc.debian` present and `.bashrc` stock-or-truncated, after which the guard skips forever and
+the box is permanently and silently without `BASH_ENV` coverage. No amount of happy-path testing
+reaches that. §3 still needs the marker-based guard and the `tmp` + `mv -f` write.
+
+Being explicit about the limit because the opposite mistake — reading a green happy-path result as
+covering the failure path — is the mistake this change has now made twice at the gate layer.
+
+**Section 2 closed.** Supervisor `Approve` on `2.1–2.5`; `2.6` confirmed by the Product Owner.
+Blocks landed: `8ca1a5a` (code), `ee9616c` + this commit (verification record).
