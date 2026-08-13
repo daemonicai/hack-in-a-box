@@ -1,0 +1,2 @@
+Keeps image/ tracked in git before 2.1 adds a Dockerfile — Git does not track
+empty directories. Delete this file when image/Dockerfile lands.

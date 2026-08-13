@@ -1,12 +1,12 @@
 ## 1. Repository and gate surface
 
-- [ ] 1.1 Create the repository layout: `hackinabox` (entry script), `lib/`, `image/`, `test/`
-- [ ] 1.2 Write the root `Makefile` with `build`, `test`, `format`, `lint`, `validate` targets, each
+- [x] 1.1 Create the repository layout: `hackinabox` (entry script), `lib/`, `image/`, `test/`
+- [x] 1.2 Write the root `Makefile` with `build`, `test`, `format`, `lint`, `validate` targets, each
       printing `LABEL_EXIT:<n>` and exiting with it
-- [ ] 1.3 Add a non-gate `make image` target that builds the base image (needs a live Docker daemon,
+- [x] 1.3 Add a non-gate `make image` target that builds the base image (needs a live Docker daemon,
       so it must not be wired into any gate)
-- [ ] 1.4 Add a `bats` harness under `test/` with one passing smoke test, so `make test` is real
-- [ ] 1.5 Verify all five gates run non-interactively and exit non-zero on failure
+- [x] 1.4 Add a `bats` harness under `test/` with one passing smoke test, so `make test` is real
+- [x] 1.5 Verify all five gates run non-interactively and exit non-zero on failure
 
 ## 2. Base image
 
