@@ -19,8 +19,10 @@
       suppress the "configuration file not found / a backup file exists" warning at every start
 - [x] 2.5 Set `BASH_ENV` to the user's `.bashrc` and restructure `.bashrc` so Debian's stock body
       sits behind an interactive guard and appended installer lines run in both shell kinds
-- [ ] 2.6 Verify: a tool installer appending to `.bashrc` is picked up by a non-interactive shell,
-      and interactive-only setup does not run in command shells
+- [x] 2.6 Verify: a tool installer appending to `.bashrc` is picked up by a non-interactive shell,
+      and interactive-only setup does not run in command shells — **confirmed by the Product Owner
+      2026-08-13** against a live `hackinabox-base` container: an appended `PATH` line resolved in a
+      later non-interactive `bash -c`, and `~/.bashrc.debian` held only Debian's stock body
 
 ## 3. Start-time bootstrap
 
