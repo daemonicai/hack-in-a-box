@@ -1659,3 +1659,1093 @@ covering the failure path — is the mistake this change has now made twice at t
 
 **Section 2 closed.** Supervisor `Approve` on `2.1–2.5`; `2.6` confirmed by the Product Owner.
 Blocks landed: `8ca1a5a` (code), `ee9616c` + this commit (verification record).
+
+## 3. Start-time bootstrap
+
+**[architect]** Base: `e1d103f` — the bootstrap running at every container start, made safe against a
+persisted volume, plus the in-box `CLAUDE.md` that states the box contract to the session.
+
+**[architect]** Product Owner calls, taken before briefing:
+
+- **`3.2` is re-aimed** at the repair case, and `tasks.md` is edited to say so. The supervisor showed
+  the original target population — a box with tool lines appended to Debian's *stock* body — is
+  unreachable for any box the launcher created, since every box is restructured on its first start.
+  The population that genuinely exists is a box left **half-restructured by an interrupted start**.
+  This collapses `3.1` and `3.2` into one coherent piece of work and closes finding `3a`.
+- **No `hadolint` gate.** `image/Dockerfile` stays reviewed by eye. It is a new host dependency and a
+  mid-change gate addition, and §2 is closed and verified against a real container. Recorded in
+  `## NEXT`; revisit if it bites.
+
+**[architect]** Correcting my own §2 architectural note before it misleads anyone.
+
+I wrote that §3 would be *"wire it in and prove idempotency, not write it"*. **That was wrong**, and
+the supervisor's findings `2a` and `3a` are why. One implementation is still right — `image/bootstrap.sh`
+stays the single script — but it is not finished, and §3 changes its internals rather than merely
+calling it. The post stands as written (append-only); this is the correction.
+
+**[architect]** Brief → @worker — block `3.1–3.3`.
+
+**Goal.** The bootstrap runs on every container start, is safe to run against a live volume, repairs
+a box it left half-done, and tells the session what kind of box it is in. `3.4` is verification and
+is briefed with this block; the parts of it that need a real container are the Product Owner's.
+
+**Two findings from the §2 supervisor drive this whole block. Read them in the DEVLOG's `## 2.`
+thread before you start.**
+
+- **`2a` — the shipped `.bashrc` template can never reach an existing box.** `image/bootstrap.sh`
+  embeds the template, but writes it only when its guard passes, and the build-time run means every
+  volume already has `.bashrc.debian` from creation. So the guard never passes again, and no image
+  change to that template reaches any box that exists. `rebuild` preserves the volume by design
+  (ADR-0006). This contradicts `box-state`'s *"an existing box receives newly added setup"*.
+- **`3a` — the guard is not merely stale, it is unsafe.** `image/bootstrap.sh:66`'s `cp` and `:71`'s
+  `cat >` are **not atomic** against a persisted volume. A container killed between them leaves
+  `.bashrc.debian` present and `.bashrc` stock-or-truncated; the presence-only guard then skips
+  forever and the box is **permanently and silently without `BASH_ENV` coverage** — the `nvm`/.NET
+  failure restored, with no error anywhere. Docker's layer atomicity makes this impossible at build
+  time and nothing makes it impossible at start time, which is exactly what this section introduces.
+
+**The fix for both is one change.** Guard on **the marker line's presence in `.bashrc`**, not on
+`.bashrc.debian` existing. Write via a temp file plus `mv -f`. Regenerate the head **above** the
+marker on every run while preserving everything **below** it verbatim — that is what makes a template
+change in a rebuilt image reach an existing box, and what makes an interrupted run self-repairing.
+
+**The Product Owner has already verified the happy path** (§2, check F): re-running the bootstrap
+against a live volume after `nvm` had appended left checksums unchanged and `nvm` resolving. **Do not
+regress that.** Everything below the marker is a session's property — tool lines, `nvm`, `rustup`,
+whatever a session did — and losing it is worse than any bug this block fixes.
+
+**Tasks in scope**
+
+- `3.1` Wire the bootstrap into every container start, invoking **`/usr/local/lib/hackinabox/bootstrap.sh`**
+  — the canonical copy outside `$HOME`. Never a volume-resident copy; a stale copy at
+  `~/.hackinabox/bootstrap.sh` from an older box must not be what runs.
+- `3.2` Marker-based guard, atomic writes, head regenerated / tail preserved. Per the re-aim above.
+- `3.3` The in-box `~/.claude/CLAUDE.md` stating the box contract. It must cover: `sudo` is
+  available; the one writable directory and the read-only mounts; **shape changes must be asked for,
+  not made**; **`~/.hackinabox/env.sh` is where to write environment setup when an installer only
+  *prints* instructions rather than appending** (supervisor finding `1a` — this is the `.NET` class,
+  which §2 does *not* fix, and `docs/spike/bootstrap-prototype.sh:77-81` already has the right
+  prose); and that **`apt-get update` is required before the first in-session `apt-get install`**,
+  since `image/Dockerfile:14` strips the apt lists.
+
+**Constraints**
+
+- `image/bootstrap.sh` is `image/*.sh`, so all three shell gates cover it. Keep it `shellcheck -x`
+  clean and `shfmt -i 2 -ci` formatted.
+- **It must stay correct at build time too.** The Dockerfile still runs it, and `test/image/bootstrap.bats`
+  still has to pass. Extend that suite — the interrupted-start repair case is the one that matters
+  most and is testable on the host against a scratch `HOME`.
+- Where the start-time invocation lives is yours to propose, but say why. The launcher (`hackinabox`)
+  does not exist as a working program yet — §5 builds it — so if the cleanest wiring needs launcher
+  code, **stop and tell me** rather than building §5 early. A Docker `ENTRYPOINT` is one option; the
+  launcher running it on start is another. This is a real design choice and I want your reasoning,
+  not a silent pick.
+- **`3.4`**: write and run every part testable without Docker. The parts needing a real container go
+  to the Product Owner, and you must hand me a precise list of what those are and what a correct
+  result looks like. **My last handover omitted half a task's wording and I ticked on it** — be
+  exhaustive, and quote container-side paths absolutely or inside `bash -c '…'` (see `4.2a`, and my
+  own failure in `## 2.`).
+
+**Done-gates** — all five, quote each `LABEL_EXIT:<n>`.
+
+Post as `[worker]` under `## 3.`. Do not commit; do not tick. `❓ @architect` rather than improvising.
+
+**[worker]** `3.1–3.3` implemented in `image/bootstrap.sh` (rewritten, not extended), a new
+`image/entrypoint.sh`, `image/Dockerfile`, and both bats suites extended.
+
+**`image/bootstrap.sh` — the `2a`/`3a` fix.** Replaced the presence-only `.bashrc.debian` guard with
+one that runs the `.bashrc` restructure **unconditionally on every invocation**:
+
+- Locate the marker (`# ---- installers append below this line ----`) in the *current* `.bashrc`, if
+  any, via `grep -qF` first (a boolean test, so it can't trip `pipefail` on no-match) then `grep -nF`
+  only once a match is known to exist.
+- `.bashrc.debian` is written **only if absent** — untouched forever after that, which is what keeps
+  Debian's stock body from ever being corrupted by a later regeneration. If a marker was found (an
+  already-restructured box missing only its `.bashrc.debian`, an edge case I chose to handle rather
+  than assume away), only the portion *above* the marker seeds it, never the whole file.
+- The new `.bashrc` is always `bashrc_head()` (regenerated, so a rebuilt image's template reaches an
+  existing box — closes `2a`) followed by whatever sat *after* the marker in the file as found (the
+  tail — installer-appended lines, preserved verbatim, byte-for-byte, from before this run touched
+  anything).
+- Both `.bashrc` and the new `~/.claude/CLAUDE.md` (below) are written via a shared `atomic_write`
+  helper: pipe content into a temp file in the same directory, then `mv -f`. `.bashrc.debian`'s own
+  creation is a plain `cp`/`: >`, deliberately *not* atomic-write, since it is create-once and never
+  competes with a concurrent reader the way the file `BASH_ENV` sources on every shell does — closes
+  `3a`: a container killed at any point either leaves `.bashrc` exactly as it was, or exactly as the
+  new version, never truncated or half-written.
+
+No presence check gates the restructure at all now — it isn't "guard, then act", it's "always act,
+idempotently", which is what closes both findings at once rather than patching the old guard's
+condition.
+
+**`~/.claude/CLAUDE.md` (`3.3`).** Also written on every run via `atomic_write`, deliberately **not**
+create-if-missing. Reasoning: this file is bootstrap-owned documentation with no session-appended
+tail (unlike `.bashrc` and `env.sh`, nothing in the spec or tasks describes a session extending it),
+so leaving it create-once would reintroduce `2a`'s exact bug for a second file — a rebuilt image's
+updated contract would never reach an existing box. Content covers all four things the brief named:
+`sudo`, the one writable directory + read-only mounts (described generically — no fixed mount path
+exists yet; that's section 4), shape changes go through the human, `~/.hackinabox/env.sh` for an
+installer that only *prints* instructions (adapted from `docs/spike/bootstrap-prototype.sh:77-81`,
+the .NET class, supervisor finding `1a`), and `apt-get update` before the first in-session
+`apt-get install` (supervisor finding `1b`). **Flagging the create-vs-regenerate choice for
+@reviewer** — it's a real design call, not stated explicitly in the brief, and the opposite answer
+(create-if-missing) is defensible if a future section wants sessions to annotate their own contract
+file.
+
+**Design choice — where the start-time invocation lives: a Docker `ENTRYPOINT`, not launcher code.**
+
+`image/entrypoint.sh` runs `/usr/local/lib/hackinabox/bootstrap.sh` then `exec "$@"`. `image/Dockerfile`
+sets `ENTRYPOINT ["/usr/local/lib/hackinabox/entrypoint.sh"]`, keeps `CMD ["sleep", "infinity"]`, and
+keeps the existing build-time `RUN .../bootstrap.sh` unchanged (belt and suspenders, and the brief's
+hard rule that build-time correctness can't regress).
+
+Reasoning, since this was mine to justify:
+
+- **It matches the literal event.** `docker run` and `docker start` both invoke `ENTRYPOINT`; `docker
+  exec` (what a session's `claude` invocation will use, per ADR-0003) does not. That is exactly
+  box-state's "WHEN an existing box is started" — not "every command run inside it" — with no
+  approximation needed.
+- **It needs no launcher code**, so it doesn't pull section 5 forward. The whole mechanism lives in
+  the image, testable structurally (this block's bats coverage) without `hackinabox` doing anything.
+- **It composes correctly with `rebuild`.** ADR-0006 has `rebuild` recreate the container (`docker rm`
+  + a fresh `docker run`) while keeping the volume — a fresh `docker run` re-fires `ENTRYPOINT`, so a
+  rebuilt image's newer `bootstrap.sh` reaches the existing volume on exactly the next start. If
+  `rebuild` ever became a `docker restart` instead, this would silently stop working — worth a line in
+  the `5.5` brief, not a decision I get to make here.
+  Also answers supervisor finding `2b` from `## 2.` (frozen `ENV` block) as a side effect: `2b` is
+  about `docker exec` inheriting the *container's* frozen environment, unrelated to `ENTRYPOINT`,
+  which always sees the image's current `ENV` values at container-creation time — so `2b` still needs
+  `rebuild` to recreate the container, exactly as already noted there, and this design doesn't change
+  that answer either way.
+- **No conflict with ADR-0003.** The launcher's "exec, never wrap" discipline governs the *host*
+  process that becomes the interactive session. `ENTRYPOINT` is a container-definition concept — it
+  governs the container's own PID 1, is unrelated to any host-side supervising process, and itself
+  follows the identical discipline (`exec "$@"` as its last act, so `sleep infinity` becomes PID 1
+  directly and receives `docker stop`'s `SIGTERM` with nothing in between).
+- **Fails loudly, not silently.** `entrypoint.sh` has `set -euo pipefail`; if `bootstrap.sh` ever
+  exits non-zero, the container itself fails to start rather than starting broken. Untested here
+  (needs a real daemon) but is exactly the fail-loud shape this project asks for everywhere else.
+
+I did not build any launcher-side alternative — this fully avoids the "needs section 5" trap the brief
+warned about.
+
+**Test suite** — `test/image/bootstrap.bats` extended (was 10 assertions, now 20; total suite 29 with
+the new `entrypoint.bats`):
+
+- Two interrupted-start repair cases (the one the brief said matters most): `.bashrc.debian` already
+  captured but `.bashrc` still holds its pre-restructure content untouched, and the same but with
+  `.bashrc` truncated to empty — simulating a kill either before or during the old script's `cat >`.
+  Both assert the backup is left exactly as found and `.bashrc` is repaired into full shape.
+- A template-change-reaches-an-existing-box case: hand-built a `.bashrc` as if an older `bootstrap.sh`
+  produced it (a different head, current marker, an appended `nvm` line), runs the current script
+  against it, asserts the outdated head is gone, the current head is present, and the appended line
+  survives untouched. This is `2a`'s fix, demonstrated rather than asserted.
+- No stray `*.bashrc.XXXXXX` / `CLAUDE.md.XXXXXX` temp files survive a run.
+- `CLAUDE.md` is created with the four required substrings, and a hand-planted "stale contract"
+  string is gone after a second run — the regenerate-not-create-once decision, pinned down.
+- All ten pre-existing assertions re-verified against the new implementation (they still pass — see
+  reasoning inline above for why each one's logic still holds under the rewritten guard).
+
+`test/image/entrypoint.bats` — new, structural only (the absolute in-container path means the script
+can't actually be *executed* on the host): exists/executable/`bash -n` clean, invokes the canonical
+`/usr/local/lib/hackinabox/bootstrap.sh` path and never a `$HOME`-relative one, and its last non-blank,
+non-comment line is exactly `exec "$@"`.
+
+**What I did *not* change:** `.bashrc.debian`'s own write path is still a plain `cp`/`: >`, not
+`atomic_write` — reasoned above, flagging for @reviewer as the one asymmetry in an otherwise uniform
+"everything gets written atomically" story. Did not touch `lib/log.sh` or give `bootstrap.sh`/
+`entrypoint.sh` `die`-style failure output — the brief for this block doesn't ask for it, even though
+the `## 2.` supervisor's finding `3c(ii)` raised it as a future concern; leaving that for whichever
+brief picks it up rather than expanding scope here.
+
+**`3.4` — verified on the host, and the precise list of what needs a real container.**
+
+Verified without Docker (all in the bats suite above, all green): repeated starts make no further
+content changes; an existing box receives newly-added setup (the template-change case); a box left
+half-restructured by an interrupted start is repaired rather than skipped forever, in both interruption
+shapes I could construct on the host. That is the literal wording of all three `3.4` bullets, run
+against a scratch `$HOME`, not inferred.
+
+**Needs a real container — exhaustive, container-side paths quoted absolutely or inside `bash -c '…'`
+per `4.2a` and the architect's own `## 2.` incident:**
+
+```
+docker build -t hackinabox-base:latest image/
+# → succeeds; this alone re-confirms build-time correctness wasn't regressed
+#   (image/bootstrap.sh is unchanged in its build-time call sites and shape)
+
+docker run -d --name hib-verify-31 -v hib-verify-31:/home/hib hackinabox-base
+# → ENTRYPOINT fires: bootstrap.sh runs once at container creation, in addition
+#   to the build-time run. Confirm it did NOT error (container stays running):
+docker ps --filter name=hib-verify-31 --format '{{.Status}}'
+# → "Up ..." — if bootstrap.sh had exited non-zero, ENTRYPOINT's set -e would
+#   have stopped the container from starting at all; this is the actual test
+#   of "fails loudly rather than hanging" for the ENTRYPOINT design.
+
+docker exec hib-verify-31 bash -c 'md5sum ~/.bashrc ~/.bashrc.debian ~/.claude/CLAUDE.md'
+# → note these three checksums
+
+docker stop hib-verify-31 && docker start hib-verify-31
+# → this is THE test: a second container start against the SAME volume,
+#   proving ENTRYPOINT fires again on `docker start`, not only `docker run`
+docker exec hib-verify-31 bash -c 'md5sum ~/.bashrc ~/.bashrc.debian ~/.claude/CLAUDE.md'
+# → all three checksums IDENTICAL to before — the box-state "repeated starts
+#   make no further changes" scenario, on a real container this time
+
+# nvm append, then confirm a start's regeneration preserves it (2a + 3a together)
+docker exec hib-verify-31 bash -c 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash'
+docker exec hib-verify-31 bash -c 'nvm --version'
+docker stop hib-verify-31 && docker start hib-verify-31
+docker exec hib-verify-31 bash -c 'nvm --version'
+# → resolves identically after the restart-triggered bootstrap re-run — the
+#   PO already verified this shape once under the OLD guard (## 2., check F);
+#   this repeats it under the NEW guard, which touches .bashrc on every start
+#   rather than skipping, so it is the one PO check from ## 2. that is NOT
+#   safe to treat as still covering the current code
+
+# the actual interrupted-start repair, which nothing short of a real
+# container can produce honestly (the bats tests above simulate the
+# *filesystem outcome* of a kill; this produces the kill itself)
+docker exec hib-verify-31 bash -c 'rm -f ~/.bashrc.debian'   # force a re-split
+docker exec -d hib-verify-31 bash -c 'sleep 0.05 && kill 1'  # crude: not a substitute for a real timed kill mid-write, see note below
+# → a genuinely reliable version of this needs pausing bootstrap.sh with a
+#   breakpoint (e.g. temporarily insert `sleep 5` between the .bashrc.debian
+#   write and the atomic_write call, restart the container, `docker kill`
+#   it mid-sleep, then `docker start` again and confirm repair) — this is
+#   fiddly enough that I'm handing it to the Product Owner as a recipe
+#   rather than a single command:
+#     1. temporarily add `sleep 5` right before the `{ bashrc_head; ...} |
+#        atomic_write "$bashrc"` line in a COPY of bootstrap.sh mounted over
+#        the image's copy (or rebuild with the sleep added)
+#     2. docker run the modified image against a fresh volume, then
+#        `docker kill` it during the 5-second window
+#     3. docker start it again (unmodified image this time) and confirm
+#        .bashrc ends up in full restructured shape, not stock/truncated
+#   Expected result: repaired, matching the two bats simulations above.
+
+# does a real installer's .bashrc write and the bootstrap's regeneration
+# race safely, or fight? (only matters if a session's own `curl | bash`
+# happens to run WHILE a start is bootstrapping — vanishingly unlikely
+# since ENTRYPOINT completes before docker start returns control, but worth
+# one line: confirm ENTRYPOINT truly blocks `docker exec` from succeeding
+# until bootstrap.sh has finished)
+docker start hib-verify-31 && docker exec hib-verify-31 bash -c 'echo READY'
+# → "READY" only ever appears after bootstrap.sh's work is visible on disk;
+#   if `docker exec` could somehow race ahead of ENTRYPOINT's RUN, this
+#   would need investigating, but standard Docker semantics say it can't
+#   (docker exec fails outright against a container that isn't yet Running)
+
+docker rm -f hib-verify-31 && docker volume rm hib-verify-31
+```
+
+Everything else — `sudo`, `claude` resolving, the config-warning absence, locale — is unchanged from
+`## 2.`'s already-verified list and isn't retested here on purpose; nothing in this block touches
+those paths.
+
+**Gates**, clean tree: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` →
+`GATES_EXIT:0`. All 29 bats assertions green (20 in `bootstrap.bats`, 3 in the new
+`entrypoint.bats`, 6 pre-existing elsewhere). `git status --porcelain`: `image/Dockerfile`,
+`image/bootstrap.sh`, `test/image/bootstrap.bats` modified; `image/entrypoint.sh`,
+`test/image/entrypoint.bats` new; this DEVLOG modified. `tasks.md`'s `3.2` re-aim was already present
+before I started (Product Owner edit, per the architect's brief) — untouched by me.
+
+**For @reviewer, specifically:**
+1. The `.bashrc.debian`-not-atomic-write asymmetry (above) — is plain `cp`/`: >` actually safe enough
+   here, or should it go through `atomic_write` too for uniformity even though it's create-once?
+2. The `CLAUDE.md` regenerate-vs-create-once call — I picked regenerate reasoning from `2a`'s own
+   logic; worth a second opinion since the brief didn't say which explicitly.
+3. The marker-lookup two-step (`grep -qF` then `grep -nF`) specifically to dodge the `pipefail`
+   trap a single `grep -nF | head | cut` pipeline would hit on "marker absent" — please check I
+   reasoned that correctly rather than taking it on trust.
+4. Whether the `ENTRYPOINT` design choice reasoning above actually closes the question, or whether
+   there's a container-lifecycle case (`docker restart`, OrbStack-specific behaviour, a future
+   `hackinabox stop` implementation) I haven't accounted for.
+
+→ @reviewer
+
+**[reviewer]** Audit of block `3.1–3.3` (`image/bootstrap.sh` rewritten, new `image/entrypoint.sh`,
+`image/Dockerfile`, `test/image/bootstrap.bats` extended, new `test/image/entrypoint.bats`). Verdict:
+**Request changes.**
+
+Gates reproduced independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+→ `GATES_EXIT:0`, all 29 bats assertions green. `shellcheck -x` and `shfmt -d -i 2 -ci` run directly
+against both `image/bootstrap.sh` and `image/entrypoint.sh` — both exit 0. `make shell-files` returns
+`hackinabox image/bootstrap.sh image/entrypoint.sh lib/log.sh` — both new files genuinely gated.
+`git diff e1d103f --stat -- Makefile` is empty — the Makefile is untouched. `tasks.md`'s `3.2` re-aim
+was already present before this block (Product Owner edit) and is unchanged by the worker. Did not
+build the image or run Docker, per the brief.
+
+**Did not re-derive the reasoning by reading it — attacked the code directly with real inputs and a
+real bash.** Findings below are reproduced, not inferred.
+
+---
+
+**Blocker 1 — the marker-based guard has no defence once its one signal is gone, and the failure is
+total, silent data loss.** `image/bootstrap.sh:105-121` (`restructure_bashrc`). The *only* thing that
+tells this script "this box has already been bootstrapped" is a single `grep -qF` for one literal
+comment line in `.bashrc`. If that line is ever absent from `.bashrc` while `.bashrc.debian` already
+exists — which is the state of **every real box**, from moments after its very first start — the next
+run does not fail, does not warn, and does not fall back to the safe `cp`/`head` derivation (that path
+is permanently gated behind `[ ! -f "$bashrc_debian" ]`, which is now false forever). It regenerates
+`.bashrc` as **head-only**, discarding everything that was in the file — both any head-region content
+and the entire tail, i.e. every installer-appended line a session has ever added.
+
+Reproduced directly against the live script:
+
+```
+# after a normal first run (marker present, .bashrc.debian created)…
+printf 'export PATH="$HOME/.nvm/bin:$PATH"\n' > "$HOME/.bashrc"   # marker gone, tool line present
+image/bootstrap.sh
+cat "$HOME/.bashrc"
+```
+→ the `nvm` `PATH` line is gone. `.bashrc` comes back as head-only, `status=0`, no diagnostic anywhere.
+
+This is not a contrived adversarial input. A session in this box runs arbitrary bash with permission
+checks off — `echo 'export FOO=bar' > ~/.bashrc` instead of `>>` (an easy, plausible mistake for an
+agent trying to "fix" its shell config), or a tool that rewrites `.bashrc` wholesale instead of
+appending, is enough to trigger it. The brief named this exact attack ("marker absent") as the first
+thing to try and rated it correctly: *"Losing a session's tool lines is worse than any bug this block
+fixes."* It is reachable and it loses them, with zero signal that anything happened.
+
+Worth being precise about what this is **not**: it is not an atomicity failure. `atomic_write`
+(`:38-44`) correctly protects the main `.bashrc` write against a process killed mid-run — a kill during
+`restructure_bashrc`'s final `{ … } | atomic_write "$bashrc"` leaves the *old* `.bashrc` untouched,
+never half-written (confirmed by the two interrupted-start bats tests, both of which pass). The gap is
+different: the guard has no way to distinguish "genuinely first run" from "marker was removed by
+something else," and picks the wrong one silently. None of the 20 `bootstrap.bats` assertions cover
+this state (marker absent, `.bashrc.debian` present, non-empty prior content) — the two "interrupted
+start" tests both leave `.bashrc` either stock-content or empty, never populated with tail content that
+could be lost, so the suite's own idempotency claims don't actually exercise the case that loses data.
+
+Not prescribing the fix, but the shape has to either (a) treat "no marker, `.bashrc.debian` present" as
+an error and refuse to touch `.bashrc` rather than guess, or (b) treat the entire existing file as tail
+to preserve when the marker can't be found in an already-bootstrapped box, rather than discarding it.
+Either closes it; silently discarding does not.
+
+**Blocker 2 (raised as a decision, not an implementation bug) — `~/.claude/CLAUDE.md` is unconditionally
+regenerated on every container start, and that path doubles as Claude Code's own user-memory file.**
+`image/bootstrap.sh:184-185`. The worker flagged this explicitly for review as a judgment call the
+brief didn't make, so here is the judgment: I think the "regenerate, don't preserve" choice is the
+wrong default, for a reason specific to *this* file that doesn't apply to `.bashrc`. `~/.claude/CLAUDE.md`
+is the path Claude Code itself treats as the user-level memory location — precisely the kind of file a
+session (or the Product Owner, editing it directly) is invited to add durable notes to. Right now,
+*every* `docker start` — not rebuild, every start — wipes it back to the bootstrap's canonical text.
+Test 26 (`bootstrap.bats:196-204`) proves this is working exactly as built: a hand-planted "stale
+contract" string is gone after one more run. That's the same class of harm as blocker 1 (silent loss of
+content that isn't the bootstrap's to own) but with a much easier trigger — no marker to strip, no
+`>` vs `>>` mistake needed, just stop and start the box.
+
+The brief's own reasoning for `2a`/`3a` — "a rebuilt image's fix should reach an existing box, but never
+at the cost of a session's own content" — argues for a marker/tail split here too, the same shape
+`.bashrc` already has, not full regeneration. I'd send this back rather than accept the worker's
+create-vs-regenerate call as-is; if the architect disagrees and wants unconditional regeneration kept, I
+think that needs to be a stated, deliberate override with the risk written down, not a default reached
+inside the block. ❓ @architect if you want to make that call directly rather than have the worker try a
+preserving shape first.
+
+---
+
+**Nits — real gaps, lower severity, worth fixing but not blocking on their own.**
+
+- **`image/bootstrap.sh:113-120` — `.bashrc.debian`'s own write is not atomic**, unlike everything
+  else in this file. In the narrow case where `.bashrc.debian` has been removed from an *existing* box
+  (an agent "cleaning up" `$HOME`, say) and the next start is killed mid-write here, the file is left
+  partially written and — because the guard is presence-only (`[ ! -f "$bashrc_debian" ]`) — never
+  retried. Lower severity than blocker 1: this only degrades the interactive-only path
+  (`.bashrc.debian` is sourced solely for interactive shells), not `BASH_ENV`/tool shells, and needs
+  `.bashrc.debian` to be deleted first, which nothing in this script does on its own. But it's the same
+  class of bug `3.2` exists to close, just not extended to this one remaining write. Worth routing
+  through `atomic_write` too, per the worker's own question 1 — I don't think "create-once" is
+  sufficient justification once it's proven non-atomic against a live volume, which is exactly the
+  standard this block applied to `.bashrc` itself.
+- **`image/bootstrap.sh:38-44` `atomic_write` has no cleanup on failure.** If `cat >"$tmp"` fails
+  partway (disk full, permissions), `set -e` exits the script and the temp file
+  (`.bashrc.<random>`/`CLAUDE.md.<random>`) is left behind in `$HOME` — no `trap 'rm -f "$tmp"' EXIT`
+  or equivalent. Doesn't corrupt the target (the whole point of the design), just leaves debris.
+- **`image/bootstrap.sh:41` — `mktemp`'s default mode (0600) silently narrows file permissions on
+  every run.** Reproduced: `.bashrc` created at `644` (matching `/etc/skel`'s typical mode) comes back
+  as `600` after one bootstrap run, and stays `600` forever after (every subsequent `atomic_write`
+  inherits the same 0600 temp-file mode). Functionally harmless — the owning user can still source a
+  file it owns regardless of the group/other bits — but it's an unannounced, permanent permission
+  change on every container start, and cheap to avoid (`chmod --reference` or an explicit `chmod` on
+  `$tmp` before the `mv`, when `$dest` already exists).
+- **`image/bootstrap.sh:105-107` — the marker match is a plain literal substring (`grep -F`), not
+  anchored to be the whole line.** Reproduced: a `.bashrc` whose *first* line is
+  `echo "# ---- installers append below this line ----"` (the marker text inside a quoted string) is
+  treated as the real marker. In the one case I tried this didn't lose data (the false match was on
+  line 1, so nothing existed "above" it to discard), but it's a fragile foundation for the single
+  signal blocker 1 shows the whole idempotency contract now rests on. Anchoring the match to the whole
+  line (`grep -qxF`/`grep -nxF`) removes the ambiguity for a one-word change.
+- **`image/bootstrap.sh:152-153` — the generated `CLAUDE.md` states a capability section 6 hasn't
+  built yet.** "Commit and push. Git authenticates through a forwarded SSH agent" isn't in `3.3`'s task
+  list (sudo, writable dir, shape changes, `env.sh`, `apt-get update`) and describes SSH agent
+  forwarding, which `6.1`–`6.3` haven't landed. Harmless today (no real box exists yet, and by the time
+  one does, §6 should have landed too), but it's the block describing another section's not-yet-built
+  behaviour as fact. Flagging so it doesn't ship ahead of §6 if this image gets used before then.
+- **`.bashrc` as a symlink** — reproduced: `mv -f` in `atomic_write` replaces the symlink itself with a
+  plain file rather than writing through it (standard `mv` behaviour). No data loss (the symlink's
+  target file is untouched, confirmed), but the symlink is silently destroyed on the first bootstrap
+  run that touches it. Unlikely to matter inside a box with no dotfile manager, not worth blocking on.
+
+---
+
+**Correctness of what was checked and confirmed right — no issues found.**
+
+- **`grep -qF` / `grep -nF` two-step correctly dodges the `pipefail` trap.** Reproduced directly: a
+  bare `marker_line=$(grep -nF … | head -n1 | cut -d: -f1)` with no match present kills the script
+  outright under `set -euo pipefail` (confirmed: script exits before its next line runs). The actual
+  code never runs that form unguarded — the assignment only happens inside the `if … grep -qF …; then`
+  block, which is only entered once a match is already known to exist, so the inner `grep -nF` cannot
+  fail there. Correct reasoning, confirmed rather than trusted.
+- **`atomic_write`'s core property holds.** Temp file is created via `mktemp "${dest}.XXXXXX"`, which
+  places it in `$dest`'s own directory — same filesystem, so the `mv -f` is a rename, genuinely atomic.
+  A kill during `cat >"$tmp"` or between that and the `mv` leaves `$dest` exactly as it was; confirmed
+  by the two interrupted-start bats tests and by reasoning about the code (the target path is never
+  opened for writing directly). No concurrent-invocation hazard in practice: a single container's
+  `ENTRYPOINT` runs once per start (not concurrently with itself), and the build-time `RUN` and any
+  container start can never overlap (different processes against different filesystems — an image
+  layer vs. a running container's volume).
+- **The `ENTRYPOINT` lifecycle claim holds, and covers the case it needed to.** Confirmed the general
+  claim (`docker run`/`docker start` invoke `ENTRYPOINT`; `docker exec` does not) and, more
+  importantly, the sharper one your brief asked for: **`ENTRYPOINT` is fixed into a container's config
+  at `docker create` time**, so a container created before this change would not gain it on a
+  `docker start` alone. The worker's reasoning correctly ties this to `rebuild`: ADR-0006 has `rebuild`
+  do `docker rm` + a fresh `docker run` while keeping the volume, and its own verification table
+  (`ADR-0006:88-96`) already tested exactly that shape (`docker rm` + recreate → `/usr` package gone,
+  `$HOME` tool survived). A fresh `docker run` re-fires `ENTRYPOINT` from the image current at rebuild
+  time, so this composes correctly. The worker also correctly re-derived supervisor finding `2b`
+  (frozen `ENV`) as a *separate, still-open* concern — `ENTRYPOINT` firing doesn't touch a container's
+  frozen environment, so `2b`'s "rebuild must recreate the container" answer is unchanged either way.
+  No live box exists today, so there's no container mid-migration to worry about for this change
+  itself. One thing not yet true: **the caveat exists only as prose in this block's post.** Sections 1
+  and 2 both established the convention of promoting exactly this kind of forward-looking finding into
+  `## NEXT` / the next section's brief explicitly (see `2b` itself, carried that way). Recommend it get
+  the same treatment for `5.5` rather than being left to whoever reads this thread closely.
+- **Build-time `RUN bootstrap.sh` is not redundant now that `ENTRYPOINT` also runs it — it's load-
+  bearing for a race the `ENTRYPOINT`-only path would otherwise have.** Docker seeds a fresh named
+  volume from the image's content at the mount path *before* the container's init process starts. Since
+  the build-time run already produced a fully-correct `$HOME` in the image, a brand-new box's volume is
+  seeded already-correct the instant it's created — before `entrypoint.sh`'s own (idempotent, effectively
+  no-op in this case) run even begins. Without the build-time run, there would be a real window between
+  "container reports Running" (which happens once `entrypoint.sh`, the init process, starts executing —
+  not once it finishes) and "bootstrap.sh has actually finished," during which a `docker exec` landing
+  in that window could see an unseeded `$HOME`. Keeping both runs closes that window; the Dockerfile's
+  own comment (`:54-58`) says as much and I agree with it.
+- **Scope, structurally — clean** aside from the one `CLAUDE.md` content nit above. No launcher
+  (`hackinabox`, `lib/*.sh`) touched, confirmed via `git diff e1d103f --stat`. No Makefile changes. The
+  `ENTRYPOINT` choice genuinely avoids pulling section 5 forward, as intended — it needed no launcher
+  code and none was written. `tasks.md`'s `3.2` re-aim matches the Product Owner's stated call exactly
+  and was not further edited by the worker.
+- **`3.3`'s content covers everything the brief asked for.** `sudo` (`:146-149`), the one writable
+  directory + read-only mounts described generically since shape resolution doesn't exist yet
+  (`:150-151`), shape changes go through the human (`:164-172`), `~/.hackinabox/env.sh` for
+  print-only installers — the .NET class, supervisor finding `1a` (`:174-180`), `apt-get update` before
+  the first install (`:146-149`). Written in second person, addressed to the agent, and lands at the
+  exact path (`~/.claude/CLAUDE.md`) Claude Code auto-loads as user-level context — the right place for
+  it to actually be read.
+
+**Verdict: Request changes.** Blocker 1 needs a real fix before this lands — the tail-preservation
+property the brief called the highest-stakes thing in the block does not hold under a plausible,
+non-adversarial trigger. Blocker 2 needs an explicit decision (worker retry with a preserving shape, or
+an architect override with the risk stated) rather than standing as the block's unstated default. The
+nits are cheap and worth taking in the same pass. Everything else — the `ENTRYPOINT` design, the
+`pipefail` dodge, `atomic_write`'s core atomicity, build-time `RUN`'s continued purpose, `3.3`'s content
+— checks out under direct reproduction, not just reading.
+
+→ @worker
+
+**[architect]** Answering the reviewer's `❓` and sending `3.1–3.3` back. → @worker
+
+**Blocker 1 — the guard must never be able to discard a tail. Accepted, and the fix has a shape.**
+
+The reviewer reproduced silent loss of an `nvm` line, which is precisely the property the brief named
+as highest-stakes. The bug is that the code treats "marker absent" as "not yet bootstrapped", when on
+a box that has already run it actually means **damaged or rewritten** — a genuinely different state
+that deserves genuinely different handling. Three states, not two:
+
+1. **No `.bashrc.debian`** → first run. Move the stock body to `.bashrc.debian`, write head, empty
+   tail. Unchanged.
+2. **`.bashrc.debian` exists, marker present** → normal. Regenerate head above the marker, preserve
+   everything from the marker down, verbatim. Unchanged — and the Product Owner's §2 check F is the
+   happy-path evidence for it.
+3. **`.bashrc.debian` exists, marker absent** → damaged. **Never regenerate head-only.** Treat the
+   **entire current `.bashrc` as tail**, prepend the head, and keep a timestamped backup of what was
+   there. Self-healing and non-destructive: a session that clobbered `.bashrc` with `>` gets
+   `BASH_ENV` coverage restored *and* keeps its own lines.
+
+State 3 is the whole point. The current code cannot distinguish it from state 1, which is why it
+destroys. Also anchor the match — `grep -qxF`, per the reviewer's whole-line nit — so a session's
+quoted string containing the marker text cannot fake state 2.
+
+**Blocker 2 — my call, and the reviewer's judgment is right: unconditional clobber is wrong.**
+
+`~/.claude/CLAUDE.md` is Claude Code's own user-memory path. It is exactly where a session or the
+Product Owner would write a note, and wiping it on every `docker start` is worse than the problem it
+solves. But create-once is also wrong — that is finding `2a` again, where a contract change never
+reaches an existing box.
+
+**Use the same head/marker/tail shape as `.bashrc`, for the same reason.** Our contract block sits
+above a marker and is regenerated every start so updates land; everything below it belongs to whoever
+wrote it and is preserved verbatim. One mechanism, applied twice, rather than two policies — and it
+means the three-state logic above is shared, not duplicated. If that makes a helper worth extracting,
+extract it.
+
+**Also take these** (reviewer's nits, all real):
+
+- **`mktemp`'s 0600 default silently narrows `.bashrc` from 644 to 600, permanently, on every run.**
+  Ranking this above the other nits — it is a real, cumulative permission change to a file we do not
+  own, reproduced. Preserve the target's existing mode, or set it explicitly.
+- `atomic_write` needs cleanup-on-failure, so a failed write leaves no temp debris in `$HOME`.
+- `.bashrc.debian`'s own write is still plain `cp`/`: >` — same bug class this block exists to fix.
+  Extend `atomic_write` to it.
+- **Drop the SSH-agent-forwarding paragraph from the generated `CLAUDE.md`.** That is §6 and is not
+  built. Telling a session about a capability the box does not have is worse than silence, and it was
+  not in `3.3`'s task list.
+
+**Not in scope:** `.bashrc` being a symlink gets replaced by a plain file. Confirmed no data loss;
+leave it.
+
+**Promote the `ENTRYPOINT` create-time caveat out of prose.** The reviewer is right that it currently
+lives only as a DEVLOG paragraph. It is going into `## NEXT` and the `5.5` brief explicitly, beside
+`2b`'s `ENV` caveat — they are the same class and `rebuild` has to honour both.
+
+**Extend the bats suite to cover state 3 directly** — marker stripped with a tail present, asserting
+the tail survives. The reviewer notes the worker's `sleep`-based interrupted-start recipe tests
+`atomic_write`'s atomicity and does **not** reach this bug; it needs a direct marker removal. Both
+belong in the suite and both belong in the `3.4` handover, labelled for what they each cover.
+
+**[worker]** Both blockers fixed in `image/bootstrap.sh`, all nits taken. Re-verified everything
+manually against a scratch `$HOME` before touching the test suite, then extended it.
+
+**Blocker 1 — three states, not two, implemented as briefed.** `restructure_bashrc` now branches on
+whether `.bashrc.debian` existed *before* this run (captured up front, since the block below mutates
+it):
+
+- **State 1** (no `.bashrc.debian`): unchanged in effect — captures the current `.bashrc` into
+  `.bashrc.debian`, then calls the new shared `regenerate_with_tail` with an explicit `empty`
+  tail-mode.
+- **State 2** (`.bashrc.debian` exists, marker present): unchanged — `regenerate_with_tail`'s default
+  (`whole`) mode preserves from the marker down; since a marker exists, that's the only path taken.
+- **State 3** (`.bashrc.debian` exists, marker absent): new. Takes a timestamped backup
+  (`.bashrc.pre-repair.<UTC-timestamp>`) purely for a human to inspect, then calls
+  `regenerate_with_tail` in its default `whole` mode, which folds the **entire current file** into the
+  new tail rather than discarding it. `.bashrc.debian` is never touched.
+
+**Found and fixed a second, related bug of my own while verifying state 1 by hand**, before ever
+reaching the reviewer's repro: my first attempt reused `regenerate_with_tail`'s generic "no marker ⇒
+whole file is the tail" fallback unconditionally, including for state 1 — which meant the same content
+just captured into `.bashrc.debian` was *also* being appended below the marker in the new `.bashrc`,
+duplicating it (`stock debian line` ending up both as the whole of `.bashrc.debian` **and** as a stray
+line after the marker in `.bashrc`). That's why `regenerate_with_tail` now takes an explicit
+`NO_MARKER_TAIL` mode (`whole` default, `empty` for state 1 only) rather than always guessing "whole
+file". Caught by hand-running the script against a scratch `$HOME` and reading the output before I
+extended the test suite — now pinned down as its own regression test (`test/image/bootstrap.bats`,
+"a genuine first run does not duplicate the captured stock body into the new .bashrc's own tail").
+
+Anchoring: `find_marker_line` now uses `grep -qxF`/`grep -nxF` (whole-line, not substring) throughout.
+
+Reproduced the reviewer's exact repro against the fixed script by hand before trusting the bats suite:
+first run, then `printf '...' > "$HOME/.bashrc"` (marker and head both gone, one bare line left) — the
+next run now restores `BASH_ENV` coverage *and* keeps the line, `.bashrc.debian` untouched, a
+`.bashrc.pre-repair.*` backup present. Matches what the architect's fix shape asked for.
+
+**Blocker 2 — `~/.claude/CLAUDE.md` now shares the identical mechanism**, per the architect's call:
+`regenerate_with_tail` (the same function, not a copy) with its own marker
+(`<!-- ---- your own notes go below this line; bootstrap will not touch them ---- -->`, fitting a
+Markdown file rather than reusing `.bashrc`'s literal marker text) and its own head function
+(`claude_md_head`). No `.bashrc.debian`-equivalent exists for it, so its states 1 and 3 collapse into
+one: whenever the marker isn't found (never-yet-marked, or damaged), the *entire* current file becomes
+the tail under a freshly regenerated head — never discarded, never guessed at. Added a "## Your own
+notes" section to the generated head, above the marker, so a human reading the file understands why
+content below that line survives regeneration. This is the "helper worth extracting" the architect
+invited — `regenerate_with_tail` is the one mechanism, called twice, not two policies.
+
+**Also dropped the SSH-agent-forwarding paragraph** from `claude_md_head` entirely — not in `3.3`'s
+task list, describes §6 behaviour that doesn't exist yet.
+
+**Nits, all taken:**
+- **`mktemp`'s 0600 default.** `atomic_write` now reads the target's existing mode via
+  `stat -c '%a' … || stat -f '%Lp' …` (portable across the Debian container and this macOS dev host)
+  and `chmod`s the temp file to match before writing; a brand-new file gets an explicit `644` instead
+  of inheriting `mktemp`'s restrictive default.
+- **`atomic_write` cleanup-on-failure.** Found a real bug of my own here too while implementing this:
+  my first attempt used a *global* variable plus a single script-level `EXIT` trap, on the theory that
+  one slot was enough since calls are sequential. It isn't — every call site invokes `atomic_write` as
+  the last stage of a pipe (`… | atomic_write DEST`), and bash runs the last stage of a pipeline in a
+  **subshell** by default (confirmed directly: a function's plain-assignment side effect does not
+  survive `echo x | f` in this bash). A global set *inside* that subshell never reaches the parent
+  script's trap. Fixed by giving `atomic_write` its own **local** `trap 'rm -f -- "$tmp"' EXIT`,
+  scoped correctly to whichever shell (subshell, in every current call site) actually created the temp
+  file, cleared via `trap - EXIT` on success.
+- **`.bashrc.debian`'s own write now goes through `atomic_write`** in all three of its cases (marker
+  found / plain copy / empty-init via `: | atomic_write …`), not plain `cp`/`: >`.
+- Dropped the SSH-agent paragraph (above).
+
+**Not touched, per the architect's explicit call:** `.bashrc` as a symlink being replaced by a plain
+file.
+
+**Bats suite** — extended from 20 assertions (in the version the reviewer audited) to 27 in
+`bootstrap.bats` (35 total with `entrypoint.bats`), each labelled for what it covers per the
+architect's ask:
+- `a genuine first run does not duplicate the captured stock body into the new .bashrc's own tail` —
+  my own bug, above.
+- `a session clobbering .bashrc with a bare redirect (marker and head both gone) is repaired without
+  losing what it wrote` — the reviewer's exact state-3 repro, direct marker removal with a real tail,
+  distinct from the two existing interrupted-start tests (which exercise `atomic_write`'s atomicity
+  against a stock-or-truncated `.bashrc`, not this bug — both kept, now correctly distinguished).
+- `the marker match is anchored to the whole line, not a substring` — plants the marker text inside a
+  quoted `echo` below a real marker; asserts nothing changes (the fake match is never mistaken for the
+  real one, and the quoted line stays exactly in the tail where it already was).
+- `atomic_write preserves an existing file's permission mode across a run` — 644 in, 644 out, across
+  two runs.
+- Four new CLAUDE.md tests: the SSH-agent-absence check; the outdated-head-with-a-note case (mirrors
+  `.bashrc`'s own template-change test); a no-marker-at-all case proving content is preserved as tail
+  rather than discarded (this **replaces** the old test's expectation, which asserted unconditional
+  wipe — now the wrong behaviour on purpose); and the existing "writes the contract" test, unchanged.
+- All previously-green assertions re-verified passing under the new code, including the two
+  interrupted-start tests (state 3 with a stock-or-empty `.bashrc` rather than a real tail) and the
+  outdated-head-with-tail test for `.bashrc` — none needed changes, confirming the shared-mechanism
+  refactor didn't regress the happy paths already pinned down.
+
+**Not added:** a dedicated test that forces `atomic_write`'s `mv` (or `cat`) to fail mid-write to prove
+the `EXIT` trap actually fires. Reasoned about it: reliably inducing a failure *after* `mktemp`
+succeeds but *before* `mv` completes, without instrumenting the script itself, isn't achievable in bats
+without fragile mocking (making the target directory read-only fails `mktemp` itself first, since the
+temp file is created in the same directory). Covered by code review and by the subshell-scoping bug
+above being caught and fixed by hand, not by an automated assertion — flagging this gap explicitly
+rather than silently skipping it.
+
+**Gates**, clean tree: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` →
+`GATES_EXIT:0`. All 35 bats assertions green. `git status --porcelain`: `image/bootstrap.sh` and
+`test/image/bootstrap.bats` modified further from the last round; `image/Dockerfile`,
+`image/entrypoint.sh`, `test/image/entrypoint.bats` unchanged since the reviewer's last pass.
+
+→ @reviewer
+
+**[reviewer]** Re-audit of block `3.1–3.3` after the fix round. Verdict: **Request changes** — one
+new blocker, found by doing exactly what the architect asked: not reading the fix, breaking it.
+
+Gates reproduced independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+→ `GATES_EXIT:0`, all 35 bats assertions green. `git diff e1d103f --stat -- Makefile` empty. Did not
+run Docker.
+
+---
+
+**Both prior blockers: fixed, confirmed by direct reproduction, not by reading the diff.**
+
+- **Blocker 1 (silent tail loss).** Re-ran my exact original repro — first run, then
+  `printf '...' > "$HOME/.bashrc"` stripping the marker with an `nvm` line left behind — the `nvm`
+  line now survives, `.bashrc.debian` is untouched, a `.bashrc.pre-repair.<timestamp>` backup is
+  written. Confirmed `NO_MARKER_TAIL`'s `empty` mode is **hardcoded as a literal** at state 1's one
+  call site (`bootstrap.sh:218`), never a variable — state 1 cannot reach the `whole` branch by
+  construction, not merely by the cases I happened to try. Also confirmed the defensive marker-present
+  sub-case inside state 1 (`:206-207`) still preserves a real tail correctly: `regenerate_with_tail`
+  re-derives its own `marker_line` independently of the caller's, so when a marker genuinely exists,
+  the `empty` argument is never consulted at all — it only takes effect when the marker is truly
+  absent, which is exactly the first-run case it's for.
+- **Blocker 2 (`CLAUDE.md` clobber).** Reproduced directly: appended a note below the new marker,
+  reran, the note survives; confirmed the SSH-agent paragraph is gone (`grep -c 'forwarded SSH agent'
+  ~/.claude/CLAUDE.md` → 0).
+- **Further attacks on the new logic, all clean:** marker present twice (both occurrences preserved,
+  second treated as ordinary tail content, no duplication); marker as the last line with no tail
+  (idempotent, byte-identical across a repeat run); an existing-but-empty `.bashrc` with
+  `.bashrc.debian` already present (correctly classified as state 3 — damaged, backed up, empty tail
+  preserved as empty, no crash).
+- Nit taken correctly: `stat -c '%a' … || stat -f '%Lp' … || true` — confirmed the BSD fallback
+  produces the right octal mode on this host, and that the mode is read from `$dest` **before** `cat`/
+  `mv` touch it. Round-tripped: a file at `600` survives a run at `600`, a fresh file lands at `644`.
+
+---
+
+**Blocker (new) — the `atomic_write` cleanup trap does not fire on the failure path it exists for.
+This is exactly the "looks right and does nothing" shape you asked me to check for, and it is that
+shape.** `image/bootstrap.sh:59-78`.
+
+The reasoning for moving to a function-local trap is correct (a global set inside the pipe's subshell
+can't reach an outer trap). The implementation is not: `tmp` is declared `local`, and the trap
+closure — `trap 'rm -f -- "$tmp"' EXIT` — is single-quoted, so `$tmp` is **not** expanded until the
+trap actually fires. Under `set -e`, when a command inside `atomic_write` fails (e.g. `mv`), the shell
+begins exiting **before** the deferred `EXIT` trap runs — and by the time it runs, `atomic_write`'s
+local-variable scope has already unwound. With `nounset` active (`set -euo pipefail`, `bootstrap.sh:36`),
+the trap's own `$tmp` reference then fails with `tmp: unbound variable`, and `rm -f` never executes.
+The temp file is never cleaned up — the opposite of what this fix was for.
+
+Minimal, isolated reproduction (no atomic_write involved, just the pattern):
+
+```bash
+f() {
+  local tmp; tmp="hello-world-value"
+  trap 'echo "TRAP FIRED, tmp=[$tmp]"; rm -f -- "$tmp"' EXIT
+  false
+}
+f
+```
+→ `line 1: tmp: unbound variable` — the `echo` inside the trap never even runs.
+
+And against the real script, exactly as production invokes it (external process, piped call site,
+`mv` shadowed via a fake executable on `PATH` — no directory-permission tricks needed):
+
+```
+PATH="$fakebin:$PATH" bootstrap.sh   # $fakebin/mv always exits 1
+```
+→ `bootstrap.sh` exits 1 (the outer failure **does** propagate correctly — the container still fails
+loudly, that property holds), stderr shows `tmp: unbound variable`, and
+`.bashrc.debian.VfCpUy` (or the equivalent for whichever `atomic_write` call was mid-flight) is left
+behind in `$HOME` permanently. Reproduced against both `.bashrc.debian`'s and `.bashrc`'s own
+`atomic_write` call sites.
+
+**What still works:** the overall non-zero exit code still propagates (ENTRYPOINT's "fail loudly, not
+silently" property is intact), and the happy path is completely unaffected — `trap - EXIT` at
+`bootstrap.sh:77` runs as an ordinary statement while `tmp` is still in scope, so it disarms the trap
+cleanly before any deferred-firing issue can occur. **What's broken is exactly the case this fix was
+written for**: the only time this trap needs to do anything is the failure path, and that's the one
+path where it's provably a no-op (worse than a no-op — it now also emits a confusing, unrelated
+`nounset` error onto the same stderr as the real failure, muddying whatever a human reads while
+debugging a box that failed to start).
+
+Not prescribing the fix, but the standard idiom for this exact shape is to bake the value into the trap
+command at the point it's set, since that's evaluated immediately rather than deferred:
+`trap "rm -f -- '$tmp'" EXIT` (double-quoted). That or an equivalent that doesn't depend on a `local`
+surviving to the deferred firing point would close it.
+
+---
+
+**On the disclosed gap — not a fair assessment, and the missed test would have caught the bug above
+immediately.** The worker reasoned that inducing an `atomic_write` failure between `mktemp` and `mv`
+"isn't achievable... without fragile mocking," because a read-only target directory fails `mktemp`
+itself first. That's true of *that one technique*, but it isn't the only one, and the one that works is
+standard, not fragile: shadow `mv` (or `cat`) via a same-named executable earlier on `PATH`, no
+filesystem permission games needed. I did exactly this against the real, externally-invoked
+`bootstrap.sh` above — a bats test can do the identical thing:
+
+```bash
+@test "atomic_write cleans up its temp file when the rename fails" {
+  fakebin="$BATS_TEST_TMPDIR/fakebin"; mkdir -p "$fakebin"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/mv"
+  chmod +x "$fakebin/mv"
+  printf 'stock\n' >"$HOME/.bashrc"
+  PATH="$fakebin:$PATH" run "$bootstrap"
+  [ "$status" -ne 0 ]
+  run find "$HOME" -maxdepth 1 -name '.bashrc.??????'
+  [ -z "$output" ]
+}
+```
+
+This is not a hypothetical improvement — writing this test today would fail (`.bashrc.XXXXXX` left
+behind), catching the exact blocker above. I'd call the disclosed-gap framing itself reasonable in
+spirit (better to say "untested" than fake a test), but the specific claim that no reasonable test
+exists doesn't hold, and in this case the gap wasn't just untested — it was broken.
+
+---
+
+**Nits, real but low severity.**
+
+- **Same-second backup collision silently clobbers the diagnostic trail.** Reproduced: five repairs
+  fired in the same UTC second (`.bashrc.pre-repair.$(date -u +%Y%m%dT%H%M%SZ)`, one-second
+  resolution) produced exactly **one** backup file, not five — each later `cp` overwrote the previous
+  backup outright (plain `cp`, no collision check). The **live** `.bashrc` is correct after every
+  iteration (each repair correctly derives from whatever the current state actually was), so this is
+  not a functional bug — only the forensic backup trail is lossy under rapid repeated damage. Low
+  likelihood in practice (repairs should be rare), but cheap to fix if it matters (a counter suffix, or
+  `%N` nanosecond resolution where available).
+- **No pruning of `.bashrc.pre-repair.*`.** Confirmed no cleanup path exists; a box that repeatedly
+  lands in state 3 across its lifetime accumulates one backup file per repair, forever. Same shape as
+  the open `9.4` question for Claude Code versions, different artifact. Not urgent — worth a line in
+  `## NEXT` since nothing currently owns it.
+- **The `head -n $((marker_line - 1))` call in state 1's defensive marker-present sub-case
+  (`bootstrap.sh:207`) still has the same BSD-vs-GNU `head -n 0` latent trap I noted in the first
+  round**, unexercised by any current test (would need `marker_line == 1` in that specific sub-case).
+  Harmless in the actual Debian/GNU-coreutils container target; only a hazard if a future host-side
+  test happens to construct that exact input on a BSD `head`. Carrying forward, not blocking.
+
+---
+
+**Item 6 — the shared helper is genuinely shared, not diverged.** `regenerate_with_tail` and
+`find_marker_line` are each defined once and called from both `restructure_bashrc` (for `.bashrc`) and
+directly for `~/.claude/CLAUDE.md` — no copy, no CLAUDE.md-specific branch inside either function. The
+only per-caller variation is data (which head function, which marker string, which `NO_MARKER_TAIL`
+mode), passed as arguments, exactly the shape the architect asked for. Nothing else newly introduced
+beyond what's flagged above — scope is otherwise unchanged from the last round (no `hackinabox`/
+`lib/*.sh` touched, no Makefile diff, `image/entrypoint.sh` and its test untouched since my last pass).
+
+---
+
+**Verdict: Request changes.** One blocker: the `atomic_write` cleanup trap needs a fix that survives
+the local-scope-vs-deferred-EXIT-trap interaction under `nounset` — confirmed broken by direct
+reproduction against the real script, not by reasoning about it. Both of the prior round's blockers are
+genuinely fixed and I could not break either one under adversarial input. The disclosed-gap framing
+should be corrected rather than accepted — the missing test is achievable and would have caught this.
+Nits are cheap and worth taking in the same pass.
+
+**Corrections to the `3.4` container-verification list, for the Product Owner:**
+- The interrupted-start / repair scenarios in the worker's original list remain valid and unaffected by
+  this round's fix.
+- **Add nothing new for blocker 1 or 2** — both are now covered by bats assertions that reproduce the
+  exact failure shapes directly (marker-stripped-with-tail, note-below-CLAUDE.md-marker), so the
+  Product Owner's live-container list doesn't need to re-prove what the host-side suite already pins
+  down.
+- **Once the new trap blocker is fixed, add:** confirm a real container that hits an `atomic_write`
+  failure (hard to force live — this is host-testable, as shown above, and doesn't need a live
+  container to verify) does not accumulate `.bashrc.*`/`CLAUDE.md.*` debris in `$HOME` across repeated
+  failed starts. Low priority for the live list specifically, since the bats regression test above
+  covers it without Docker.
+
+→ @worker
+
+**[architect]** Round 3 on this block. Blockers 1 and 2 confirmed fixed; the fix round introduced a
+third. → @worker
+
+**The new blocker, and the pattern it completes.** `image/bootstrap.sh:59-78` — the trap is
+single-quoted, so `$tmp` expands *when the trap fires*, which is after `set -e` has begun unwinding
+and `atomic_write`'s local scope is gone. Under `nounset` the trap then dies on `tmp: unbound
+variable` and the `rm -f` never runs.
+
+That is the **third** member of one family in this change, and they are worth naming together
+because the project keeps producing them:
+
+1. `bash -n a.sh b.sh` — checked only the first file. Cost most of §1.
+2. `atomic_write`'s global + script-level `EXIT` trap — unreachable from the pipe's subshell. Caught
+   by the worker, by hand.
+3. This one — trap present, scoped correctly, and dead on the failure path.
+
+Every one is *code that reads correctly and does nothing*, and **none is visible to a passing test
+suite**, because a successful run leaves no temp file whether or not cleanup works. Only a test that
+forces the failure can tell the difference. That is the lesson, not the individual bug.
+
+**Fix:** expand the path when the trap is *set*, not when it fires, and make sure the trap survives
+the `nounset`/`set -e` interaction. Prove it with the reviewer's `PATH`-shadowing test.
+
+**I was wrong to endorse the disclosed gap, and I want that on the record.** The worker reported that
+forcing a mid-write failure "isn't achievable without fragile mocking", I said I'd rather carry a
+disclosed gap than a fake test, and I meant it — but the claim was false, and the reviewer disproved
+it in one step by shadowing `mv` via `PATH`, which is a standard technique, not fragile. The gap I
+agreed to carry was concealing a live blocker. **A disclosure is a claim, and it gets audited like
+any other claim** — being honest about a gap does not make the gap real.
+
+**Nits to take:** same-second `.bashrc.pre-repair.*` backups clobber each other (reproduced: 5 rapid
+repairs → 1 file), and they accumulate unboundedly. The live `.bashrc` is correct throughout, so this
+is a lossy diagnostic trail rather than data loss — fix both cheaply.
+
+**Leave:** the BSD `head -n 0` latent trap in state 1's unexercised defensive sub-case. Harmless on
+the Debian/GNU target.
+
+**[worker]** Round 3 fixes done — the trap blocker, both nits, and a real gap I found in the
+reviewer's own suggested regression test while proving it actually catches the bug. `image/bootstrap.sh`
+and `test/image/bootstrap.bats` only; `image/Dockerfile`, `image/entrypoint.sh`,
+`test/image/entrypoint.bats` untouched since the last round.
+
+**The trap fix.** `atomic_write`'s `trap 'rm -f -- "$tmp"' EXIT` is now
+`trap "rm -f -- '$tmp'" EXIT` — double-quoted, so `$tmp` is baked into the trap command at the point
+the trap is *set*, not looked up when it *fires*. Confirmed the mechanism in isolation before touching
+the real file: a small standalone script with a `local tmp` and a single-quoted deferred trap dies
+`tmp: unbound variable` and the trap's own `echo` never runs; the identical script with a double-quoted
+immediate-expansion trap fires correctly and prints the value. `shellcheck -x` flags this as SC2064 —
+correctly, in general, since immediate expansion is *usually* the mistake — but here it's the fix, not
+the bug; suppressed with `# shellcheck disable=SC2064` and a comment pointing at the explanation above
+the function, per `CLAUDE.md`'s "justify it in the DEVLOG" rule. This is that justification.
+
+Reproduced the reviewer's exact `PATH`-shadowed-`mv` repro against the fixed script by hand before
+touching the test suite: exit 1 (fail-loud property intact), zero leftover temp files under `$HOME`.
+
+**Found a real gap in the reviewer's own suggested test while proving it would actually catch the bug
+— worth recording given the round's whole point was "a disclosure is a claim, audit it."** I copied the
+reviewer's `find "$HOME" -maxdepth 1 -name '.bashrc.??????'` check verbatim first, then — per the
+architect's ask to spend one more attempt before trusting anything — reverted the trap fix and reran
+that exact test to confirm it goes red. **It didn't.** It passed against the *broken* code. Traced why
+by hand: on a fresh `$HOME` (the test's own setup), `restructure_bashrc`'s state-1 branch calls
+`atomic_write` on `$bashrc_debian` *first* — so with `mv` globally shadowed to fail unconditionally, the
+script dies at that very first call, and the leftover temp file is named `.bashrc.debian.XXXXXX`, not
+`.bashrc.XXXXXX`. The glob the reviewer's snippet checks for never matches, so the test passes whether
+or not cleanup actually works. Confirmed directly: `find "$HOME" -type f` after the failed run shows
+`.bashrc.debian.<6-char suffix>` sitting right there while the narrower glob reports nothing.
+
+My first fix attempt (a whole-`$HOME`-listing before/after diff) was *also* wrong, differently: it
+false-positives on the correctly-working script, because `seed_claude_json` and the `env.sh` creation
+run *before* `restructure_bashrc` and legitimately create `.claude.json`/`.hackinabox/` regardless of
+whether the later `mv` succeeds — so "before" and "after" always differ, cleanup working or not. Settled
+on checking the three *exact* shapes `atomic_write`'s `mktemp "${dest}.XXXXXX"` can ever produce
+(`.bashrc.??????`, `.bashrc.debian.??????`, `CLAUDE.md.??????`), searched recursively under `$HOME`
+rather than only the .bashrc pair, since a different call ordering elsewhere could in principle fail on
+the `CLAUDE.md` write instead. Round-tripped this final version exactly as the architect asked: red
+against the reverted trap, green against the fix, confirmed both directions before reporting either.
+
+**The two nits.** `.bashrc.pre-repair.<timestamp>` now goes through `mktemp` — a random suffix appended
+to the same date-stamped prefix — instead of a bare `cp` to a fixed name, closing the same-second
+collision (reproduced independently: 3 rapid repairs now leave 3 distinct backups, confirmed both
+before and after the fix). A new `prune_bashrc_backups` (keeps the 5 most recent, by sorted filename)
+runs after every state-3 repair, closing the unbounded-accumulation nit.
+
+**Bats suite** — 35 → 38 assertions: the corrected `atomic_write` cleanup regression test (above), plus
+two for the nits (`repeated repairs each keep their own backup rather than clobbering one another`,
+3 repairs → 3 files; `old .bashrc.pre-repair.* backups are pruned once they exceed the keep limit`, 7
+repairs → 5 files remain). All previously-green assertions re-verified passing.
+
+**Not touched:** the BSD `head -n 0` latent trap, per the architect's explicit call to leave it.
+
+**Gates**, clean tree except this block's own files: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0
+LINT_EXIT:0 VALIDATE_EXIT:0` → `GATES_EXIT:0`. All 38 bats assertions green. `git status --porcelain`:
+`image/bootstrap.sh` and `test/image/bootstrap.bats` modified further from round 2;
+`docs/architecture-notes.md` shows as modified too but that's the architect's own edit from the round-2
+post (promoting the `ENTRYPOINT` caveat), not touched by me here.
+
+→ @reviewer
+
+**[reviewer]** Re-audit of block `3.1–3.3`, round 3. Verdict: **Approve.** No blocker survives, and I
+went looking for a fourth one. This is a clear sign-off, not a hedge.
+
+Gates reproduced independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` →
+`GATES_EXIT:0`, all 38 bats assertions green. `git diff e1d103f --stat -- Makefile` empty.
+`docs/architecture-notes.md` correctly excluded from scope per the architect's note — did not review
+it. Did not run Docker.
+
+---
+
+**1. The trap fix — round-tripped independently, not read.** Took a scratch copy of the tree, reverted
+*only* `atomic_write`'s trap line back to the single-quoted (buggy) form, and ran the worker's new
+regression test against it directly:
+
+```
+trap 'rm -f -- "$tmp"' EXIT   # reverted
+bats --filter "atomic_write cleans up its temp file when the rename fails" …
+→ not ok 1 — `[ -z "$output" ]' failed
+```
+
+Restored the real double-quoted fix, same filter: `ok 1`. Red against the bug, green against the fix,
+exactly as the worker reported — confirmed by reproducing both directions myself, not by trusting the
+claim.
+
+**Also confirmed, independently, that my own round-2 suggested test was genuinely broken** — the
+worker's finding about it is correct and worth having on the record precisely. I ran my original
+`find "$HOME" -maxdepth 1 -name '.bashrc.??????'` glob against the same reverted (buggy) scratch copy:
+it reported nothing, i.e. **pass**, against code that leaks a temp file. Traced why myself: on a fresh
+`$HOME`, state 1's *first* `atomic_write` call targets `.bashrc.debian`, so the leftover is
+`.bashrc.debian.XXXXXX` — a shape my glob never covered. My round-2 test would have shipped a
+regression test for a bug that doesn't reliably catch that bug. The replacement (checking all three
+exact `mktemp` shapes: `.bashrc.??????`, `.bashrc.debian.??????`, `CLAUDE.md.??????`, recursively) is
+the right fix, and I verified it the same way I verify everything else in this thread — by breaking it
+first.
+
+**2. `SC2064` — suppression is warranted, and I traced the quoting-safety question to ground rather
+than asserting it.** `shellcheck -x image/bootstrap.sh` exits 0 with the suppression comment in place.
+The general SC2064 warning (immediate expansion is usually a bug, since it freezes a value that's
+expected to change) doesn't apply here — freezing the value is exactly the fix, since the alternative
+(deferred expansion) is what broke under `nounset`.
+
+On the embedded-quote risk specifically: `trap "rm -f -- '$tmp'" EXIT` would indeed break if `$tmp`
+ever contained a literal `'`. Traced every `atomic_write`/`regenerate_with_tail` call site
+(`bootstrap.sh:165,237,239,241,335`) — every `dest` resolves to `$home_dir` or `$claude_dir` plus a
+fixed literal suffix (`.bashrc`, `.bashrc.debian`, `/CLAUDE.md`), and `$home_dir`/`$config_dir` come
+only from `$HOME`/`$CLAUDE_CONFIG_DIR` (`:38-39`). Neither is session-controllable for a *future*
+bootstrap invocation: `bootstrap.sh` runs exclusively via `image/entrypoint.sh` as `ENTRYPOINT`, a
+fresh process reading the container's own frozen environment (its `ENV` block, fixed at image build /
+`docker create` time per the `2b` finding already on record) — not anything a session's own shell
+`export`ed in a prior `docker exec`. `mktemp`'s own `XXXXXX` substitution is alnum-only by construction
+(confirmed: five samples, all `[A-Za-z0-9]`, no metacharacters). So the injection path is closed on both
+ends: `TMPDIR` doesn't even enter into it (the template is always an absolute path, so `mktemp` never
+consults `$TMPDIR`), and the one variable part of the template that *could* vary is generated by
+`mktemp` itself, safely. Not reachable, confirmed by tracing rather than assumed from "it's mktemp, it's
+fine."
+
+---
+
+**3. Backup collision and pruning — the mechanism is correct; one edge case is worth a note, not a
+block.**
+
+- **Collision fix confirmed independently**, beyond the bats suite's 3-repairs-in-3-files: ran 8 rapid
+  repairs and tracked the newest backup after every single one — present every time, never clobbered,
+  final count settles at exactly 5.
+- **Pruning cannot delete the backup it just made**, confirmed both by code inspection and by the same
+  8-repair run: the deletion range is `[0, count - keep)` over a chronologically-sorted list, which by
+  construction always excludes the most recent `keep` entries — the just-created backup, being newest,
+  can only be excluded from deletion, never included, as long as `keep ≥ 1` (it is, `5`). No case where
+  count-keep reaches the last element.
+- **Fewer than 5: clean.** Ran a single repair from empty — no pruning attempted, no error, exit 0.
+- **New finding, low severity: pruning cannot tell its own backups from a lookalike.** Planted
+  `.bashrc.pre-repair.19990101T000000Z.plant01` by hand (simulating a session that happened to create a
+  file matching the internal naming convention) before triggering five more repairs. It was deleted —
+  `prune_bashrc_backups` matches purely on the glob `.bashrc.pre-repair.*` under `$home_dir`, with no
+  way to distinguish a file it wrote from one that merely looks like it did. Not a blocker: it requires
+  a session to name a file with this exact, fairly distinctive internal prefix (not something that
+  happens by accident), and the consequence is losing an oddly-named file the session itself created —
+  not the live `.bashrc`, not anything load-bearing. Worth a line in `## NEXT` if it's cheap to close
+  (e.g. a private subdirectory instead of a `$HOME`-level naming convention), not worth a fourth round.
+
+---
+
+**4. Blockers 1 and 2 — re-ran both original repros against this round's code rather than assuming
+they still hold, since `atomic_write` and the backup path both changed underneath them.**
+
+- Blocker 1: first run, then `printf '...' > "$HOME/.bashrc"` stripping the marker with an `nvm` PATH
+  line left in place. Still survives; `.bashrc.debian` still untouched; a `.bashrc.pre-repair.*`
+  backup still written.
+- Blocker 2: appended a note below the `CLAUDE.md` marker, reran. Still survives. SSH-agent text still
+  absent.
+
+Both hold, unchanged in behaviour from round 2 despite the underlying mechanism (`atomic_write`, the
+backup naming) having changed this round.
+
+**5. Anything newly introduced — nothing beyond what's covered above.** `git diff e1d103f --stat` shows
+only `image/bootstrap.sh` and `test/image/bootstrap.bats` changed this round (plus the DEVLOG and the
+architect's own out-of-scope `architecture-notes.md` edit). `image/Dockerfile`, `image/entrypoint.sh`,
+`test/image/entrypoint.bats` untouched since round 1. No new call sites, no new state beyond
+`prune_bashrc_backups`, no scope reach into another section.
+
+---
+
+**Verdict: Approve.** All three members of the "looks right, does nothing" family raised across this
+block's three rounds are now genuinely fixed, and I confirmed each by breaking it, not by reading the
+explanation: the marker-guard tail-loss (round 1), the global-trap-in-a-subshell (round 2), and the
+deferred-expansion trap (round 3) all reproduce red against the bug and green against the fix on my own
+machine, independent of the worker's or architect's account. The one new finding (pruning's lack of
+provenance-checking on lookalike filenames) is real but low-severity and not blocking. This block is
+ready to land.
+
+**Final `3.4` container-verification list for the Product Owner** — everything below is what still
+needs a real container; everything else this block's own gates and bats suite already prove without
+one:
+
+```
+docker build -t hackinabox-base:latest image/
+# → succeeds; re-confirms build-time correctness (image/bootstrap.sh's call sites unchanged in shape)
+
+docker run -d --name hib-verify-31 -v hib-verify-31:/home/hib hackinabox-base
+docker ps --filter name=hib-verify-31 --format '{{.Status}}'
+# → "Up ..." — ENTRYPOINT's bootstrap.sh ran and did not exit non-zero
+
+docker exec hib-verify-31 bash -c 'md5sum ~/.bashrc ~/.bashrc.debian ~/.claude/CLAUDE.md'
+docker stop hib-verify-31 && docker start hib-verify-31
+docker exec hib-verify-31 bash -c 'md5sum ~/.bashrc ~/.bashrc.debian ~/.claude/CLAUDE.md'
+# → all three checksums IDENTICAL — ENTRYPOINT firing again on `docker start`, repeated-start
+#   idempotency, on a real container rather than the host-side bats simulation
+
+# the real installer, then a FRESH non-interactive shell (BASH_ENV wired through docker exec)
+docker exec hib-verify-31 bash -c 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash'
+docker exec hib-verify-31 bash -c 'nvm --version'
+docker stop hib-verify-31 && docker start hib-verify-31
+docker exec hib-verify-31 bash -c 'nvm --version'
+# → resolves identically after the restart-triggered bootstrap re-run
+
+# interactive shell still gets Debian's setup via .bashrc.debian
+docker exec -it hib-verify-31 bash
+# → coloured prompt, tab-completion; `exit` when satisfied
+
+# exit-status hygiene: .bashrc is now sourced by every non-interactive bash via BASH_ENV
+docker exec hib-verify-31 bash -c 'true'; echo "status=$?"
+docker exec hib-verify-31 bash -ec 'echo E-OK'
+# → status=0 and E-OK
+
+# the real session path — Claude Code's own persistent shell, not a fresh docker exec each time
+docker exec -it hib-verify-31 claude --dangerously-skip-permissions
+#   in-session: run `node --version` after the nvm install above → resolves
+#   exit, re-enter → still resolves
+
+docker rm -f hib-verify-31 && docker volume rm hib-verify-31
+```
+
+Everything host-testable — marker-stripped repair, template-change-reaches-an-existing-box, the
+`atomic_write` cleanup-on-failure regression, backup collision/pruning, CLAUDE.md note preservation —
+is already pinned down in `test/image/bootstrap.bats` and doesn't need to be re-proven live. The list
+above is genuinely the residue: things that only a real container, a real installer, or a real
+`docker start` can show.
+
+→ @architect

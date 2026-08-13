@@ -1,24 +1,92 @@
 #!/usr/bin/env bash
 # Idempotent $HOME bootstrap for hack-in-a-box (ADR-0005). Safe to run any
-# number of times: create-if-missing, append-if-absent, no destructive
-# rewrite of anything that already exists.
+# number of times, and — since block 3.1 — safe to run against a live,
+# persisted volume: every write to a file that may already carry a
+# session's own content goes through atomic_write (temp file + `mv -f`), and
+# .bashrc / ~/.claude/CLAUDE.md are both regenerated above a marker line on
+# every run while everything from the marker down is preserved verbatim —
+# never guessed at, never silently discarded.
 #
-# Run once here, at image build time (RUN'd from the Dockerfile, block
-# 2.1-2.5), so a freshly created box's $HOME starts out correct even though a
-# named volume seeds from the image only on first creation. Section 3 wires
-# this same script to run again at every container start, which is what
-# makes it matter for an *existing* box: ADR-0005 is explicit that nothing
-# under $HOME may depend on image seeding.
+# Run at image build time (block 2.1-2.5) so a freshly created box's $HOME
+# starts out correct, and again on every container start (block 3.1, via
+# image/entrypoint.sh) so an existing box catches up — a named volume seeds
+# from the image only on first creation, so nothing here can assume a fresh
+# $HOME.
 #
-# Two things this script deliberately does NOT do, left for section 3:
-#   - migrate a box whose .bashrc predates this restructure and already has
-#     tool-installer lines appended directly to Debian's stock body (3.2) —
-#     see the comment at the .bashrc.debian check below for the seam;
-#   - write the in-box ~/.claude/CLAUDE.md contract (3.3).
+# .bashrc's restructure has three states, not two — collapsing the last two
+# is what an earlier version of this script got wrong, silently discarding a
+# session's tool lines the moment the marker went missing from an
+# already-bootstrapped box:
+#   1. No .bashrc.debian yet: first run. The whole current .bashrc IS
+#      Debian's stock body (nothing has appended to it under this scheme
+#      before), so it becomes .bashrc.debian verbatim and the new .bashrc's
+#      tail starts empty.
+#   2. .bashrc.debian exists, the marker is present: normal repeat run.
+#      Regenerate the head, preserve everything from the marker down.
+#   3. .bashrc.debian exists, the marker is absent: .bashrc was damaged or
+#      rewritten wholesale by something else, NOT a first run — the stock
+#      body was already captured long ago and must never be re-derived from
+#      this. A timestamped backup of what was found is kept, and the entire
+#      current file is treated as the tail to preserve, not discarded.
+# ~/.claude/CLAUDE.md shares the same head/marker/tail mechanism (state 1
+# and state 3 collapse into one case for it, since there is no equivalent to
+# .bashrc.debian to protect) — it is Claude Code's own user-memory path, so
+# a session's or the Product Owner's own notes below the marker are exactly
+# as durable as a session's own .bashrc tool lines.
 set -euo pipefail
 
 home_dir=${HOME:?HOME must be set}
 config_dir=${CLAUDE_CONFIG_DIR:-$home_dir/.claude}
+claude_dir="$home_dir/.claude"
+bashrc="$home_dir/.bashrc"
+bashrc_debian="$home_dir/.bashrc.debian"
+bashrc_marker='# ---- installers append below this line ----'
+claude_md_marker='<!-- ---- your own notes go below this line; bootstrap will not touch them ---- -->'
+
+# atomic_write DEST — writes stdin to DEST via a temp file in DEST's own
+# directory, then `mv -f`, so a process killed between the write and the
+# rename leaves DEST exactly as it was, never half-written. Preserves DEST's
+# existing permission mode if it has one — mktemp's own default, 0600, would
+# otherwise silently narrow an existing file (e.g. .bashrc, typically 644)
+# on every single run. A brand-new file is set to 644, matching what every
+# other file this script creates would get under a normal umask.
+#
+# Every call site uses this as the last stage of a pipe (`... | atomic_write
+# DEST`), which bash runs in a subshell — so cleanup-on-failure is a *local*
+# EXIT trap set inside this function, not a variable shared with the caller:
+# a trap set on a global here would be scoped to that subshell alone and
+# never reach the parent script's own exit.
+#
+# The trap command is built with the path baked in at the point the trap is
+# *set* (double-quoted, so `$tmp` expands immediately), not deferred to when
+# it *fires*. A single-quoted `'rm -f -- "$tmp"'` looks equivalent but is
+# not: under `set -e`, a failing command here unwinds this function's local
+# scope before the deferred trap runs, and under `nounset` the trap's own
+# `$tmp` reference then dies with "unbound variable" — so the `rm -f` it was
+# there to run never executes, on exactly the failure path it exists for.
+atomic_write() {
+  local dest=$1
+  local tmp mode
+
+  tmp=$(mktemp "${dest}.XXXXXX")
+  # Immediate expansion is the fix, not the bug SC2064 warns against here —
+  # see the comment above this function.
+  # shellcheck disable=SC2064
+  trap "rm -f -- '$tmp'" EXIT
+
+  if [ -e "$dest" ]; then
+    mode=$(stat -c '%a' "$dest" 2>/dev/null || stat -f '%Lp' "$dest" 2>/dev/null || true)
+  else
+    mode=644
+  fi
+  if [ -n "$mode" ]; then
+    chmod "$mode" "$tmp"
+  fi
+
+  cat >"$tmp"
+  mv -f -- "$tmp" "$dest"
+  trap - EXIT
+}
 
 seed_claude_json() {
   local path=$1
@@ -35,40 +103,70 @@ seed_claude_json "$home_dir/.claude.json"
 seed_claude_json "$config_dir/.claude.json"
 
 # The file we seed and tell an agent to use for env exports that don't get
-# picked up automatically. Correctness must not depend on anyone using it —
-# see the BASH_ENV mechanism below — but it stays as the documented route.
+# picked up automatically (~/.claude/CLAUDE.md, below, tells the agent so).
+# Never overwritten once created — everything a session appends here is the
+# session's own property, exactly like the tail of .bashrc.
 mkdir -p "$home_dir/.hackinabox"
 if [ ! -f "$home_dir/.hackinabox/env.sh" ]; then
   printf '# Sourced by every shell in this box. Sessions may append PATH exports here.\n' \
     >"$home_dir/.hackinabox/env.sh"
 fi
 
-# 2.5 — BASH_ENV points at .bashrc (set via the Dockerfile ENV, not here), so
-# every shell kind sources it. Debian's stock body moves behind an
-# interactive guard; anything appended below the marker — by us, by a
-# session's tool installers, or by both — runs in both shell kinds.
-#
-# Presence of .bashrc.debian is the idempotency marker: once this box has
-# been restructured, .bashrc may have grown tool-installer lines below the
-# marker, and re-splitting it would strand or duplicate them. So a second run
-# leaves .bashrc alone entirely.
-#
-# This is also the seam for 3.2: a box that predates this script entirely has
-# no .bashrc.debian yet, but may *already* have tool lines appended directly
-# to Debian's stock .bashrc (e.g. from a session run before this restructure
-# existed). The naive split below treats the whole current .bashrc as stock
-# and moves it as one, which would strand those pre-existing lines behind the
-# interactive guard — a real bug for that one case, and exactly the migration
-# 3.2 must add. It does not occur for a box freshly created by this image,
-# since nothing has appended to .bashrc yet when this script first runs.
-if [ ! -f "$home_dir/.bashrc.debian" ]; then
-  if [ -f "$home_dir/.bashrc" ]; then
-    cp -- "$home_dir/.bashrc" "$home_dir/.bashrc.debian"
+# find_marker_line FILE MARKER
+# Prints the 1-based line number of MARKER's first exact-line match in FILE,
+# and returns success — or prints nothing and returns failure if FILE
+# doesn't exist or MARKER isn't a whole line in it. Anchored to the whole
+# line (grep -x), not a substring match, so a session's own text that merely
+# contains the marker string (inside a quoted echo, say) can't be mistaken
+# for the real one.
+find_marker_line() {
+  local file=$1
+  local file_marker=$2
+  [ -f "$file" ] || return 1
+  grep -qxF -- "$file_marker" "$file" || return 1
+  grep -nxF -- "$file_marker" "$file" | head -n 1 | cut -d: -f1
+}
+
+# regenerate_with_tail DEST HEAD_FUNC MARKER [NO_MARKER_TAIL]
+# Writes DEST as HEAD_FUNC's output (which must end with MARKER as its own
+# last line) followed by whatever must be preserved from DEST's current
+# content: everything from MARKER onward, verbatim, if MARKER is found as a
+# whole line. If it is not found, NO_MARKER_TAIL decides what the tail is:
+#   whole (default) — the entire current file, verbatim — nothing already in
+#     it is discarded, only relocated below a freshly regenerated head. Used
+#     for a damaged/rewritten file, and for a file with no separate backup
+#     to protect the way .bashrc.debian protects .bashrc's stock body.
+#   empty — the tail is forced empty. Used only for .bashrc's genuine first
+#     run: the caller has already consumed the whole current file into
+#     .bashrc.debian itself, so it must not *also* survive here — that would
+#     duplicate it rather than lose it, but it's still not the tail.
+# A DEST that doesn't exist yet is always treated as having an empty tail
+# regardless of NO_MARKER_TAIL. Written via atomic_write.
+regenerate_with_tail() {
+  local dest=$1
+  local head_func=$2
+  local file_marker=$3
+  local no_marker_tail=${4:-whole}
+  local marker_line=""
+
+  if marker_line=$(find_marker_line "$dest" "$file_marker"); then
+    :
   else
-    : >"$home_dir/.bashrc.debian"
+    marker_line=""
   fi
 
-  cat >"$home_dir/.bashrc" <<'BASHRC'
+  {
+    "$head_func"
+    if [ -n "$marker_line" ]; then
+      tail -n +"$((marker_line + 1))" "$dest"
+    elif [ "$no_marker_tail" = whole ] && [ -f "$dest" ]; then
+      cat -- "$dest"
+    fi
+  } | atomic_write "$dest"
+}
+
+bashrc_head() {
+  cat <<'BASHRC'
 # ~/.bashrc — hack-in-a-box
 #
 # Sourced by interactive shells AND, via BASH_ENV, by the non-interactive
@@ -77,6 +175,10 @@ if [ ! -f "$home_dir/.bashrc.debian" ]; then
 # ~/.bashrc.debian and runs only when interactive — bash never sources
 # .bashrc at all for a non-interactive shell, guard or no guard, which is why
 # everything that must reach a tool shell lives below this point instead.
+#
+# Everything above this comment is regenerated on every container start.
+# Everything from the marker line onward is preserved verbatim — it is a
+# session's own property (installer-appended PATH exports and the like).
 case $- in
 *i*) [ -f "$HOME/.bashrc.debian" ] && . "$HOME/.bashrc.debian" ;;
 esac
@@ -85,4 +187,149 @@ esac
 
 # ---- installers append below this line ----
 BASHRC
-fi
+}
+
+# prune_bashrc_backups — keeps only the most recent BASHRC_BACKUPS_KEEP
+# .bashrc.pre-repair.* files. State-3 repairs should be rare, but a box's
+# lifetime is unbounded, and these are a diagnostic trail, not load-bearing
+# state — nothing should own an ever-growing pile of them.
+bashrc_backups_keep=5
+prune_bashrc_backups() {
+  local -a backups
+  local count i
+
+  mapfile -t backups < <(find "$home_dir" -maxdepth 1 -name '.bashrc.pre-repair.*' | sort)
+  count=${#backups[@]}
+  if [ "$count" -gt "$bashrc_backups_keep" ]; then
+    for ((i = 0; i < count - bashrc_backups_keep; i++)); do
+      rm -f -- "${backups[$i]}"
+    done
+  fi
+}
+
+# 2.5 / 3.1-3.2 — restructures .bashrc so BASH_ENV can source it safely from
+# every shell kind. See the three-state discussion at the top of this file.
+restructure_bashrc() {
+  local marker_line=""
+  local had_debian=false
+  local backup
+
+  if [ -f "$bashrc_debian" ]; then
+    had_debian=true
+  fi
+
+  if marker_line=$(find_marker_line "$bashrc" "$bashrc_marker"); then
+    :
+  else
+    marker_line=""
+  fi
+
+  if [ "$had_debian" = false ]; then
+    # State 1 — nothing has captured Debian's stock body yet. Whatever is
+    # in .bashrc right now IS that stock body — never a tool-installer
+    # tail, since bootstrap has never run against this $HOME before. (The
+    # marker-present sub-case below is a defensive fallback, not an
+    # expected path: it would mean .bashrc.debian was removed from a box
+    # that HAD already been restructured. Only the portion that predates
+    # the marker is eligible to seed the backup in that case — the tail
+    # from the marker down is still preserved normally, below.)
+    if [ -n "$marker_line" ]; then
+      head -n "$((marker_line - 1))" "$bashrc" | atomic_write "$bashrc_debian"
+    elif [ -f "$bashrc" ]; then
+      cat -- "$bashrc" | atomic_write "$bashrc_debian"
+    else
+      : | atomic_write "$bashrc_debian"
+    fi
+    # The whole pre-marker content was just consumed into .bashrc.debian
+    # above — it must not also become .bashrc's own tail, or it would be
+    # duplicated rather than relocated. "empty" only takes effect when no
+    # marker was found; the marker-present sub-case still preserves its
+    # tail via the marker path in regenerate_with_tail regardless.
+    regenerate_with_tail "$bashrc" bashrc_head "$bashrc_marker" empty
+  else
+    if [ -z "$marker_line" ] && [ -f "$bashrc" ]; then
+      # State 3 — .bashrc.debian already exists, so this box has been
+      # bootstrapped before, yet the marker is gone: .bashrc was damaged or
+      # rewritten wholesale (a session's `>` instead of `>>`, a tool that
+      # regenerates it from scratch), not a fresh box. .bashrc.debian must
+      # never be re-derived from this — it might not be Debian's stock
+      # body at all any more — so keep a timestamped copy of what was
+      # found, purely so a human can inspect it, and let
+      # regenerate_with_tail below fold the *entire* current file into the
+      # new tail rather than discarding it. mktemp, not a bare date-stamped
+      # name: two repairs landing in the same UTC second would otherwise
+      # silently clobber each other (reproduced) — the live .bashrc is
+      # correct either way, but the diagnostic trail would lose one.
+      backup=$(mktemp "$home_dir/.bashrc.pre-repair.$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
+      cp -- "$bashrc" "$backup"
+      prune_bashrc_backups
+    fi
+    # State 2 (marker present) or the state-3 repair just backed up above —
+    # both preserve whatever isn't captured by the marker split.
+    regenerate_with_tail "$bashrc" bashrc_head "$bashrc_marker"
+  fi
+}
+
+restructure_bashrc
+
+# 3.3 — the box contract, at the path Claude Code itself treats as
+# user-level memory. Regenerated above the marker on every run, exactly like
+# .bashrc's head, so an updated contract in a rebuilt image reaches an
+# existing box; everything a session or the Product Owner writes below the
+# marker is preserved verbatim, exactly like .bashrc's tail — this file is
+# not the bootstrap's alone to own once a human or a session has written to
+# it.
+claude_md_head() {
+  cat <<'CLAUDEMD'
+# This box
+
+You are running inside a **hack-in-a-box** container. It exists so you can work without being asked
+for permission: the container is the boundary, so nothing you do here needs approval.
+
+## What you can do freely
+
+- **Install anything.** You have passwordless `sudo`, so `apt-get install` works, as do `curl | bash`
+  installers. No need to ask. Run `sudo apt-get update` before the *first* `apt-get install` of a
+  session — this image ships with no cached package lists, so an install without it first fails with
+  "Unable to locate package".
+- **Write to the project.** You have exactly one writable directory: the project you are working on.
+  Everything else is either absent or mounted read-only.
+
+## What persists
+
+- **`$HOME` survives everything** — restart and rebuild alike. Session state, caches, and anything
+  installed under `$HOME` stay put.
+- **Everything outside `$HOME` survives a restart but is reset by a rebuild.** So a `sudo apt-get
+  install` lasts until the box is next rebuilt.
+- If a tool should be permanent, **edit the project's `Dockerfile` and tell the human** — that is how
+  you request it. Editing the file changes nothing on its own; a human rebuild applies it.
+
+## What you cannot change
+
+The box's **shape** is fixed from outside and cannot be altered from in here:
+
+- which directories are mounted, and which are read-only
+- network reach, and which MCP servers are available
+- credentials
+
+If you need any of those changed, **ask the human** — do not work around it.
+
+## Making an installed tool available later
+
+Most installers append their `PATH` setup to `~/.bashrc`, which is sourced by every shell in this
+box, so this usually just works with no extra step. If an installer only *prints* instructions
+instead of appending anything to a file — some SDK installers do this — add the exports it tells you
+to `~/.hackinabox/env.sh` yourself; it is sourced by every shell here the same way `~/.bashrc` is. Do
+not rely on `~/.bashrc.debian` — it only runs for interactive shells.
+
+## Your own notes
+
+Anything you or the human write below this line stays exactly as written across every future
+container start — it is not regenerated the way the section above it is.
+
+<!-- ---- your own notes go below this line; bootstrap will not touch them ---- -->
+CLAUDEMD
+}
+
+mkdir -p "$claude_dir"
+regenerate_with_tail "$claude_dir/CLAUDE.md" claude_md_head "$claude_md_marker"

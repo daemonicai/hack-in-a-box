@@ -27,14 +27,24 @@
 
 ## 3. Start-time bootstrap
 
-- [ ] 3.1 Write the idempotent bootstrap: create-if-missing, append-if-absent, safe to run on every
-      start
-- [ ] 3.2 Bootstrap the `.bashrc` restructure on an existing box, lifting already-appended tool lines
-      into the new tail rather than stranding them behind the interactive guard
-- [ ] 3.3 Bootstrap the in-box `~/.claude/CLAUDE.md` stating the box contract: `sudo` is available,
-      the writable directory and read-only mounts, and that shape changes must be asked for
-- [ ] 3.4 Verify: an existing box created before a bootstrap addition receives it on next start, and
-      repeated starts make no further changes
+- [x] 3.1 Wire the bootstrap into every container start, invoking the canonical copy at
+      `/usr/local/lib/hackinabox/bootstrap.sh` — never a volume-resident copy, which a rebuild
+      could not update. The script itself was written in 2.4/2.5; this is its start-time path
+- [x] 3.2 Make the bootstrap safe against a persisted volume: guard on the marker line's presence in
+      `.bashrc` rather than on `.bashrc.debian` existing, and write via a temp file plus `mv -f`, so
+      a start interrupted mid-restructure is repaired on the next start instead of skipped forever.
+      Regenerate the head above the marker while preserving everything below it, so a template
+      change in a rebuilt image reaches an existing box — **re-aimed 2026-08-13 (Product Owner)**
+      from "lift already-appended tool lines out of Debian's stock body", whose target population is
+      unreachable for any box the launcher itself created
+- [x] 3.3 Bootstrap the in-box `~/.claude/CLAUDE.md` stating the box contract: `sudo` is available,
+      the writable directory and read-only mounts, that shape changes must be asked for, that
+      `~/.hackinabox/env.sh` is where an installer that only *prints* instructions should have its
+      environment written, and that `apt-get update` is needed before the first in-session
+      `apt-get install`
+- [ ] 3.4 Verify: an existing box receives a bootstrap addition on next start, repeated starts make
+      no further changes, and a box left half-restructured by an interrupted start is repaired
+      rather than skipped
 
 ## 4. Shape declaration
 
