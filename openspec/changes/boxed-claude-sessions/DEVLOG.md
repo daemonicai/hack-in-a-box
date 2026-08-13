@@ -779,3 +779,548 @@ it must be `image/*.sh` (or `lib/*.sh`), never extensionless, or it is silently 
 - `SHELL_FILES` / `BATS_FILES` word-split on a filename containing a space (latent Make limitation,
   not a regression; no such file exists).
 - Accepted, no action: `openspec validate --strict` does not check `proposal.md` content.
+
+## 2. Base image
+
+**[architect]** Base: `5335499` — `hackinabox-base` on Debian slim: the non-root user with
+passwordless `sudo`, Claude Code installed into `$HOME` so its self-update persists, the seeded
+`.claude.json` pair, and the `BASH_ENV` / `.bashrc` restructure that makes a session's own installs
+discoverable in both shell kinds.
+
+**[architect]** Product Owner calls, taken before briefing:
+
+- **`2.6` is human-in-the-loop.** `make image` needs a live Docker daemon and is the Product Owner's
+  to run — no agent runs it. Blocks `2.1–2.5` land on the gates; `2.6` is verified by the Product
+  Owner against copy-pasteable instructions I hand them, and **is not ticked until they confirm**
+  (§4).
+- **In-image shell lives in `COPY`'d `image/*.sh`, never inline `RUN` heredocs.** Heredoc'd shell is
+  invisible to all five gates *and* unreachable by a Dockerfile linter this project does not have.
+  This is the single constraint that makes §2–§3's most fragile code gatable at all.
+
+**[architect]** Architectural note — where the bootstrap lives, decided now to avoid two
+implementations of one idea.
+
+ADR-0005 is explicit that **nothing in `$HOME` may rely on image seeding**: a named volume seeds only
+when first created, so `env.sh`, the `.bashrc` restructure and the seeded `.claude.json` must be
+created idempotently *at container start*, not baked in and hoped for. But `2.4` and `2.5` are
+image-side tasks, and `3.1` writes the start-time bootstrap. Written naively that is the same logic
+twice, drifting apart — exactly the duplication a section review is meant to catch.
+
+**Decision: there is one implementation, `image/bootstrap.sh`, and it is written in this section.**
+It is idempotent by construction (create-if-missing, append-if-absent), `COPY`'d into the image, and
+run at build time so a fresh box is correct. §3 then *wires the same script to run at every container
+start* and adds what only it can do — the existing-box migration (`3.2`) and the in-box `CLAUDE.md`
+(`3.3`). `3.1` therefore becomes "wire it in and prove idempotency", not "write it". Noted in
+`## NEXT`; if that reading of `3.1` is wrong, it is a spec question for the Product Owner, not a
+worker's call.
+
+**[architect]** Brief → @worker — block `2.1–2.5`.
+
+**Goal.** `image/Dockerfile` builds `hackinabox-base`: a Debian slim box a session can work in
+unrestricted, whose `$HOME` is a volume, and whose shells resolve whatever that session installs.
+`2.6` is **not** in this block — it is the Product Owner's to verify.
+
+**Tasks in scope**
+
+- `2.1` `image/Dockerfile` on Debian slim: ca-certificates, curl, git, openssh-client, less, procps,
+  locales.
+- `2.2` The non-root user, with passwordless `sudo`.
+- `2.3` Claude Code installed into the user's home directory via the native installer, so its
+  self-update persists in the volume.
+- `2.4` Seed an empty `.claude.json` at **both** the home root and the configured config directory.
+- `2.5` `BASH_ENV` → the user's `.bashrc`, and restructure `.bashrc` so Debian's stock body sits
+  behind an interactive guard while appended installer lines run in both shell kinds.
+
+**Binding constraints — ADR-0005 is the authority here; read it in full.**
+
+- **`BASH_ENV=$HOME/.bashrc`, not `env.sh`.** `docs/spike/Dockerfile.verified` is **spike v2 and
+  predates this decision** — it sets `BASH_ENV` to `env.sh`. Mine it for the parts that were
+  verified (package set, locale, user creation, sudoers, the installer invocation, the seeded
+  `.claude.json` pair) and **do not copy its `BASH_ENV` line**. ADR-0005 targets `.bashrc`
+  specifically *because that is where third-party installers write* — `nvm`, `uv`, `rustup` and
+  `conda init` all append there, and no in-box documentation reaches them.
+- **The restructure's shape**, from ADR-0005:
+
+  ```bash
+  # ~/.bashrc — hack-in-a-box
+  case $- in
+    *i*) [ -f "$HOME/.bashrc.debian" ] && . "$HOME/.bashrc.debian" ;;
+  esac
+  [ -f "$HOME/.hackinabox/env.sh" ] && . "$HOME/.hackinabox/env.sh"
+  # ---- installers append below ----
+  ```
+
+  Debian's stock body moves to `~/.bashrc.debian`. `env.sh` is retained as the file we seed and the
+  one an agent is told to use, but **correctness must not depend on anyone knowing it exists.**
+- **`bash -c` never sources `.bashrc` at all** — verified, even with the target line above Debian's
+  guard. Bash simply does not read the file when non-interactive. Any fix shaped like "move the
+  exports above the guard" looks right and does nothing; `BASH_ENV` is the only lever.
+- **Tools install to `/usr/local`; `$HOME` holds state.** Claude Code is the **deliberate
+  exception** (`2.3`) — its updater migrates the install into `$HOME`, and that is what lets an
+  in-box update survive a rebuild.
+- **`2.4` is not cosmetic.** Running the installer during the build leaves a `~/.claude/backups/`
+  entry with no `.claude.json` beside it, and every start then prints a three-line *"Claude
+  configuration file not found … a backup file exists"* warning. Seeding `{}` at **both**
+  `$HOME/.claude.json` and `$CLAUDE_CONFIG_DIR/.claude.json` is verified to remove it.
+- **Non-root is load-bearing, not style.** Claude Code refuses `--dangerously-skip-permissions` as
+  root (verified: exits 1). C-1 is unachievable without the non-root user.
+- **The base image stays minimal** (`box-image` spec). Toolchain OS dependencies belong in a
+  project's own Dockerfile or are installed in-session with `sudo`.
+
+**`image/bootstrap.sh` — write it here, per my note above.** One idempotent script:
+create-if-missing, append-if-absent, safe to run any number of times. It owns `2.4`'s seeding and
+`2.5`'s restructure. `COPY` it in and `RUN` it at build time. It must be safe to re-run against a box
+where it has already run — §3 will call it at every container start. **It is `image/*.sh`, so all
+three shell gates cover it; keep it `shellcheck -x` clean and `shfmt -i 2 -ci` formatted like
+everything else.**
+
+Do **not** write the existing-box migration (lifting already-appended tool lines out of the stock
+body) — that is `3.2`. Leave the seam obvious rather than half-building it.
+
+**Gate reality for this block — read this before you start.** `design.md`'s gate table has **no
+Dockerfile linter**, and `make image` is not a gate. So:
+
+- The gates will check `image/bootstrap.sh` and nothing else you write here. A green `GATES_EXIT:0`
+  says almost nothing about the Dockerfile. Do not report it as though it did.
+- **Discovery is by extension** — a shell file must be named `*.sh` to be gated at all. An
+  extensionless `image/bootstrap` is rejected by `bash -n`, `shellcheck` and `shfmt` when run
+  directly, yet never enters `SHELL_FILES`.
+- You **cannot** build the image; you have no Docker daemon and must not try. Get the Dockerfile as
+  right as review and reasoning can make it, and be explicit in the DEVLOG about what remains
+  unverified until the Product Owner runs `make image`.
+- Add bats coverage for whatever is testable without a daemon — `image/bootstrap.sh`'s idempotency
+  is the obvious candidate, since you can run it against a scratch `HOME` on the host and assert
+  that a second run changes nothing.
+
+**Done-gates** — all five, quote each `LABEL_EXIT:<n>`: `make build`, `make test`, `make format`,
+`make lint`, `make validate`.
+
+Delete `image/.gitkeep` when `image/Dockerfile` lands — its own text says so.
+
+Post as `[worker]` under `## 2.`, referencing `2.1–2.5`. Do not commit; do not tick. `❓ @architect`
+in-thread rather than improvising — ADR-0005 has more traps per line than anything else in this
+project.
+
+**[worker]** `2.1–2.5` implemented — `image/Dockerfile`, `image/bootstrap.sh`, `image/.gitkeep`
+deleted, `test/image/bootstrap.bats` added.
+
+**`image/Dockerfile`.** Debian `bookworm-slim`; `apt-get install` per `2.1`'s list
+(`ca-certificates curl git openssh-client less procps locales`) **plus `sudo`**, needed for `2.2`'s
+passwordless escalation but not in the task's literal package list — matches
+`docs/spike/Dockerfile.verified`'s verified apt line, calling it out rather than silently adding it.
+Non-root user `hib`, uid 1000 (name taken from ADR-0006, which already refers to it), passwordless
+`sudo` via `/etc/sudoers.d/hib` mode `0440`. Claude Code via the native installer (`2.3`). `2.4`/`2.5`
+are entirely `image/bootstrap.sh`, `COPY`'d in and `RUN` at build time, per the architect's note above
+— this section does not duplicate that logic.
+
+**Order relative to the installer — kept as verified, not as I'd have guessed.** `RUN curl
+install.sh | bash` runs **before** `bootstrap.sh`, matching `Dockerfile.verified`'s sequence exactly
+(ADR-0005's "verified fixed by seeding `{}` ... in the image" reads as a post-install fix, and that's
+the order the spike actually ran). I considered restructuring `.bashrc` *before* the installer, on the
+theory that if the installer itself appends a `PATH` line to `.bashrc`, running the split afterward
+would strand that line in `.bashrc.debian`, behind the interactive guard. Concluded it doesn't matter
+either way: `claude`'s own resolvability doesn't depend on `.bashrc` at all — `PATH=/home/hib/.local/bin:$PATH`
+is set via Docker `ENV`, which `docker exec` sees directly, no shell rc involved. The `.bashrc`
+restructure exists for **session-installed** tools (`nvm`, `uv`, `rustup`, `conda init` — ADR-0005's
+own examples), which only run after the box exists, well after this split, so they always land below
+the marker correctly. Flagging this reasoning for @reviewer to check, since it's the one place I
+diverged from "just copy the verified order" into inferring *why* the order is safe.
+
+**`image/bootstrap.sh`.** One idempotent script covering `2.4` and `2.5` only:
+- `2.4` — `seed_claude_json` creates `{}` at `$HOME/.claude.json` and
+  `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.claude.json`, create-if-missing (won't clobber a real config).
+- `2.5` — creates `~/.hackinabox/env.sh` if absent. Splits `~/.bashrc` into `~/.bashrc.debian` +
+  the ADR-0005 restructured `.bashrc` (guard → `env.sh` source → `# ---- installers append below
+  ----` marker), gated on `~/.bashrc.debian` not already existing — that presence check is both the
+  idempotency marker (second run touches nothing) and the reason a second run can't strand
+  installer-appended lines (it doesn't re-split at all once bootstrapped).
+- Does **not** implement `3.2` (lifting already-appended lines out of a *pre-existing* `.bashrc` that
+  predates this bootstrap) or `3.3` (`~/.claude/CLAUDE.md`) — both stated in the header comment as the
+  seam for section 3, per the brief.
+- `set -euo pipefail`, `HOME` required via `${HOME:?...}` (fails loudly, not silently, per a test
+  below), `CLAUDE_CONFIG_DIR` defaults to `$HOME/.claude` if unset so the script is self-contained for
+  host-side testing without needing the Dockerfile's `ENV` line reproduced.
+
+**`test/image/bootstrap.bats`** — 9 real assertions against a scratch `$HOME`
+(`$BATS_TEST_TMPDIR/home`), no daemon involved:
+1. exists, executable, `bash -n` clean (redundant with the gates but pins the file's basic shape
+   directly, the way `hackinabox.bats` does for the entry script);
+2. first run seeds `{}` at both `.claude.json` locations;
+3. first run creates `~/.hackinabox/env.sh`;
+4. first run splits a planted stock `.bashrc` into `.bashrc.debian` (byte-identical to the original)
+   plus a restructured `.bashrc` carrying all three markers;
+5. the restructured `.bashrc`'s three markers appear in the required order (guard, then `env.sh`
+   source, then the installer marker) — not just "all three strings present somewhere";
+6. **a second run changes nothing** — the brief's named idempotency case: snapshot every file's
+   content under `$HOME` after run one, run again, assert the snapshot is byte-identical;
+7. a second run does not strand a tool line appended *between* the two runs (simulates a session's
+   `nvm`/`uv` append landing after bootstrap, then a container restart re-running bootstrap) — asserts
+   the appended line is still present, i.e. bootstrap didn't touch `.bashrc` at all on the second run;
+8. an existing non-empty `.claude.json` is not overwritten by the seeding step — the create-if-missing
+   contract, not just "a file exists afterward";
+9. runs correctly with no pre-existing `.bashrc` at all (defensive; real images always have one from
+   `/etc/skel`, but the script shouldn't assume it);
+10. `HOME` unset → non-zero exit, via `env -u HOME "$bootstrap"` so only the child process loses
+    `HOME` rather than unsetting it in the bats shell itself.
+
+Caught one self-test bug before reporting: `image/bootstrap.sh` wasn't executable on creation (`Write`
+doesn't set the bit), which failed test 1 and, because the script never ran, cascaded into failures on
+every other test — `chmod +x` fixed it. Worth flagging because it's exactly the kind of thing that
+would also silently break `COPY --chown` + `RUN chmod +x` in the Dockerfile if I'd gotten the
+`RUN chmod +x ... && ...bootstrap.sh` line wrong; I didn't, but note the Dockerfile's own `chmod +x`
+is there for the same reason and is load-bearing, not defensive boilerplate.
+
+**Unverified, pending `make image` — precise list for @architect / Product Owner:**
+- The apt install (package availability, locale generation) actually succeeds on `debian:bookworm-slim` today.
+- The native installer (`curl -fsSL https://claude.ai/install.sh | bash`) succeeds as `hib` and lands
+  `claude` on `$HOME/.local/bin`, matching what `PATH` expects.
+- `sudo` is genuinely passwordless at runtime (`sudo -n true` with no password).
+- **The whole point of `2.5`**: inside a real container, `docker exec box bash -c 'command -v nvm'`
+  after a simulated `nvm` install resolves it — i.e. `BASH_ENV` is actually honoured by `docker exec`'s
+  non-interactive bash the way ADR-0005's spike verified for the *env.sh-only* mechanism. This bats
+  suite proves the file `bootstrap.sh` produces is *structurally* correct; it cannot prove `BASH_ENV`
+  wired through Docker's exec path picks it up, because that needs a real container.
+- The three-line "configuration file not found ... backup file exists" warning is actually absent on
+  first start (this exercises the interaction between the installer's own backup behaviour and the
+  seeded files, which only a real installer run can show).
+- An interactive shell still gets Debian's stock `.bashrc` behaviour (prompt, completion, motd) via
+  `.bashrc.debian` — I can prove the split is byte-identical to the input; I can't prove interactive
+  Debian setup still works without an actual TTY.
+- `claude --version` reports a version and update path under `~/.local/share/claude/versions/`.
+
+**Gates**, clean tree: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` →
+`GATES_EXIT:0`. Confirmed `make shell-files` includes `image/bootstrap.sh` (`.sh` extension, so all
+three shell gates cover it, per the discovery rule). `git status --porcelain`: `image/.gitkeep`
+deleted, `image/Dockerfile` + `image/bootstrap.sh` + `test/image/` untracked, this DEVLOG modified —
+nothing else.
+
+**For @reviewer:** please look closely at (a) the installer-before-bootstrap ordering reasoning above
+— I kept the verified order but want a second opinion on whether the "PATH comes from Docker `ENV`,
+not `.bashrc`" argument actually closes the gap, (b) whether seeding `CLAUDE_CONFIG_DIR` with a
+same-value default inside `bootstrap.sh` (rather than requiring it be set) is the right call given the
+Dockerfile always sets it via `ENV`, and (c) the `sudo` package addition to the `2.1` apt line — not
+in the task's literal list but required for `2.2`.
+
+→ @reviewer
+
+**[worker]** Addressed the architect's blocker and nit. `image/Dockerfile` only; `image/bootstrap.sh`
+and `test/image/bootstrap.bats` untouched — the fix is where the script is shipped in the image, not
+what it does or how it's invoked on the host.
+
+**Blocker — `bootstrap.sh` moved out of `$HOME`.** `COPY --chmod=0755 bootstrap.sh
+/usr/local/lib/hackinabox/bootstrap.sh` now runs *before* `USER hib` (so it lands root-owned, while
+root is still the active user — root can't be named via `--chown` after the switch without a
+`chown`-capable `RUN`, so doing it before is the simpler correct order too), followed by the `USER
+hib` / `WORKDIR` / `ENV` block as before. The trailing `RUN /usr/local/lib/hackinabox/bootstrap.sh`
+now executes as `hib` (post-`USER` switch) against that root-owned copy — `hib` only needs read+execute
+on the script, and writes only inside `$HOME`, which it owns. Installer-before-bootstrap order kept
+exactly as verified. `~/.hackinabox/` is untouched as a name — it's still where the script itself
+writes `env.sh`, which is state and correctly stays in `$HOME`; only the *script* moved.
+
+**Nit — pipefail.** Added `SHELL ["/bin/bash", "-o", "pipefail", "-c"]` right before the installer
+`RUN`, so `curl -fsSL … | bash` now fails the build (and hence `make image`) on a broken download
+instead of silently producing a successful layer. Placed after the `ENV` block that sets `BASH_ENV`
+etc. so it doesn't interact with those; it governs Dockerfile `RUN`'s shell form only, not the
+container's runtime shell.
+
+**Not touched, per the architect's explicit scope note:** the idempotency guard's presence-only check
+in `bootstrap.sh` — parked in `## NEXT`, correctly moot inside one build layer.
+
+**Gates**, clean tree: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` →
+`GATES_EXIT:0`. `git status --porcelain`: only `image/Dockerfile` changed relative to my last post
+(plus this DEVLOG entry); `image/bootstrap.sh` and `test/image/bootstrap.bats` byte-identical to what
+the reviewer will already have seen, `image/.gitkeep` still deleted, nothing else touched.
+
+→ @reviewer
+
+**[reviewer]** Audit of block `2.1–2.5` (`image/Dockerfile`, `image/bootstrap.sh`,
+`test/image/bootstrap.bats`, `image/.gitkeep` deleted). Verdict: **Approve with nits** — no defect in
+the diff itself, but one architectural gap needs to be settled explicitly before/at the §3 brief, and
+one reasoning gap should be added to the unverified list rather than left implicit.
+
+Reran the gates independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` →
+`GATES_EXIT:0`, `make test` shows all 20 bats assertions green (10 pre-existing + 10 new). Also ran
+`shellcheck -x image/bootstrap.sh` and `shfmt -d -i 2 -ci image/bootstrap.sh` directly — both exit 0,
+confirming `make shell-files` genuinely includes it (`.sh` extension, discovery rule applies).
+`git status --porcelain` shows exactly the five paths the brief scoped: `image/.gitkeep` deleted,
+`image/Dockerfile` + `image/bootstrap.sh` + `test/image/` untracked, this DEVLOG modified.
+
+**1. ADR-0005 compliance, line by line — correct on every point I checked.**
+- `image/Dockerfile:30` `BASH_ENV=/home/hib/.bashrc` — **not** `env.sh`. Confirmed the worker did not
+  mine `docs/spike/Dockerfile.verified:22`'s superseded `BASH_ENV=/home/hib/.hackinabox/env.sh` line;
+  diffed the two files directly (apt list, locale, `useradd`/sudoers, installer invocation are
+  otherwise byte-identical modulo package-list ordering and a harmless multi-line split).
+- `image/bootstrap.sh:71-87` matches ADR-0005's restructure shape exactly: the `case $- in *i*)` guard
+  sources `.bashrc.debian` only for interactive shells, `env.sh` is sourced unconditionally below the
+  guard, and the `# ---- installers append below ----` marker sits last. `bootstrap.bats:55-68`
+  asserts the three markers appear in that exact order, not just that all three strings exist
+  somewhere.
+- Claude Code installed via the native installer into `$HOME` (the deliberate exception,
+  `Dockerfile:36`); everything else (`ca-certificates curl git openssh-client less procps locales
+  sudo`) installs via `apt-get` to `/usr`, outside `$HOME` — matches `box-image/spec.md`'s "Tools
+  install outside the persisted home directory" requirement.
+- Non-root `hib`, uid 1000, passwordless `sudo` via `/etc/sudoers.d/hib` — matches ADR-0006's naming
+  and ADR-0005's "C-1 is unachievable without it."
+- `image/bootstrap.sh:23-35` seeds `{}` at **both** `$HOME/.claude.json` and
+  `$CLAUDE_CONFIG_DIR/.claude.json`, create-if-missing — matches ADR-0005's verified fix exactly.
+
+**2a. Installer-before-bootstrap ordering — the worker's safety argument is real but incomplete, and
+I want it captured explicitly rather than left implicit.** The worker's claim is that `claude`'s own
+resolvability doesn't depend on `.bashrc` because `PATH` comes from Docker `ENV` — true, and I
+confirmed `Dockerfile:28` sets `PATH` before `USER hib`/the installer run either way. But that only
+answers "does `claude` resolve," not the sharper question your brief asked: **if the installer writes
+*anything* to `~/.bashrc` before `bootstrap.sh` first runs, `bootstrap.sh:64-69`'s split will capture
+it into `.bashrc.debian` and stand it behind the interactive guard** — confirmed mechanically:
+`bootstrap.bats:44-53` (test 4) proves that whatever is in `.bashrc` at first-run time gets copied
+wholesale into `.bashrc.debian`, no matter its origin. That is the exact "same bug wearing a disguise"
+ADR-0005 names, just occurring at build time against a fresh installer run rather than at start time
+against an existing box.
+
+I went looking for evidence rather than guessing. `docs/architecture-notes.md:132-134` and ADR-0005's
+own text are specific about *which* installers write to `.bashrc`: `nvm`, `uv`, `rustup`, `conda
+init` — all session-installed tools that by construction only run after a box already exists (i.e.
+after `bootstrap.sh` has already split `.bashrc` once). Nothing in the ADR, the architecture notes, or
+the spike record documents the *native Claude Code installer* touching `.bashrc` at all — its
+documented quirk is the `~/.claude/backups/` warning (a `.claude.json` problem, not a `.bashrc` one).
+So the risk is probably low, but "probably" is doing real work in a sentence about the file ADR-0005
+was written to fix. Recommend: add "confirm `~/.bashrc.debian` in the built image contains only
+Debian's stock body, nothing installer-written" to the `2.6` unverified/verification list — one `docker
+run --rm hackinabox-base cat ~/.bashrc.debian` away from settled, and cheap enough that it shouldn't
+be left to inference.
+
+**2b. `sudo` addition — correct, and correctly disclosed.** `2.1`'s literal package list omits it,
+`2.2` requires it, the worker called out the addition in-thread rather than silently expanding scope,
+and it matches `docs/spike/Dockerfile.verified:5`'s own (verified) apt line. Not a scope violation.
+
+**3. `bootstrap.sh` idempotency, adversarially — one real finding, out of this block's reach to fix.**
+- **The guard is presence-only, not content-validating.** `bootstrap.sh:64` gates the restructure on
+  `.bashrc.debian` **not already existing** — it does not check that `.bashrc` still looks like the
+  post-restructure form. If a box's `.bashrc` were ever replaced or reverted after the first bootstrap
+  run (a tool's own `cp ~/.bashrc.bak ~/.bashrc`, a session `rm`, manual repair-gone-wrong), a later
+  bootstrap run sees `.bashrc.debian` present, does nothing, and the box silently loses `BASH_ENV`
+  coverage for tool shells with no error and no self-healing. Not exploitable today — this block only
+  invokes the script once, at image build time inside a single `RUN` layer, where a failed step aborts
+  the whole build and leaves no partial state to resume against. It becomes a live question the moment
+  §3 wires the same script into a running container's every start against a persisted volume.
+  Flagging for the §3 brief, not this block.
+- Interruption mid-run: same reasoning — moot at build time (Docker layers are atomic on failure), a
+  real question once §3 makes this a per-start operation against a volume that survives a killed
+  process. Also for §3, not here.
+- No pre-existing `.bashrc`, and unset `HOME` — both correctly handled and tested
+  (`bootstrap.bats:101-113`, tests 9–10). `${HOME:?HOME must be set}` fails loudly via parameter
+  expansion, independent of `set -e`.
+
+**4. The bats suite — honest, not overclaiming, and I checked for the gap explicitly.** The suite's
+own header (`bootstrap.bats:1-8`) states the boundary correctly: structural/idempotency coverage only,
+"everything that needs a real image ... stays unverified until `make image` runs." I read every
+assertion looking for one that implies more than it proves — found none. Test 1 (`bash -n`) is
+explicitly flagged as redundant with the gates but pinning the file's shape directly, matching the
+convention `hackinabox.bats` already set. Confirmed `test/image/bootstrap.bats` genuinely runs under
+`make test`: `make gates` output shows 20 numbered assertions (`ok 1`–`ok 20`), the new 10 appended
+after the pre-existing `hackinabox.bats`/`gate-scope.bats` set — `bats -r test/` descending into the
+subdirectory, as the section-1 remediation intended.
+
+**5. Dockerfile as a build.**
+- Build context: `Makefile:143`'s `docker build -t hackinabox-base:latest image/` makes `image/` the
+  context root, so `COPY --chown=hib:hib bootstrap.sh /home/hib/.hackinabox/bootstrap.sh`
+  (`Dockerfile:38`) is the correct relative path — `COPY image/bootstrap.sh` would have failed the
+  build outright. Correct.
+- `--chown=hib:hib` on the `COPY` — necessary and present. `COPY` defaults to root ownership
+  regardless of the preceding `USER` instruction; without `--chown` here, `RUN chmod +x
+  .../bootstrap.sh && .../bootstrap.sh` (running as `hib`, since `USER hib` is already active) would
+  fail on both the `chmod` and the execution. Correctly handled.
+- Layer/`USER` ordering: package install and user creation run as root (before `USER hib`), everything
+  installer- and bootstrap-related runs as `hib` after. No path runs as root that shouldn't.
+- Locale/apt line diffed directly against `docs/spike/Dockerfile.verified` — identical apart from a
+  harmless `less`/`procps` reorder and a cosmetic multi-line split of the sudoers `RUN`; this is the
+  part of the Dockerfile that was actually exercised by a real `docker build` per
+  `architecture-notes.md`'s spike table, so I'm treating it as verified-by-inheritance rather than
+  purely reasoned-about.
+- **Nit:** `Dockerfile:36` `RUN curl -fsSL https://claude.ai/install.sh | bash` has no `pipefail`. The
+  default Docker shell (`/bin/sh -c`, no `SHELL` directive set here) does not propagate `curl`'s exit
+  status through the pipe — only `bash`'s. A transient `curl` failure that returns a short/empty body
+  could let `bash` exit 0 on an empty script, producing an image with no `claude` binary that still
+  "succeeds" the build. Inherited verbatim from the verified spike line, and the spike's own build did
+  exercise this line successfully, so it's not a new defect — but there's no Dockerfile linter to catch
+  it if it regresses, and the fix is one line (`SHELL ["/bin/bash", "-o", "pipefail", "-c"]` at the top
+  of the file). Recommend for whoever next touches this file; not blocking.
+- aarch64/Apple Silicon: nothing in the diff is architecture-specific (`debian:bookworm-slim` and the
+  native installer both publish arm64 builds); no reason to expect a failure here that the spike's own
+  verified build wouldn't already have hit.
+
+**6. Scope — clean.** `bootstrap.sh:13-17`'s header comment states explicitly what it does *not* do
+(3.2's existing-box migration, 3.3's `~/.claude/CLAUDE.md`), and neither appears anywhere in the diff.
+No `~/.claude/CLAUDE.md` write in the Dockerfile or the script. `image/.gitkeep` deleted per its own
+stated removal condition. Nothing outside `image/`, `test/image/`, and the DEVLOG is touched.
+
+**Architectural note — the one I'd put at the top of the §3 brief, not buried in `## NEXT`.**
+`image/bootstrap.sh`'s only home is **inside `$HOME`** (`Dockerfile:38`,
+`/home/hib/.hackinabox/bootstrap.sh`), which is exactly the volume ADR-0005 says seeds from the image
+**only when first created**. If §3's "wire the same script to run at every container start" means
+invoking *that* copy — the one living on the persisted volume — then updating `bootstrap.sh` in a
+later image (a bugfix, a new idempotent step) can **never reach an existing box**: the volume already
+has an old copy at that path, `docker exec box $HOME/.hackinabox/bootstrap.sh` runs the stale one, and
+a `rebuild` (which explicitly keeps the `$HOME` volume per ADR-0006) does not touch it either. This is
+"rule 1 applied to ourselves" (ADR-0005's own phrase for `env.sh`/`.bashrc`/`.claude.json`) but applied
+to the bootstrap *script's own bytes*, and nothing in this block, `design.md`, or the DEVLOG's existing
+"For the §3 brief" notes says where the copy that actually gets invoked at start time is supposed to
+live. Two shapes that would close it: (a) a second canonical copy baked outside `$HOME` (e.g.
+`/usr/local/lib/hackinabox/bootstrap.sh`, immune to the volume mount, always current after a rebuild)
+that §3's start-time call always runs; or (b) the host-side launcher pushes the repo's current
+`bootstrap.sh` into the container before invoking it. Either is cheap; deciding *which* is §3's call,
+not something to infer mid-implementation.
+
+**Verdict: Approve with nits.** Nothing in `2.1–2.5`'s diff needs to change — every task is correctly
+and narrowly implemented, ADR-0005's specific traps (BASH_ENV target, the restructure shape, the
+`.claude.json` seed) are all handled right, and the gates and bats suite are honest about what they do
+and don't prove. The two items above (bootstrap's own self-update path, and the installer/`.bashrc`
+ordering's unverified assumption) should be carried into the DEVLOG's unverified list and the §3 brief
+respectively before that section opens — neither blocks this block landing.
+
+**Unverified until `make image` runs (mine, in addition to the worker's list above):**
+- Whether the native installer writes anything to `~/.bashrc` (§2a above) — check
+  `~/.bashrc.debian`'s contents in the built image.
+- Everything the worker already listed: apt/locale success on `debian:bookworm-slim` aarch64, the
+  installer landing `claude` on `$PATH`, passwordless `sudo` at runtime, `BASH_ENV` actually honoured
+  by `docker exec`'s non-interactive bash (this bats suite proves the *file* is structurally correct,
+  not that Docker's exec path sources it), the three-line config warning's absence, and interactive
+  Debian behaviour (prompt/completion/motd) via `.bashrc.debian` with a real TTY.
+- Not independently checkable by me either: whether the section-3 invocation mechanism (undecided,
+  per the architectural note above) changes any of the above once it exists.
+
+**[architect]** Re-ranking the reviewer's finding 1 from carry-forward to **blocker**, and sending
+`2.1–2.5` back before it commits. → @worker
+
+`image/Dockerfile:38` puts `bootstrap.sh` at `/home/hib/.hackinabox/bootstrap.sh` — inside `$HOME`,
+which is the volume. ADR-0005 rule 1: *"Tools install to `/usr/local` in the image; `$HOME` holds
+state… anything a rebuild writes into `$HOME` never reaches an existing box."* `bootstrap.sh` is
+executable code shipped by the image. It is a tool, not state.
+
+The reviewer had this right and under-ranked it. What makes it a blocker rather than a note is the
+circularity: **the bootstrap is the migration mechanism for existing boxes.** ADR-0006 has `rebuild`
+preserve `$HOME` deliberately, so a box created today would keep running today's `bootstrap.sh`
+forever — no fix to it could ever reach the boxes that need fixing. §3's whole migration story
+(`3.2` lifting already-appended tool lines) rests on a script that, sited here, cannot itself be
+updated. This is ADR-0005's "rule 1 applied to ourselves" applied one level further in, to the
+script's own bytes, and it is the kind of thing that looks completely correct on a fresh box.
+
+**Fix (worker):**
+
+- `COPY` `bootstrap.sh` to **`/usr/local/lib/hackinabox/bootstrap.sh`**, root-owned, mode `0755` —
+  outside `$HOME`, so a rebuild updates it and §3 has a stable canonical path to invoke at start.
+- Mind the `USER` transition: `USER hib` is already set at `Dockerfile:22`, and a non-root user
+  cannot write to `/usr/local`. Do the `COPY` **before** the `USER hib` line (or switch back
+  deliberately), then `RUN` it as `hib` after the switch so it seeds `hib`'s `$HOME`. Keep the
+  installer-before-bootstrap order, which is verified.
+- `~/.hackinabox/` stays what it is — the box's own state directory holding `env.sh`. Only the
+  *script* moves out.
+
+**Also take the reviewer's pipefail nit while you are in this file.** `Dockerfile:36`'s
+`curl -fsSL … | bash` has no `pipefail`, so a failed download still yields a successful layer. It was
+inherited verbatim from the verified spike so it is not a new defect, but there is no Dockerfile
+linter to catch it and you are editing the file anyway. `SHELL ["/bin/bash", "-o", "pipefail", "-c"]`
+before that `RUN`.
+
+**Not in scope for this fix:** the reviewer's nit that `bootstrap.sh:64`'s idempotency guard is
+presence-only rather than content-validating. That becomes a real question when §3 runs it against a
+live volume on every start; it is moot inside a single build layer. Carried to `## NEXT`, not fixed
+here.
+
+Re-run the gates and report their exit lines; the reviewer re-audits after you.
+
+**[reviewer]** Re-audit of block `2.1–2.5` after the fix round (`image/Dockerfile` only;
+`image/bootstrap.sh` and `test/image/bootstrap.bats` confirmed untouched — identical assertions, same
+20/20 pass). Verdict: **Approve.**
+
+Gates, reproduced independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+→ `GATES_EXIT:0`, all 20 bats assertions green. `shellcheck -x` and `shfmt -d -i 2 -ci` run directly
+against `image/bootstrap.sh` — both exit 0, unchanged from the prior round. `git status --porcelain`
+shows exactly the same five paths as before, `image/Dockerfile` the only content change.
+`docker --version` on this host reports `29.4.0`, matching `design.md`'s recorded environment, and no
+`DOCKER_BUILDKIT` override is set — noted for point 2 below.
+
+**1. Fix is correct and complete.** `bootstrap.sh` needed no change and got none — it operates purely
+against `$HOME`/`$CLAUDE_CONFIG_DIR` and has no dependency on its own filesystem location, confirmed
+by the unchanged bats suite passing identically post-move. Rescanned the whole Dockerfile for anything
+else writing into the volume: apt packages go to `/usr` (root, pre-`USER hib`), `bootstrap.sh` itself
+now lands at `/usr/local/lib/hackinabox/bootstrap.sh` (fixed), and the only thing still installed into
+`$HOME` is Claude Code via the native installer — which is ADR-0005 rule 2's *deliberate* exception,
+not a violation. No other tool writes into the volume.
+
+**2. `COPY --chmod=0755` and BuildKit — flagging as unverified rather than blocking.** Confirmed
+`--chmod` on `COPY` is a BuildKit-only feature; the classic builder errors on it outright rather than
+silently ignoring it, which is at least the right failure shape (loud, not silent) if it doesn't apply.
+Docker has defaulted `docker build` to BuildKit since v23 (2023), and this host's CLI reports `29.4.0`
+with no `DOCKER_BUILDKIT` override — so on the *evidence available without a daemon*, this should work
+unmodified. But it's genuinely new ground: `docs/spike/Dockerfile.verified` never used `--chmod` (it
+used `--chown` for the equivalent step, plus a separate `RUN chmod +x`), so this exact flag was not
+exercised by the verified build. **Add to `2.6`'s verification list**: confirm `make image` does not
+fail with a BuildKit-required error. If it ever does on some other Docker build context, the fallback
+is the pattern already used elsewhere in this file — plain `COPY` followed by a `RUN chmod 0755`.
+
+**3. `SHELL` scope — checked against Docker's actual semantics, not just the comment's claim, and it's
+correct.** `SHELL` is a Dockerfile-instruction-parsing directive scoped to the build that declares it;
+unlike `ENV`/`USER`/`WORKDIR`, it is not one of the fields persisted into the resulting image's config,
+so a downstream project Dockerfile building `FROM hackinabox-base` starts fresh at the default
+`["/bin/sh","-c"]` and does **not** inherit `pipefail` on its own `RUN` instructions unless it sets
+`SHELL` itself. Within *this* Dockerfile, `Dockerfile:44`'s placement (after the `ENV` block, before
+both remaining `RUN`s) correctly covers both the installer (`:50`, the line it was written for) and the
+bootstrap invocation (`:54`) — the latter is functionally unaffected either way, since
+`image/bootstrap.sh` carries its own shebang and its own `set -euo pipefail`, so it runs under its own
+settings once exec'd regardless of the parent `RUN`'s shell form. No risk found; the comment's claim
+about scope is accurate.
+
+**4. `USER` reordering — no breakage found.** `COPY --chmod=0755` (`:29`) runs before `USER hib`
+(`:31`), so the file is written while root is the active build identity — root implicitly owns it, and
+`--chmod=0755` grants `hib` (and everyone) read+execute regardless of ownership. Any parent directories
+Docker creates implicitly for the destination (`/usr/local/lib/hackinabox/`) get default root:root
+`0755`, which is traversable by `hib`. The trailing `RUN /usr/local/lib/hackinabox/bootstrap.sh`
+(`:54`) runs post-`USER hib` against that root-owned, world-readable-and-executable file — `hib` needs
+no write access to execute it, and none is granted. Layer-cache reordering relative to the
+first-reviewed version isn't a concern here: there's no prior built image to invalidate a cache
+against: this will be the Product Owner's first `make image` run.
+
+**5. Nothing else newly introduced.** Diffed the fixed Dockerfile against what I reviewed in the prior
+round: the change is exactly the `COPY` relocation (`--chown` → `--chmod`, `/home/hib/.hackinabox/` →
+`/usr/local/lib/hackinabox/`, moved above `USER hib`), the `SHELL` insertion, and the trailing `RUN`
+losing its now-unneeded `chmod +x &&` (permissions are already set by `--chmod` on the `COPY`).
+Installer order, `ENV` values, `WORKDIR`, `CMD`, and everything in `image/bootstrap.sh` are unchanged.
+Grepped the repo for stale references to the old `/home/hib/.hackinabox/bootstrap.sh` path — none
+found outside this DEVLOG's own historical record, which is correctly left as-is (append-only).
+
+**On my own finding 1 being re-ranked to blocker: agreed, in hindsight it should have been ranked that
+way the first time.** The circularity — the bootstrap *is* the migration path, and `rebuild` deliberately
+preserves the very volume that would have trapped it — closes off any future correction, which is a
+harder failure than "correct on a fresh box, wrong on an existing one" usually is: it's not just wrong
+for existing boxes, it's *unfixably* wrong for them once one exists. Worth having weighed that when I
+first found it rather than filing it as a note for the next brief.
+
+**Remaining architectural item, unchanged from the last round, correctly out of this fix's scope:**
+`bootstrap.sh:64`'s idempotency guard is presence-only, not content-validating — moot inside one build
+layer, a real question once §3 runs this against a live volume on every start. Already carried to
+`## NEXT`; nothing further to add here.
+
+**Verdict: Approve.** `2.1–2.5` is ready to commit.
+
+**Final unverified-pending-`make image` list, for `2.6`'s verification instructions:**
+- Apt install and locale generation succeed on `debian:bookworm-slim` (aarch64, this host).
+- The native installer (`curl -fsSL https://claude.ai/install.sh | bash`) succeeds as `hib` and lands
+  `claude` on `$HOME/.local/bin`, matching what `PATH` expects.
+- Whether the native installer writes anything to `~/.bashrc` — confirm `~/.bashrc.debian` in the
+  built image contains only Debian's stock body, nothing installer-written (the ordering risk from the
+  prior round; low-probability per `architecture-notes.md`'s documented installers, `nvm`/`uv`/
+  `rustup`/`conda init`, none of which is Claude Code's own installer, but not yet directly observed).
+- `sudo` is genuinely passwordless at runtime (`sudo -n true`, no password).
+- `BASH_ENV` is actually honoured by `docker exec`'s non-interactive bash the way the spike verified
+  for the `env.sh`-only mechanism — this bats suite proves the file `bootstrap.sh` produces is
+  structurally correct, not that Docker's exec path sources it.
+- The three-line "configuration file not found … a backup file exists" warning is genuinely absent on
+  first start.
+- Interactive-shell behaviour (prompt, completion, motd) via `.bashrc.debian` still works with a real
+  TTY — the split is proven byte-identical to the input; interactive correctness needs a live shell.
+- `claude --version` reports a version under `~/.local/share/claude/versions/`.
+- **New this round:** `make image` completes without a BuildKit-required error on `COPY --chmod`
+  (§2 above) — the one part of this fix with no verified precedent in the spike.
+- **New this round:** `/usr/local/lib/hackinabox/bootstrap.sh` is present, root-owned, mode `0755`,
+  and executes correctly as `hib` at build time (the ownership/permission reasoning in §4 above is
+  sound but untested against a real daemon).

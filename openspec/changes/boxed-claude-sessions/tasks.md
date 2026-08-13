@@ -10,14 +10,14 @@
 
 ## 2. Base image
 
-- [ ] 2.1 Write `image/Dockerfile` for `hackinabox-base` on Debian slim: ca-certificates, curl, git,
+- [x] 2.1 Write `image/Dockerfile` for `hackinabox-base` on Debian slim: ca-certificates, curl, git,
       openssh-client, less, procps, locales
-- [ ] 2.2 Create the non-root user and grant it passwordless `sudo`
-- [ ] 2.3 Install Claude Code into the user's home directory via the native installer, so its
+- [x] 2.2 Create the non-root user and grant it passwordless `sudo`
+- [x] 2.3 Install Claude Code into the user's home directory via the native installer, so its
       self-update persists in the volume
-- [ ] 2.4 Seed an empty `.claude.json` at both the home root and the configured config directory, to
+- [x] 2.4 Seed an empty `.claude.json` at both the home root and the configured config directory, to
       suppress the "configuration file not found / a backup file exists" warning at every start
-- [ ] 2.5 Set `BASH_ENV` to the user's `.bashrc` and restructure `.bashrc` so Debian's stock body
+- [x] 2.5 Set `BASH_ENV` to the user's `.bashrc` and restructure `.bashrc` so Debian's stock body
       sits behind an interactive guard and appended installer lines run in both shell kinds
 - [ ] 2.6 Verify: a tool installer appending to `.bashrc` is picked up by a non-interactive shell,
       and interactive-only setup does not run in command shells
