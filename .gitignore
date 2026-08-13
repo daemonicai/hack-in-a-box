@@ -1,0 +1,5 @@
+# Personal, per-machine Claude Code permissions. The committed, team-wide
+# permissions live in .claude/settings.json alongside the agents that need them.
+.claude/settings.local.json
+
+.DS_Store

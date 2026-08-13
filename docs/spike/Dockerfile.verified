@@ -1,0 +1,33 @@
+# hackinabox-base — SPIKE v2. Adds sudo (S-1), BASH_ENV (PATH), seeded .claude.json.
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git openssh-client procps less locales sudo \
+    && sed -i 's/^# *\(en_GB.UTF-8\)/\1/' /etc/locale.gen && locale-gen \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV LANG=en_GB.UTF-8 LC_ALL=en_GB.UTF-8
+
+RUN useradd -m -u 1000 -s /bin/bash hib \
+    && echo 'hib ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/hib && chmod 0440 /etc/sudoers.d/hib
+
+USER hib
+WORKDIR /home/hib
+
+RUN curl -fsSL https://claude.ai/install.sh | bash
+
+# One env file for both shell kinds: BASH_ENV covers non-interactive, .bashrc covers interactive.
+# A session appends its own PATH exports here — that is S-1 registering its own installs.
+RUN mkdir -p /home/hib/.hackinabox \
+    && printf '# Sourced by every shell in this box. Sessions may append to this file.\n' \
+       >/home/hib/.hackinabox/env.sh \
+    && printf '\n# hack-in-a-box: load box env for interactive shells too\n. "$HOME/.hackinabox/env.sh"\n' \
+       >>/home/hib/.bashrc \
+    && printf '{}\n' >/home/hib/.claude.json \
+    && mkdir -p /home/hib/.claude && printf '{}\n' >/home/hib/.claude/.claude.json
+
+ENV PATH=/home/hib/.local/bin:$PATH \
+    CLAUDE_CONFIG_DIR=/home/hib/.claude \
+    BASH_ENV=/home/hib/.hackinabox/env.sh
+
+CMD ["sleep", "infinity"]

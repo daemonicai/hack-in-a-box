@@ -1,0 +1,218 @@
+# Architecture notes — staged for `design.md`
+
+**Status:** Decisions made 2026-08-13 (Architect ↔ Product Owner). Awaiting the verification spike,
+then `opsx:propose`.
+
+The load-bearing decisions are in [`docs/adrs/`](adrs/). This file holds the decisions that belong in
+the change's `design.md ## Decisions` but have nowhere to live until `opsx:propose` runs — including
+the **verbatim gate commands**, which `/dmons:scaffold` harvests to fill the `Makefile`.
+
+---
+
+## Decisions not promoted to an ADR
+
+| Decision | Why |
+|---|---|
+| **This project owns a base image, `hackinabox-base`.** It carries the non-root user, passwordless `sudo` (ADR-0006), the Claude Code install, git, the ssh client, locale setup, the `BASH_ENV` env file, and a seeded `.claude.json` — the parts C-1, S-1 and F-6 depend on. A scaffolded project Dockerfile starts `FROM hackinabox-base` and adds only its own toolchains. | Keeps the clean line with §8: this project owns the base and the *format*, `dmons:scaffold` owns the contents. A bug in the C-1-critical setup is then fixed once, not in every project. Also keeps F-2's first run to minutes rather than tens of minutes. |
+| **Base image distro: Debian slim**, matching Anthropic's reference container. | It is the configuration Claude Code is actually tested in; deviating buys nothing this project needs. |
+| **The launcher generates `settings.json` and `mcp.json` into a read-only mount on every start**, from the shape file. | ADR-0004's mechanism. Regenerating on every start means no stale copy of the shape can survive inside a box. |
+| **The launcher fails fast with a readable message** when the Docker socket is dead, the SSH agent is empty, or a declared read-only mount is missing. | Under F-6 a hang or a late failure reads as the tool being broken. |
+| **No `publish` target.** The project ships nothing to a registry — it is cloned and used in place. `make image` builds the base image locally and is deliberately *not* a gate (it needs a live Docker daemon). | Per the Apply Workflow: a publish target exists only where a project genuinely ships an artefact. |
+
+## Feature ideas — captured from the Product Owner, not yet decided
+
+### `hackinabox shell` — an interactive shell in a running box
+
+**Asked for 2026-08-13.** Opens a plain interactive `bash` in the same box a session is running in,
+so the Product Owner can keep two terminal tabs on one box: one running Claude, one for their own
+commands. It also gives them a way to change things inside the box by hand.
+
+Notes for `design.md`:
+
+- **ADR-0006 is what makes this possible.** A long-lived container accepts any number of concurrent
+  `docker exec` attachments to the same box. Under the rejected ephemeral model the second tab would
+  have been a *different* container with a different `/usr` — the feature would not have existed.
+- Mechanically it is the same shape as the main path: `exec docker exec -it <box> bash -l`. The
+  interactive shell reads `.bashrc`, which sources `~/.hackinabox/env.sh` (ADR-0005), so the human's
+  tab and the session's tool shells resolve identical `PATH`s. That property is worth an explicit
+  test — a human debugging a "works in my tab, not for Claude" difference is exactly the friction
+  this project exists to remove.
+- **It is contents access, not shape access.** The shell lands inside a box whose mounts, network
+  and MCP config were fixed at creation time from outside, so S-2 is untouched. With ADR-0006's
+  `sudo`, the human can do anything a session can — which is the point.
+- Open: whether it should refuse to open a shell on a box that is not running, or start it (probably
+  start it — F-1 argues one command should just work), and whether `hackinabox <box>` and
+  `hackinabox shell <box>` should share the create-if-absent path.
+
+## Open, deliberately deferred to `opsx:propose`
+
+- The exact command surface of the launcher beyond `hackinabox <box>` — `shape`, `rebuild`, `reset`
+  are named in the ADRs, plus `shell` above; whether there are others is a design question.
+- Where `~/.hackinabox` sits and how a box is registered the first time.
+- §10.4.5 — how F-6 is verified beyond the spike (editor integration and resume semantics in
+  particular are untested).
+
+## Gate commands
+
+Single stack, so targets are unprefixed. Every tool below is confirmed installed on this host.
+
+| Gate | Command | Exit label |
+|---|---|---|
+| build | `bash -n hackinabox lib/*.sh` | `BUILD_EXIT` |
+| test | `bats test/` | `TEST_EXIT` |
+| format | `shfmt -d -i 2 -ci .` | `FORMAT_EXIT` |
+| lint | `shellcheck -x hackinabox lib/*.sh` | `LINT_EXIT` |
+| validate | `openspec validate --all --strict` | `VALIDATE_EXIT` |
+
+`openspec validate` needs an explicit target: the bare `--strict` form validates nothing and exits 1,
+so it must never be used as the gate. `--all --strict` exits 0 when valid.
+
+`shfmt -d` is the **check** mode — it prints a diff and exits non-zero without rewriting anything.
+There is no compile step for a Bash project, so `bash -n` (syntax check across all scripts) is what
+`build` means here. All five are non-interactive and exit non-zero on failure.
+
+## The verification spike — results, 2026-08-13
+
+§10.3 records that "zero permission prompts" is an unverified empirical claim about a configuration
+nobody has run. The Product Owner chose to measure the bar before the architecture is built against
+it. Run on OrbStack 2.2.3 / Docker 29.4.0, Debian bookworm-slim, Claude Code 2.1.231 native install.
+
+| # | Question | Result |
+|---|---|---|
+| 1 | Does `--dangerously-skip-permissions` refuse as root? | **Yes.** uid 0 → exit 1, `cannot be used with root/sudo privileges`. uid 1000 → accepted, proceeds to `Not logged in · Please run /login`. C-1 depends on the non-root user. |
+| 2 | Does the OrbStack SSH agent socket work? | **Yes.** `/run/host-services/ssh-auth.sock` mounts live and `ssh-add -l` reaches the host agent. The raw host `$SSH_AUTH_SOCK` path fails with `Permission denied` — only the magic path works. ADR-0002 stands; the `~/.ssh` fallback is unused. |
+| 3 | Is `host.docker.internal` reachable (H-1)? | **Yes**, resolves to `0.250.250.254`. |
+| 4 | Is a loopback-bound host port a control for H-2? | **No.** A host service bound to `127.0.0.1` only answered HTTP 200 from inside a box. Recorded in ADR-0004 as the measured extent of the H-2 gap. |
+| 5 | Do C-2/C-3 mounts behave? | **Yes.** The writable bind accepted writes; the `:ro` bind rejected them with `Read-only file system`. |
+| 6 | Does a `$HOME` named volume seed from the image (ADR-0005 rule 2)? | **Yes.** `claude --version` → 2.1.231 from `~/.local/share/claude/versions/`. Session state (`sessions/`, `projects/`) and **both** copies of `.claude.json` land in the volume. |
+| 7 | Exit code passthrough | **Yes**, `exit 42` propagated intact. |
+
+**New finding, not predicted.** Running the installer during the image build leaves
+`~/.claude/backups/` with no `.claude.json` beside it, and every start then prints a three-line
+`Claude configuration file not found … a backup file exists` warning. It is noise rather than a
+prompt, but it is on the F-6 path and it is exactly the class of interruption §10.3 asks us to hunt.
+Mitigation recorded in ADR-0005.
+
+### Round 2 — from the Product Owner's first real session
+
+The first interactive session **installed `nvm` and Node LTS with no prompt and no human
+involvement**: S-1 confirmed in practice, and the strongest evidence so far that the headline bar is
+reachable. It also surfaced two things, one reported and one behind it.
+
+**Reported:** tools installed at runtime were missing from `$PATH` in later sessions. Not a broken
+`.bashrc` — the standard Debian interactivity guard (`case $- in *i*) ;; *) return;;`) means
+`.bashrc` deliberately does nothing for the non-interactive shells Claude Code's Bash tool spawns.
+Fixed in the base image with `BASH_ENV` (ADR-0005), verified: a fresh non-interactive shell picks up
+exports a session appended.
+
+**Behind it:** the session reached for `nvm` because it had no choice — no `sudo`, so `apt` was
+unavailable and S-1 was only half true. Resolved by ADR-0006 (passwordless `sudo`, long-lived box).
+
+Re-verified end to end on a rebuilt base image:
+
+| Check | Result |
+|---|---|
+| `sudo apt-get install jq` from a session | succeeded, no prompt — S-1 as written |
+| Session appends to `env.sh`, new shell reads it | picked up in a fresh non-interactive shell |
+| Stop → start | `/usr` package and `$HOME` tool both survived |
+| Recreate container, same volume | `/usr` package gone, `$HOME` tool survived — the intended rebuild contract |
+| Seeded `.claude.json` | the three-line config warning is gone; startup goes straight to login |
+| Exit code through `docker exec` | `42` intact |
+
+### Round 3 — the second session, and the correction it forced
+
+The .NET SDK installed with no permission prompts (S-1 again), and was again missing from `$PATH`
+afterwards — the `nvm` failure repeating with a different toolchain.
+
+The first diagnosis was wrong in an instructive way. Both the in-box session and the initial fix here
+assumed Debian's interactivity guard was what stopped a tool shell reading `.bashrc`. It is not:
+**`bash -c` never sources `.bashrc` at all**, verified with the target line placed above the guard.
+Any "move the exports above line 5" fix would have looked correct and changed nothing.
+
+The Product Owner then supplied the fact that settles the design: **those lines are written by the
+installers themselves**, not by the agent — `nvm`, `uv`, `rustup` and `conda init` all append to
+`.bashrc`. That rules out the education-only approach outright. No `CLAUDE.md`, however well
+written, reaches a `curl | bash` installer. The box must make `.bashrc` work rather than teach
+everyone to avoid it.
+
+Resolved in ADR-0005: `BASH_ENV=$HOME/.bashrc`, with Debian's body moved behind an interactive
+guard so tool shells skip it. Verified:
+
+| Check | Result |
+|---|---|
+| Installer appends to `.bashrc`, non-interactive tool shell | tool resolves, env var set — the failing case, fixed |
+| Same, interactive shell | works |
+| PS1 / bash_completion in tool shells | not loaded — no per-command tax |
+| Debian setup in interactive shells | intact |
+| `~/.hackinabox/env.sh` route | still works |
+
+The box also gains a `~/.claude/CLAUDE.md` stating its contract (ADR-0004) — no longer needed for
+`$PATH`, but it is the mechanism S-3 was assuming and lacked.
+
+**Migration of the existing box exposed one more thing, and it is the S-1/S-3 loop working for
+real.** With `$PATH` fixed, `dotnet` resolved in both shell kinds but the runtime still failed:
+`bookworm-slim` ships no `libicu`, which .NET requires. `dotnet --list-sdks` had masked it, because
+that path never loads the managed runtime. The session fixed it itself — `sudo apt-get install
+libicu72`, no prompt — and it survived a restart. Under ADR-0006 it would be reset by a rebuild,
+which is precisely the signal that it belongs in the project's Dockerfile.
+
+Two things follow for `design.md`:
+
+- **The base image stays minimal, and toolchain OS dependencies are the project Dockerfile's job**
+  (`dmons:scaffold`'s territory per §8). `hackinabox-base` should not accumulate every language's
+  native dependencies.
+- **A first-run gap between "installed" and "working" is normal and self-healing**, because S-1 gives
+  the session `sudo`. Worth stating in the README so it does not read as a defect.
+
+### Verdict on §10.3
+
+**The bar is real.** Of the interruptions §10.3 warned might survive `--dangerously-skip-permissions`,
+every one is now either eliminated or accounted for: the root refusal (non-root user), the workspace
+trust dialog (persisted config), MCP approval (no prompt), and update notices (none observed).
+Authentication remains the single accepted first-run cost, exactly as F-4 states. A real session
+installed two toolchains and worked in the project without asking for anything.
+
+Two caveats stay attached to that verdict, both recorded above: the eight undeclared claude.ai
+connectors are latent authentication interruptions until `--strict-mcp-config` is in the launch
+path, and whether the auto-updater interrupts on interactive start is still unobserved.
+
+### Remaining observations
+
+
+
+Everything above is mechanical and now settled, and one real session has run clean through an
+unattended toolchain install. What is still unobserved — each of it an interactive behaviour that
+cannot be exercised by driving a TTY from a tool harness:
+
+- ~~the workspace **trust dialog**~~ — **confirmed absent** (2026-08-13). It does not appear on start,
+  including after the box was recreated from a new container against the same volume. `~/.claude.json`
+  persisting on the `$HOME` volume (ADR-0005) is what buys this.
+- ~~**MCP server approval**~~ — **tested 2026-08-13** against a minimal HTTP MCP fixture on the host.
+  No approval prompt arose; more usefully, **H-1 was proved end to end** (a box reached
+  `host.docker.internal:18777/mcp`, completed `initialize` / `tools/list`, and the model could call
+  the tool). Two results recorded in ADR-0004: a `.mcp.json` planted in the writable project *is*
+  loaded without the flag, and `--strict-mcp-config` reduces the session to exactly the declared
+  server. **Settled:** an interactive `/mcp` lists all eight of the account's claude.ai connectors,
+  each reporting *needs authentication*. The box holds no working credentials to them — the earlier
+  `✔ Connected` from `claude mcp list` was transport reachability, not access — but they are
+  undeclared openings and latent auth interruptions. Recorded in ADR-0004; `--strict-mcp-config` is
+  the mitigation and is now load-bearing for C-5. **Confirmed interactively:** launched with a
+  declared config and the flag, `/mcp` reports *no servers* instead of the eight connectors.
+- **first-run onboarding/theme** selection — predicted first-run only
+- **update notices** under F-5 — **partly settled 2026-08-13.** A box pinned to 2.1.200 ran a print-mode
+  session with no notice, no interruption and no auto-update. `claude update` inside the box then
+  fetched 2.1.231, and that new version survived both a restart **and** a rebuild (container
+  destroyed, `$HOME` volume kept) — the ADR-0005 rule 2 claim, proved with a real version change.
+  **Still open:** whether the auto-updater fires on *interactive* start and whether it interrupts.
+  Note also that old versions accumulate under `~/.local/share/claude/versions/` in the volume, so
+  the launcher may eventually want a prune step.
+- ~~**F-6 in anger**~~ — **passed, 2026-08-13.** Terminal resize fine. `Ctrl-C` fine. `--resume`
+  fine — the item §10.4.5 flagged as least likely to be free across the boundary, and the one whose
+  failure would have reshaped the design. `less` pages correctly in a real terminal tab.
+
+  One apparent failure was **not** one: `! less file` does not page, because the `!` shell-out
+  captures output instead of allocating a TTY. That is identical to host behaviour, so it is
+  host-parity rather than a container regression — exactly what F-6 asks for.
+
+§10.4.5 already flagged that "feels the same" covers editor integration and resume semantics, and
+neither is free across a container boundary. Those stay open going into `opsx:propose`.

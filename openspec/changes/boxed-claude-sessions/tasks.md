@@ -1,0 +1,98 @@
+## 1. Repository and gate surface
+
+- [ ] 1.1 Create the repository layout: `hackinabox` (entry script), `lib/`, `image/`, `test/`
+- [ ] 1.2 Write the root `Makefile` with `build`, `test`, `format`, `lint`, `validate` targets, each
+      printing `LABEL_EXIT:<n>` and exiting with it
+- [ ] 1.3 Add a non-gate `make image` target that builds the base image (needs a live Docker daemon,
+      so it must not be wired into any gate)
+- [ ] 1.4 Add a `bats` harness under `test/` with one passing smoke test, so `make test` is real
+- [ ] 1.5 Verify all five gates run non-interactively and exit non-zero on failure
+
+## 2. Base image
+
+- [ ] 2.1 Write `image/Dockerfile` for `hackinabox-base` on Debian slim: ca-certificates, curl, git,
+      openssh-client, less, procps, locales
+- [ ] 2.2 Create the non-root user and grant it passwordless `sudo`
+- [ ] 2.3 Install Claude Code into the user's home directory via the native installer, so its
+      self-update persists in the volume
+- [ ] 2.4 Seed an empty `.claude.json` at both the home root and the configured config directory, to
+      suppress the "configuration file not found / a backup file exists" warning at every start
+- [ ] 2.5 Set `BASH_ENV` to the user's `.bashrc` and restructure `.bashrc` so Debian's stock body
+      sits behind an interactive guard and appended installer lines run in both shell kinds
+- [ ] 2.6 Verify: a tool installer appending to `.bashrc` is picked up by a non-interactive shell,
+      and interactive-only setup does not run in command shells
+
+## 3. Start-time bootstrap
+
+- [ ] 3.1 Write the idempotent bootstrap: create-if-missing, append-if-absent, safe to run on every
+      start
+- [ ] 3.2 Bootstrap the `.bashrc` restructure on an existing box, lifting already-appended tool lines
+      into the new tail rather than stranding them behind the interactive guard
+- [ ] 3.3 Bootstrap the in-box `~/.claude/CLAUDE.md` stating the box contract: `sudo` is available,
+      the writable directory and read-only mounts, and that shape changes must be asked for
+- [ ] 3.4 Verify: an existing box created before a bootstrap addition receives it on next start, and
+      repeated starts make no further changes
+
+## 4. Shape declaration
+
+- [ ] 4.1 Define the shape file format (sourced Bash fragment) and its location outside every
+      writable path
+- [ ] 4.2 Implement shape resolution: parse the declaration into the writable directory, read-only
+      mounts, host MCP servers, and credential options
+- [ ] 4.2a Translate host paths to container paths explicitly — the shape file declares host paths
+      for mounts, while every path handed to Claude Code (`--settings`, `--mcp-config`) is a
+      container path. Never pass an unexpanded `~` across the boundary
+- [ ] 4.3 Implement `hackinabox shape <box>`, printing every resolved opening
+- [ ] 4.4 Generate `settings.json` and `mcp.json` from the resolved shape on every start, into a
+      read-only mount
+- [ ] 4.5 Verify: the shape file is absent from inside a box, and a read-only mount rejects writes
+
+## 5. Launcher and box lifecycle
+
+- [ ] 5.1 Implement preflight: Docker socket reachable, declared mounts present, SSH agent holds an
+      identity — each failing with a message naming the specific problem
+- [ ] 5.2 Implement create-if-absent and start-if-stopped for a box's long-lived container
+- [ ] 5.3 Implement the session launch: `exec docker exec -it <box> claude` with permission checks
+      disabled, as the non-root user, with `--settings`, `--mcp-config` and `--strict-mcp-config`
+- [ ] 5.4 Implement `hackinabox shell <box>` opening an interactive shell in the running box
+- [ ] 5.5 Implement `hackinabox stop`, `rebuild`, and a separately named destructive `reset`
+- [ ] 5.6 Implement listing boxes, reporting each box's state and image age
+- [ ] 5.7 Verify: first run creates and attaches; a later run attaches in seconds; exit codes
+      propagate; two terminals can share one box
+
+## 6. Git access
+
+- [ ] 6.1 Mount the host SSH agent socket at the documented magic path and set `SSH_AUTH_SOCK` in the
+      box, when the box's shape declares it
+- [ ] 6.2 Supply `known_hosts` through a declared read-only mount so a first push is not interrupted
+      by host-key verification
+- [ ] 6.3 Verify: a session can push, no private key material is present in the box, and an agent
+      holding no identity is reported at launch rather than at push time
+
+## 7. Host MCP bridge
+
+- [ ] 7.1 Translate declared host MCP servers into the generated `mcp.json`, addressed via
+      `host.docker.internal`
+- [ ] 7.2 Ensure `--strict-mcp-config` is always in the launch path, never conditional
+- [ ] 7.3 Verify: a declared server's tool is callable; a `.mcp.json` planted in the project is
+      ignored; the account's connectors do not appear in an interactive session
+
+## 8. Documentation
+
+- [ ] 8.1 Write the README: what the boundary protects (the host and other projects) and what it does
+      not (anything handed into a box), per the trust model
+- [ ] 8.2 State that host MCP declaration bounds what Claude Code loads, not what the box can reach
+      over the network
+- [ ] 8.3 Document the host prerequisites: OrbStack running, and an SSH agent loaded with the key
+      (`AddKeysToAgent` / `UseKeychain`, which are not set by default)
+- [ ] 8.4 Document the `dmons:scaffold` contract: project toolchains install outside the home
+      directory, or they will never update on an existing box
+
+## 9. Close the open questions
+
+- [ ] 9.1 Determine whether the auto-updater fires on interactive start and whether it interrupts
+- [x] 9.2 Confirm `--strict-mcp-config` clears the account connector list in an interactive `/mcp` —
+      **confirmed 2026-08-13**: `/mcp` reports no servers. Keep a regression test for it
+- [ ] 9.3 Decide whether `hackinabox shell` starts a stopped box and whether it shares the
+      create-if-absent path
+- [ ] 9.4 Add a prune step for accumulated Claude Code versions in the volume, if it proves necessary
