@@ -56,12 +56,19 @@ interpret the log.
 `make image` builds the base image. It is **not** a gate — it needs a live Docker daemon — and no
 agent runs it; it is the Product Owner's, as `publish` and `clean` would be if this project had them.
 
-**The Makefile is yours (Architect), not the workers'.** When a block adds a script directory, a test
-suite, or a stack that the existing targets don't cover, *you* update the Makefile and say so in the
-DEVLOG. Note in particular that the gates scope themselves to `SHELL_FILES` (`hackinabox`,
-`lib/*.sh`) — a shell script added anywhere else is never syntax-checked, formatted, or linted. A
-worker that needs a target changed stops and reports it; it does not edit the Makefile, and it does
-not route around it by calling the raw toolchain.
+**The Makefile is yours (Architect), not the workers'.** When a block adds a test suite or a stack
+that the existing targets don't cover, *you* update the Makefile and say so in the DEVLOG. A worker
+that needs a target changed stops and reports it; it does not edit the Makefile, and it does not
+route around it by calling the raw toolchain.
+
+The gates scope themselves to `SHELL_FILES` — **every `*.sh` in the tree plus `hackinabox`, minus
+`docs/`**. That scope is *discovered*, so a shell script added in a new directory is gated the moment
+it appears and no one has to remember to widen anything. `docs/` is the one exception, holding
+preserved spike material that is reference rather than source. `make shell-files` prints the current
+scope; `test/gate-scope.bats` asserts it. If you ever narrow this to an explicit list, understand
+what you are giving up: an earlier version listed `hackinabox` and `lib/*.sh`, which scoped the gates
+to exactly the two files that existed at the time, and a broken script dropped into `image/` passed
+all five.
 
 ---
 

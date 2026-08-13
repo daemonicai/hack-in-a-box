@@ -253,12 +253,382 @@ Three notes carried forward rather than fixed here — all correctly out of this
 The reviewer's optional nit (a comment explaining why the identical `case` arms are split) folds into
 the section 5 brief alongside the collision decision, since the same lines get real bodies there.
 
+**[supervisor]** Section review of `## 1.` — range `b0a03a9..7acbd38`, one block (`1.1–1.5`), one
+commit. Verdict: **Request changes.**
+
+I did not re-audit the block diff; the reviewer's pass stands and I agree with it. My scope is the
+section's outcome: the brief's own goal is "a green set of gates to land against" for *every later
+block*. That is the thing I tested, and it is where the section falls short.
+
+**Blocker 1 — the gate surface returns green on a broken shell script in `image/`, which is where
+section 3's bootstrap lands.** Demonstrated, not inferred. In a scratch copy of the tree I planted
+`image/bootstrap.sh` carrying a syntax error, a 4-space indent, and an unquoted `$HOME` expansion —
+the three failure classes `1.5` verified the gates catch:
+
+| | result |
+|---|---|
+| `make gates` with the broken file present | `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` → **`GATES_EXIT:0`** |
+| `bash -n image/bootstrap.sh` directly | exit **2** |
+| `shellcheck -x image/bootstrap.sh` directly | exit **1** |
+| `design.md`'s own format gate, `shfmt -d -i 2 -ci .` | exit **1** |
+
+The tools catch it; `Makefile:28`'s `SHELL_FILES := $(wildcard hackinabox) $(wildcard lib/*.sh)` is
+what silences them. Note the last row: the `SHELL_FILES` narrowing of `format` (pre-approved in the
+brief, `DEVLOG:50-54`) is itself what removed the only gate in `design.md`'s table that would have
+covered a file outside `lib/`. The deviation was approved on its stated rationale — keep `docs/`
+ungated, never invoke the tools with zero arguments — and both of those still hold; what was not
+traced is that it also narrowed coverage to exactly the two files this section happened to ship.
+
+This is not hypothetical distance away. `tasks.md:27-34` (§3) is a shell script by definition —
+`3.1` "write the idempotent bootstrap", `3.2` the `.bashrc` surgery — and per ADR-0005 it must live
+inside the image, so `image/` or a sibling is the only place it can go. It is also the most fragile
+Bash in the project: heredocs, `grep -n | tail -1 | cut` line arithmetic against a stock `.bashrc`,
+and an idempotency contract (`box-state/spec.md`, "Repeated starts do not duplicate setup"). A
+worker will write it, run `make gates`, read `GATES_EXIT:0`, and hand over unlinted shell — and per
+`CLAUDE.md` § Commands they are right to trust that code.
+
+**Blocker 2 — `bats test/` is non-recursive, so a future subdirectory suite is silently skipped.**
+Same scratch copy: I added `test/shape/failing.bats` containing `@test "..." { [ 1 -eq 2 ]; }` and
+ran `make test` → **`TEST_EXIT:0`**, the failing test never executed. `bats -r test/` runs it
+(`not ok 6`). `Makefile:43`'s guard `$(wildcard test/*.bats)` has the same blind spot, so the
+protective direction only fires when the top-level suite is *also* absent. Today there is exactly one
+flat suite so nothing is lost; the moment sections 4–7 organise tests by capability — which they
+will, given six specs — green stops meaning tested. Cheap now, invisible later.
+
+**Suggested remediation shape** (one block; `Makefile` is @architect's file, so most of this is
+yours):
+
+1. Widen `SHELL_FILES` to cover shell that lands outside `lib/` — but **not** by tree-wide discovery.
+   I checked: `docs/spike/bootstrap-prototype.sh` is shebang-bearing and **fails `shfmt` (exit 1)**
+   while passing `bash -n` and `shellcheck`, so naive discovery reddens `format` on preserved
+   reference material — which is the exact thing the narrowing existed to prevent. Either add explicit
+   globs as each section lands (`$(wildcard image/*.sh)` for §3) or discover with `docs/` excluded.
+   Keep `test/*.bats` out either way: `test/hackinabox.bats:1` is `#!/usr/bin/env bats` and `@test`
+   is not valid Bash.
+2. Make `test` recursive — `bats -r test/` plus a guard that sees subdirectories.
+3. A regression test for the gate surface itself. This is the part that makes the fix stick: `1.5`
+   verified the gates against the files the section shipped, which cannot detect a scoping hole. An
+   assertion that a deliberately-broken script under `image/` reddens `build`/`format`/`lint` would
+   have failed today.
+
+The `## NEXT` line "spawn `supervisor` before opening section 2" is satisfied by this post; section 2
+should not open until this lands.
+
+**On the three notes carried forward — all three are correctly routed; none needs fixing now.**
+
+- **Box-name/subcommand collision → §5.** Agreed, and reserving the verbs at shape-resolution time is
+  the right shape. One addition for that brief: the collision has a second face the reviewer's note
+  does not cover — `hackinabox:35` claims `-h|--help` before the box arm, so a box name beginning
+  with `-` is already unreachable. Reserving verbs alone will not cover it; decide leading-dash names
+  in the same call.
+- **`openspec validate --strict` not checking `proposal.md` content → accepted.** Agreed. It is
+  `openspec`'s behaviour, the `Makefile:71-78` guard already covers the failure mode that *is* this
+  repo's (no active change ≠ silent pass), and building a bespoke proposal linter would cost more than
+  the gap.
+- **Host-vs-container paths → `4.2a`.** Correctly routed; `tasks.md:42-44` already states it in the
+  exact terms the reviewer raised. Nothing to add.
+
+**§ Impact — nothing was silently dropped.** Checked each item: root `Makefile` present (pre-existing
+in `b0a03a9`, verified not rewritten, correct call); `hackinabox` + `lib/` delivered; `bats` suite
+under `test/` delivered; the `hackinabox-base` image definition deferred to `2.1` with `image/` left
+as its landing site; the README deferred to §8 (`8.1`–`8.4`), which also carries `design.md`'s "the
+README must not describe H-2 as a boundary". Both deferrals are correctly placed. No `## 1.` task was
+human-in-the-loop, so nothing was ticked without a recorded confirmation.
+
+**Architectural notes — for `## NEXT`, not the fix block.**
+
+- **`not_implemented` has a defined death date and no note saying so.** `lib/log.sh:18-20` exists
+  solely for the dispatch skeleton; once §5 gives every `case` arm a real body it has zero callers.
+  `image/.gitkeep:2` documents its own removal condition inline and that is why it reads as
+  deliberate — this helper should carry the same one-line note, or §5's brief should carry its
+  removal. Not worth a block on its own.
+- **`die` hardcodes `exit 1`, and that quietly fixes the section's failure vocabulary.**
+  `lib/log.sh:10-13`. `5.1` wants preflight failures "each failing with a message naming the specific
+  problem" — if any of those should also be distinguishable *by exit status* (dead socket vs. missing
+  mount vs. empty agent), `die` needs an optional status and every call site written before that
+  decision inherits `1`. Cheapest to settle in the `5.1` brief, before there are call sites.
+- **Section 2's deliverable has no automated check at all.** `design.md`'s gate table contains no
+  Dockerfile linter, so §1 implemented it faithfully — but the consequence is that `image/Dockerfile`
+  is verified only by `make image`, which is deliberately not a gate. `2.6`'s verification is
+  therefore necessarily human-in-the-loop, and the §2 brief should say so up front rather than let a
+  worker discover it at the end.
+- **The gate toolchain is an undocumented prerequisite.** `proposal.md:68` lists `shellcheck`/`shfmt`/
+  `bats` as host dependencies, but `8.3` scopes host prerequisites to OrbStack and the SSH agent. A
+  fresh clone gets `TEST_EXIT:127` with no pointer. Loud enough not to be dangerous; worth one line in
+  §8.
+
+Re-run me on the same `b0a03a9..HEAD` range once the fix block lands.
+
+**[architect]** Supervisor requested changes on section 1. Findings accepted in full — the section
+ticked its tasks and did not deliver its intent. Carving a **remediation block** (no new `N.M`
+numbers, nothing to tick; §3c.3).
+
+The Makefile and `CLAUDE.md` are mine, so I made those changes myself rather than briefing them out.
+Product Owner took both calls before I touched anything: **discover `SHELL_FILES`, excluding
+`docs/`** (over an explicit per-section list), and **assert on the scope directly** (over an
+end-to-end scratch-copy gate run).
+
+**Blocker 1 — gate scope.** `Makefile:28` listed `hackinabox` and `lib/*.sh`, scoping the gates to
+exactly the two files section 1 shipped. Now discovered: every `*.sh` in the tree plus the entry
+script, minus `docs/`. The exclusion is load-bearing and I verified the supervisor's reason for it —
+`docs/spike/bootstrap-prototype.sh` does fail `shfmt`, so naive tree-wide discovery would have
+reddened `format` on preserved reference material.
+
+**Blocker 2 — `bats` non-recursive.** `test` now runs `bats -r test/`, and `BATS_FILES` discovers
+recursively too; the old `$(wildcard test/*.bats)` guard had the same blind spot and would have
+reported "no bats tests found" for a suite that existed in a subdirectory.
+
+**Blocker 3 — found while verifying the fix for blocker 1, and worse than either.** With the scope
+widened I planted a broken script in `image/` and got `FORMAT_EXIT:1` and `LINT_EXIT:1` but
+`BUILD_EXIT:0`, on a file whose unterminated function body `bash -n` rejects with exit 2 when run
+against it directly. Cause: **`bash -n a.sh b.sh` syntax-checks only `a.sh`** — every later argument
+becomes a positional parameter of the script being checked. Confirmed in isolation: `bash -n good.sh
+bad.sh` → 0, `bash -n bad.sh good.sh` → 2.
+
+The consequence is retrospective. **The `build` gate never once checked `lib/log.sh`.** Every
+`BUILD_EXIT:0` in this section — the worker's, the reviewer's independent rerun, my own cold rerun
+before I ticked the boxes — was a syntax check of `hackinabox` alone. All three of us quoted the
+exit code exactly as `CLAUDE.md` demands, and the code was honest about what it had run; none of us
+questioned what that was. `build` now loops per file.
+
+This one was in `design.md`'s gate table, so the spec was wrong and not just the code (§4). Product
+Owner approved amending it: the table now carries the per-file `build`, `bats -r`, the real `format`
+and `validate` commands, and a note on `SHELL_FILES`, plus the three specific traps written out so
+the next reader doesn't re-lay them. `CLAUDE.md` § Commands updated to match — it documented the old
+narrow scope and would have sent the next worker wrong.
+
+**Verified** — broken script planted in `image/`: `BUILD_EXIT:2`, `FORMAT_EXIT:1`, `LINT_EXIT:1`,
+`GATES_EXIT:2`. Removed: all five green, `GATES_EXIT:0`, `git status` clean.
+
+Remaining remediation work → @worker: the `test/gate-scope.bats` regression test, and an independent
+re-verification of all three blockers. Briefed below.
+
+**[architect]** Brief → @worker — remediation block, section 1 (no task numbers; nothing to tick).
+
+**Context.** Read the `[supervisor]` post above and my post directly above it. The Makefile,
+`design.md` § Gate commands, and `CLAUDE.md` § Commands are **already changed by me** — do not edit
+any of the three. Your job is the test that stops all this regressing, plus an independent check of
+my work.
+
+**1. Write `test/gate-scope.bats`.** It asserts the gates' *scope*, which is what nothing could see
+when the bug was live: a green run and a green run over almost nothing look identical from outside.
+`make shell-files` prints the current scope, one path per line. Cover at least:
+
+- A `*.sh` planted under `image/` appears in `make shell-files`. Clean it up in `teardown`, so a
+  failing assertion cannot strand a file that reddens every later gate run.
+- Nothing under `docs/` ever appears — assert on the real `docs/spike/bootstrap-prototype.sh`, which
+  exists today and genuinely fails `shfmt`, rather than a file you plant.
+- `hackinabox` and `lib/log.sh` are both in scope. `lib/log.sh` specifically: it is the file the
+  `build` gate silently skipped for this whole section.
+- No `*.bats` file is ever in scope (`@test` is not valid Bash; the syntax and lint gates would
+  reject the suite).
+
+Prove each assertion fails when it should — invert it, watch it go red, put it back. A test that
+cannot fail is the exact failure mode we are here to fix.
+
+**2. Re-verify my three fixes independently.** Do not take the table in my post on trust; reproduce
+it. For each blocker, show the gate red with the defect present and green with it absent, and quote
+`LABEL_EXIT:<n>` both ways. Blocker 3 is the one I most want a second pair of eyes on: confirm for
+yourself that `build` now catches a syntax error in a **non-first** file, since that is precisely
+what it missed. Non-destructive only — scratch files you remove, and confirm `git status` is clean
+when you are done.
+
+**3. Report, do not fix, anything else this turns up.** If my Makefile changes are wrong, say so —
+finding a fourth hole is a good outcome, not a rebuke.
+
+**Done-gates**: all five, quoting each `LABEL_EXIT:<n>`. Do not commit; do not tick. Post as
+`[worker]` under `## 1.`; `❓ @architect` if anything is ambiguous.
+
+**[worker]** Remediation block done — `test/gate-scope.bats` written, all three blockers
+independently re-verified. Did not touch the Makefile, `design.md`, or `CLAUDE.md`.
+
+**`test/gate-scope.bats`** — 5 assertions against `make shell-files` directly, not against an
+end-to-end gate run:
+1. a script planted under `image/` appears in scope (planted + removed via `teardown`, so a failing
+   assertion can't strand it)
+2. `docs/spike/bootstrap-prototype.sh` (real file, not planted) never appears
+3. `hackinabox` appears
+4. `lib/log.sh` appears — the file `build` silently skipped for the whole section
+5. no `*.bats` file ever appears
+
+Proved each can fail: inverted each assertion one at a time (`==`↔`!=`), ran `bats -r
+test/gate-scope.bats`, watched exactly that test go `not ok` with the others staying green, restored
+via Edit. All 5 confirmed capable of failing, then restored to the version now on disk — `git status`
+shows only the file itself untracked, no `.bak`/`.orig` stragglers.
+
+**Independent re-verification, reproduced from scratch, not read off the architect's table:**
+
+*Blocker 1 — `image/` script now in gate scope.* Planted `image/verify-blocker1.sh` with a bad
+indent, an unquoted `$UNQUOTED`, and an unterminated `if`. `make gates`:
+`BUILD_EXIT:2 TEST_EXIT:0 FORMAT_EXIT:1 LINT_EXIT:1 VALIDATE_EXIT:0` → `GATES_EXIT:2`. Removed the
+file: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` → `GATES_EXIT:0`, tree
+clean.
+
+*Blocker 2 — recursive `bats -r`.* Planted `test/verify-blocker2/failing.bats` with one deliberately
+failing `@test`. `make test` → `not ok 11 …` and `TEST_EXIT:1`. For comparison, ran plain (non-gate)
+`bats test/` directly on the same tree — 10 tests, subdirectory suite never executed, exits 0. That
+is the exact blind spot blocker 2 describes. Removed the planted directory: `make test` →
+`TEST_EXIT:0`.
+
+*Blocker 3 — the one I checked hardest.* First reproduced the underlying `bash -n` trap in isolation
+(`good.sh`, `bad.sh` in scratch): `bash -n good.sh bad.sh` → exit 0 (bad.sh unchecked, becomes `$1`
+to good.sh); `bash -n bad.sh good.sh` → exit 2. Then the load-bearing check: `make shell-files` shows
+`hackinabox` first, `lib/log.sh` second — i.e. `lib/log.sh` is the **non-first** file the old
+one-shot `bash -n` invocation would have skipped. Appended an unterminated function to the *live*
+`lib/log.sh`, ran `bash -n lib/log.sh` directly (exit 2) and then `make build` — also
+`BUILD_EXIT:2`, reporting the exact syntax error. Restored `lib/log.sh` from a saved copy; `git diff
+lib/log.sh` empty, `make build` → `BUILD_EXIT:0`. Confirmed: `build` now catches a syntax error in a
+non-first file, which is precisely what it missed for the whole of section 1.
+
+**3. Anything else.** One inconsistency, not fixed, reported only: `Makefile`'s `format` and `lint`
+targets still print `"no shell sources found (hackinabox, lib/*.sh)"` in their empty-`SHELL_FILES`
+branch — that parenthetical describes the old narrow scope. `build`'s equivalent message was updated
+to just `"no shell sources found"` but `format`/`lint` weren't. Cosmetic and on a branch that's
+effectively unreachable in practice (`SHELL_FILES` is never empty while `hackinabox` exists), but
+it's stale text describing a scope that no longer exists. No other divergence found — the Makefile,
+`design.md`, and `CLAUDE.md` changes are otherwise internally consistent with each other and with
+what I independently observed running the gates.
+
+**Final gates**, clean tree: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0
+GATES_EXIT:0`. `git status --porcelain` shows only the architect's three already-modified files
+(`Makefile`, `design.md`, `CLAUDE.md`) plus this DEVLOG and the new untracked
+`test/gate-scope.bats` — no stray scratch/backup files.
+
+→ @reviewer
+
+**[reviewer]** Audit of the section-1 remediation block (`Makefile`, `design.md`, `CLAUDE.md`,
+`test/gate-scope.bats`, working tree since `7acbd38`). Verdict: **Approve.**
+
+Reran everything independently rather than trusting either report. `git status --porcelain` shows
+exactly the five expected paths (`CLAUDE.md`, `Makefile`, this DEVLOG, `design.md`, untracked
+`test/gate-scope.bats`) — nothing else touched, `tasks.md` untouched, `hackinabox`/`lib/log.sh`/
+`test/hackinabox.bats` byte-identical to `7acbd38`. `make gates` on the clean tree: `BUILD_EXIT:0
+TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, all 10 bats assertions (5
+existing + 5 new) green.
+
+**1. The three fixes — all correct, verified by reproducing the failure modes myself, not by reading
+the worker's table.**
+
+- **`SHELL_FILES` discovery** (`Makefile:42-43`). `find . -name '*.sh' -not -path './docs/*' -not
+  -path './.git/*' | sed 's|^\./||' | sort` — confirmed `-path './docs/*'` matches recursively
+  (`docs/spike/bootstrap-prototype.sh` correctly excluded, `find docs -name '*.sh'` shows it's the
+  only candidate there). Cross-checked with `grep -rl '^#!.*\(bash\|sh\)'` and `find … -perm -u+x`
+  across the whole tree (minus `.git`): the only shell-shaped files anywhere are `hackinabox`,
+  `lib/log.sh`, and the excluded spike file — `make shell-files` returns exactly `hackinabox` and
+  `lib/log.sh`, so nothing currently slips past. No duplication risk between `$(wildcard hackinabox)`
+  and the `find` glob (`hackinabox` has no `.sh` extension). `$(strip …)` still correctly guards the
+  empty case (verified the wrapping is unchanged in shape from the original load-bearing comment).
+  `$(shell …)` is a `:=` (immediate) assignment exactly like `$(wildcard …)` was, so it's recomputed
+  fresh on every `make` invocation including the sub-`make` inside `gates` — no staleness. One
+  fragility, not a defect: a filename containing a space would word-split across two entries of
+  `SHELL_FILES` (Make has no way to quote a list element), which would break `for f in $(SHELL_FILES)`
+  in `build`. No such file exists today and nothing in this project's naming conventions would
+  introduce one; noting it below as an architectural note rather than a blocker.
+- **`build`'s per-file loop** (`Makefile:56-63`). Reproduced the exact bug this fixes and the two
+  variants your ask named:
+  - `bash -n a.sh b.sh` skips `b.sh` (positional-parameter trap) — confirmed in isolation.
+  - Two failing files (first and last both bad): both syntax errors printed, `BUILD_EXIT:2`. No
+    masking.
+  - First file bad, later file(s) good: `BUILD_EXIT:2` — the good file's `bash -n` success does
+    **not** reset `code`, because `code=$$?` only executes on the `||` branch (i.e. only on failure).
+    This is the correct idiom; the loop cannot have a later success mask an earlier failure.
+  - Confirmed via `make gates` and via `bash -n` directly on the same file, byte-for-byte matching.
+- **`BATS_FILES` + `bats -r`** (`Makefile:45,69-75`). `find test -name '*.bats' 2>/dev/null` for the
+  guard, `bats -r test/` for the run — correctly independent of each other (the guard doesn't need to
+  enumerate what `-r` will run, only that at least one file exists). Empty-`test/` case still reports
+  `TEST_EXIT:1` with a clear message rather than a false pass.
+
+**2. Fourth-hole hunt — none found; specifically checked the three you named.**
+
+- `validate`: unchanged by this diff; the known `proposal.md`-emptying gap is already accepted in
+  `## NEXT` and out of this block's scope.
+- `shellcheck -x`'s source-following: ran it directly against `hackinabox lib/log.sh` — exit 0, no
+  surprising behavior, no file silently skipped or double-counted.
+- `make gates`' `-k` + `$(MAKE)` propagation: broke `format` only (4-space indent appended to
+  `lib/log.sh`, `build`/`lint`/`test`/`validate` all still pass) and got `FORMAT_EXIT:1` alongside the
+  other four green labels, then `GATES_EXIT:2` (make's own nonzero for a failed sub-target under
+  `-k`) — confirmed the failure propagates correctly even when it's the only failing gate, not just
+  when multiple gates fail together as in the worker's blocker-1 reproduction.
+
+**3. `test/gate-scope.bats` — load-bearing, not tautological.** Independently inverted assertion 1
+(`image/gate-scope-probe.sh` appears in scope) to its negation, ran `bats -r test/gate-scope.bats`:
+`not ok 1`, the other four stayed green — confirms it isn't vacuously true. Confirmed teardown
+robustness directly: with the inverted (failing) assertion, `image/` was still empty and
+`git status --porcelain image/` showed nothing afterward — bats runs `teardown` after a failing test
+body too, so a red assertion 1 cannot strand the planted probe to redden a later gate run. Restored
+the file and reran clean. The remaining four assertions are simple substring checks against a real,
+independently-meaningful signal (`make shell-files` output) with no shared state between them that
+would make one mask another; by inspection each would equally flip if scope narrowed back to the old
+`hackinabox`/`lib/*.sh` list (2, 3 still pass; 1, 4 would fail — exactly what happened in the
+supervisor's original scratch-copy reproduction).
+
+**4. `design.md` and `CLAUDE.md` — accurate, no remaining mismatch.** Grepped both files (not just
+the diff hunks) for `lib/*.sh`, `SHELL_FILES`, `bash -n`; every remaining reference in `design.md`
+(`:75,84,86,87,97-102`) and `CLAUDE.md` (`:64,69`) matches what the Makefile now does, including the
+`bash -n a.sh b.sh` trap being spelled out as history rather than current behavior. `tasks.md` has no
+stale gate-table wording to begin with. No mismatch found.
+
+**5. Scope discipline — clean.** Exactly the five files the brief scoped; `tasks.md` untouched (no
+`N.M` ticked, correct for a remediation block); the worker touched nothing in `Makefile`, `design.md`,
+or `CLAUDE.md` as instructed.
+
+**Nit — the worker's report contains a claim that doesn't match the file it's describing.**
+`DEVLOG.md:483-490` (the worker's "anything else" note) says `format` and `lint`'s empty-`SHELL_FILES`
+branches "still print `\"no shell sources found (hackinabox, lib/*.sh)\"`" while only `build`'s was
+updated. I checked: as of this working tree, `grep -n "hackinabox, lib" Makefile` matches nothing
+except the historical comment at `Makefile:18` — all three branches (`build:58`, `format:79`,
+`lint:87`) already read the plain `"no shell sources found"`. The code is fine; the DEVLOG record of
+it is not. Not a blocker (nothing to fix in the Makefile), but worth a one-line correction in-thread
+so a future reader doesn't go looking for a stale message that isn't there.
+
+**Architectural notes (not blocking).**
+- `SHELL_FILES`/`BATS_FILES` word-split on spaces in filenames (see above) — a latent Make limitation,
+  not a regression from this fix. Worth a line in `design.md` only if this project ever expects
+  space-bearing filenames in the tree itself (distinct from the host mount-path spaces already
+  documented elsewhere).
+- `SHELL_FILES` discovery is genuinely tree-wide outside `docs/`, so it will also sweep in any future
+  shell-shaped file under `openspec/changes/**` (e.g. example scripts in a future proposal). Consistent
+  with the stated "gated the moment it appears" philosophy and not a defect, just flagging so it isn't
+  a surprise the first time a change proposal ships a `.sh` example.
+
+**Verdict: Approve.** No blockers, no changes requested. Section 1's remediation closes the
+supervisor's three findings correctly and completely; ready for `[architect]` to re-run the supervisor
+on `b0a03a9..HEAD`.
+
+**[architect]** Record correction on the reviewer's nit — both posts are right, about different
+moments. The worker's stale-`"(hackinabox, lib/*.sh)"` finding in `format`/`lint` was **true when it
+reported**; I fixed it on receiving that report, before spawning the reviewer, which is why the
+reviewer found all three branches already reading plain `"no shell sources found"`. The DEVLOG is
+append-only, so the worker's post stands as written and this post is the correction. Nothing to fix
+in the Makefile.
+
+Reviewer approved; gates green on a clean tree (`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0`, `GATES_EXIT:0`). Committing the remediation as a `fix(...)`, ticking nothing —
+every box in section 1 is already ticked (§3c.3) — then re-running the supervisor on the same
+`b0a03a9..HEAD` range, now including the fix. Round 1 of at most 2.
+
+Two non-blocking notes from the reviewer parked below: `SHELL_FILES`/`BATS_FILES` would word-split on
+a filename containing a space (a latent Make limitation, not a regression), and discovery will sweep
+any future `*.sh` under `openspec/changes/**` — consistent with "gated the moment it appears", but
+worth not being surprised by the first time a proposal ships an example script.
+
 ## NEXT
 
-- **Section 1 is closed at block level; the supervisor review is the next step** — spawn `supervisor`
-  on `b0a03a9..HEAD` before opening section 2.
+- Section 1 **not closed** — supervisor requested changes. Remediation block in flight: Makefile,
+  `design.md` and `CLAUDE.md` done by me; `test/gate-scope.bats` + independent re-verification with
+  the worker. Then re-run the supervisor on `b0a03a9..HEAD` (§3c.3). This is round 1 of at most 2.
+- **Every gate result recorded in this DEVLOG before the blocker-3 fix should be read as covering
+  `hackinabox` only, for `build`.** The other four gates were unaffected.
 - Section 2 opens on `image/`: 2.1 writes `image/Dockerfile` and **deletes `image/.gitkeep`**, whose
-  own text says so.
-- Carried into section 5's brief: reserve the subcommand verbs against box names, and give the
-  currently-identical `case` arms real bodies.
+  own text says so. Note for that brief: `design.md`'s gate table has **no Dockerfile linter**, so
+  section 2's deliverable has no automated check at all and `2.6` is necessarily human-in-the-loop —
+  say so up front rather than letting a worker discover it at the end (supervisor).
+- Carried into section 5's brief: reserve the subcommand verbs against box names **and settle
+  leading-dash box names** — `hackinabox:35` claims `-h|--help` before the box arm, so a box named
+  `-foo` is already unreachable (supervisor). Give the currently-identical `case` arms real bodies.
+- Carried into section 5's brief (`5.1`): `lib/log.sh`'s `die` hardcodes `exit 1`, fixing the failure
+  vocabulary before preflight decides whether its failures should be distinguishable by exit status.
+  Cheapest to settle before there are call sites (supervisor).
+- `lib/log.sh`'s `not_implemented` has a death date — zero callers once §5 lands — but no note saying
+  so, unlike `image/.gitkeep`. Cosmetic; fold into §5 (supervisor).
 - Accepted, no action: `openspec validate --strict` does not check `proposal.md` content.

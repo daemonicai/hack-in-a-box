@@ -13,43 +13,70 @@
 # The active OpenSpec changes are discovered, not hardcoded, so the command string
 # stays stable as changes come and go.
 #
-# SHELL_FILES is discovered the same way. The gates scope themselves to it rather
-# than scanning the tree, so preserved reference material under docs/ is never
-# gated — and so bash/shfmt/shellcheck are never invoked with zero arguments,
-# which would make them read stdin instead of failing.
+# SHELL_FILES is discovered the same way: every *.sh in the tree, plus the entry
+# script, MINUS docs/. Discovery is deliberate — an earlier version listed
+# `hackinabox` and `lib/*.sh` explicitly, which silently scoped the gates to the
+# two files that happened to exist at the time. A broken script dropped into
+# image/ passed all five gates while `bash -n` and `shellcheck` failed it
+# directly. Anything shell-shaped is gated the moment it appears; nothing has to
+# remember to widen this line.
+#
+# docs/ is excluded on purpose and is the one exception: it holds preserved spike
+# material that is reference, not source, and docs/spike/bootstrap-prototype.sh
+# does not satisfy `shfmt -i 2 -ci`. Excluding it is what lets discovery be broad
+# everywhere else.
+#
+# *.bats files are NOT in SHELL_FILES — `@test` is not valid Bash, so bash -n and
+# shellcheck would reject the suite. The test gate covers those.
+#
+# The guards below keep bash/shfmt/shellcheck from ever being invoked with zero
+# arguments, which would make them read stdin instead of failing.
 
 SHELL := /bin/bash
 
 CHANGES := $(notdir $(patsubst %/,%,$(filter-out %/archive/,$(wildcard openspec/changes/*/))))
 
-# $(strip) is load-bearing: two empty $(wildcard) results still leave the literal
-# space between them, and `[ -z " " ]` is false — the guards below would never fire
-# and the gates would silently read stdin instead.
-SHELL_FILES := $(strip $(wildcard hackinabox) $(wildcard lib/*.sh))
+# $(strip) is load-bearing: two empty results still leave the literal space
+# between them, and `[ -z " " ]` is false — the guards below would never fire and
+# the gates would silently read stdin instead.
+SHELL_FILES := $(strip $(wildcard hackinabox) \
+  $(shell find . -name '*.sh' -not -path './docs/*' -not -path './.git/*' | sed 's|^\./||' | sort))
 
-.PHONY: build test format lint validate changes gates image
+BATS_FILES := $(strip $(shell find test -name '*.bats' 2>/dev/null | sort))
+
+.PHONY: build test format lint validate changes gates image shell-files
 
 # --- bash ----------------------------------------------------------------------
 
+# The loop is not stylistic. `bash -n a.sh b.sh` syntax-checks ONLY a.sh — the
+# remaining arguments become the script's positional parameters ($1, $2), so a
+# syntax error in any file but the first exits 0. That is not hypothetical: this
+# gate read BUILD_EXIT:0 for the whole of section 1 while never once checking
+# lib/log.sh. shellcheck and shfmt do accept file lists; bash -n does not.
 build:
 	@if [ -z "$(SHELL_FILES)" ]; then \
-		echo "no shell sources found (hackinabox, lib/*.sh)"; code=1; \
+		echo "no shell sources found"; code=1; \
 	else \
-		bash -n $(SHELL_FILES); code=$$?; \
+		code=0; \
+		for f in $(SHELL_FILES); do bash -n "$$f" || code=$$?; done; \
 	fi; \
 	echo "BUILD_EXIT:$$code"; exit $$code
 
+# -r is load-bearing, and so is discovering BATS_FILES recursively: plain
+# `bats test/` skips subdirectories entirely, so test/shape/x.bats would never
+# run while TEST_EXIT:0 claimed it had. Harmless with one flat suite; a lie the
+# moment the suite is organised per capability.
 test:
-	@if [ -z "$(wildcard test/*.bats)" ]; then \
+	@if [ -z "$(BATS_FILES)" ]; then \
 		echo "no bats tests found under test/"; code=1; \
 	else \
-		bats test/; code=$$?; \
+		bats -r test/; code=$$?; \
 	fi; \
 	echo "TEST_EXIT:$$code"; exit $$code
 
 format:
 	@if [ -z "$(SHELL_FILES)" ]; then \
-		echo "no shell sources found (hackinabox, lib/*.sh)"; code=1; \
+		echo "no shell sources found"; code=1; \
 	else \
 		shfmt -d -i 2 -ci $(SHELL_FILES); code=$$?; \
 	fi; \
@@ -57,7 +84,7 @@ format:
 
 lint:
 	@if [ -z "$(SHELL_FILES)" ]; then \
-		echo "no shell sources found (hackinabox, lib/*.sh)"; code=1; \
+		echo "no shell sources found"; code=1; \
 	else \
 		shellcheck -x $(SHELL_FILES); code=$$?; \
 	fi; \
@@ -79,6 +106,13 @@ validate:
 
 changes:
 	@echo "$(CHANGES)"
+
+# Exposes the gates' own scope so it can be asserted on. The scoping bug this
+# target exists to prevent was invisible precisely because nothing could see what
+# the gates were covering — a green run and a green run over almost nothing are
+# indistinguishable from the outside. test/gate-scope.bats reads this.
+shell-files:
+	@printf '%s\n' $(SHELL_FILES)
 
 # --- gate sets -----------------------------------------------------------------
 

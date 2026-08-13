@@ -72,17 +72,36 @@ Additional decisions, from `docs/architecture-notes.md`:
 Single stack, so targets are unprefixed. Every tool is confirmed installed on this host. Each target
 prints `LABEL_EXIT:<n>` and exits with it.
 
+**`SHELL_FILES`** is the gates' scope: every `*.sh` in the tree, plus the `hackinabox` entry script,
+**minus `docs/`**. Discovery rather than an explicit list, so a script added in any later section is
+gated the moment it appears. `docs/` is the deliberate exception — it holds preserved spike material
+that is reference, not source, and `docs/spike/bootstrap-prototype.sh` does not satisfy `shfmt -i 2
+-ci`. `*.bats` files are excluded: `@test` is not valid Bash, so the syntax and lint gates would
+reject the suite; the test gate covers them.
+
 | Gate | Command | Exit label |
 |---|---|---|
-| build | `bash -n hackinabox lib/*.sh` | `BUILD_EXIT` |
-| test | `bats test/` | `TEST_EXIT` |
-| format | `shfmt -d -i 2 -ci .` | `FORMAT_EXIT` |
-| lint | `shellcheck -x hackinabox lib/*.sh` | `LINT_EXIT` |
-| validate | `openspec validate --all --strict` | `VALIDATE_EXIT` |
+| build | `bash -n` **per file** across `SHELL_FILES` | `BUILD_EXIT` |
+| test | `bats -r test/` | `TEST_EXIT` |
+| format | `shfmt -d -i 2 -ci $(SHELL_FILES)` | `FORMAT_EXIT` |
+| lint | `shellcheck -x $(SHELL_FILES)` | `LINT_EXIT` |
+| validate | `openspec validate <change> --strict`, per active change | `VALIDATE_EXIT` |
 
 `shfmt -d` is **check** mode — it prints a diff and exits non-zero without rewriting. There is no
 compile step for a Bash project, so `build` means a syntax check across all scripts. All five run
 non-interactively and exit non-zero on failure.
+
+Three details in that table are load-bearing and were each corrected after they let a gate report
+green over work it had not checked:
+
+- **`build` iterates.** `bash -n a.sh b.sh` syntax-checks **only `a.sh`** — every later argument
+  becomes a positional parameter of the script being checked, so a syntax error anywhere but the
+  first file exits 0. `shellcheck` and `shfmt` do accept file lists; `bash -n` does not.
+- **`test` needs `-r`.** Plain `bats test/` does not descend into subdirectories, so a suite
+  organised per capability would silently not run while `TEST_EXIT:0` claimed it had.
+- **`format` is scoped to `SHELL_FILES`, not `.`.** Scoping it is what keeps `docs/` ungated; the
+  cost is that `format` no longer covers files outside the scope by accident, which is why the scope
+  is discovered rather than listed.
 
 ## Risks / Trade-offs
 
