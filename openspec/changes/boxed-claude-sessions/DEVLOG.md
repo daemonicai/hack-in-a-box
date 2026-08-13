@@ -612,23 +612,170 @@ a filename containing a space (a latent Make limitation, not a regression), and 
 any future `*.sh` under `openspec/changes/**` — consistent with "gated the moment it appears", but
 worth not being surprised by the first time a proposal ships an example script.
 
+**[supervisor]** Section review of `## 1.`, round 2 — range `b0a03a9..d0ae8b1`, two commits (`7acbd38`
+block `1.1–1.5`, `d0ae8b1` remediation). Verdict: **Approve.**
+
+Everything below was reproduced in a scratch copy of the tree (`tar`-cloned, gates run there), not read
+off anyone's table. Live tree afterwards: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`, `git status --porcelain` empty.
+
+**The three fixes — all three hold. Verified independently.**
+
+| Fix | Probe | Result |
+|---|---|---|
+| Blocker 3 — `build` per file | unterminated function appended to `lib/log.sh` only (indent/quoting untouched, so `format`/`lint` stay green and only `build` can catch it) | old form `bash -n hackinabox lib/log.sh` → **exit 0**; `bash -n lib/log.sh` → **2**; `make build` → **`BUILD_EXIT:2`**, naming the line. Restored → `BUILD_EXIT:0` |
+| Blocker 1 — discovered scope | broken `image/probe.sh` (syntax error + 4-space indent + unquoted `$HOME`) | `BUILD_EXIT:2 FORMAT_EXIT:1 LINT_EXIT:1` → **`GATES_EXIT:2`**. Removed → all five green |
+| Blocker 2 — `bats -r` | `test/sub/failing.bats` | `make test` → `not ok 11`, **`TEST_EXIT:1`**; plain `bats test/` on the same tree → **exit 0**, suite never executed |
+
+`design.md` § Gate commands and `CLAUDE.md` § Commands now describe what the Makefile actually does,
+including the three traps written out as history. `Makefile:51-55` carries the `bash -n` explanation at
+the point of use, which is where it will be read.
+
+**Fourth-hole hunt — one residual, one asymmetry, one boundary quirk. None blocking; all three belong
+in a brief or `## NEXT`, not a third remediation block.**
+
+**N1 — discovery is by *extension*, and the convention that makes it work is written nowhere as a
+rule.** `image/bootstrap` (shebang, unterminated function, 4-space indent, unquoted `$HOME`) is
+rejected by every tool directly — `bash -n` 2, `shellcheck -x` 1, `shfmt -d -i 2 -ci` 1 — and yet:
+never appears in `make shell-files`, and `make gates` → **`GATES_EXIT:0`**. Same for `.bash`
+(`lib/foo.bash`, `test/helper.bash` — the latter being the standard bats-helper extension), and for a
+test file not named `*.bats` (`test/notrun.bat` holding a failing `@test` → `TEST_EXIT:0`, never run).
+
+This is the same failure family as blocker 1, narrowed from "any directory" to "any name". It is not a
+blocker because the remedy is a stated convention rather than code, and this repo's own precedent
+(`docs/spike/bootstrap-prototype.sh`) already uses `.sh` — but the file most at risk is precisely
+**§3's bootstrap**, so it needs to be said out loud before that brief, not after. `design.md`'s
+`SHELL_FILES` paragraph currently describes the glob; it should also state the rule the glob depends
+on — *shell scripts in this repo are named `*.sh`* — and the §2/§3 briefs should name the file
+accordingly.
+
+**N1b — the sharper form of N1, and the one I'd put in the §2 brief.** Most of §2–§3's shell runs
+*inside the image*: `2.5`'s `.bashrc` restructure and `3.1`'s idempotent bootstrap. That shell is gated
+only if it exists as an `*.sh` file in the repo that the Dockerfile `COPY`s. Written as inline `RUN`
+heredocs it is invisible to all five gates **and** there is no Dockerfile linter — so the most fragile
+Bash in the project (heredocs, `grep -n | tail -1 | cut` line arithmetic against a stock `.bashrc`, and
+an idempotency contract from `box-state/spec.md`) would land with zero automated coverage of any kind.
+Recommend the §2/§3 briefs mandate the shape: in-image shell lives in `image/*.sh` and is copied in,
+not heredoc'd into the Dockerfile. That single constraint converts ungatable shell into gated shell.
+
+**N2 — of the three blockers, only one has a regression test.** `test/gate-scope.bats` asserts *scope*
+(blocker 1) and does it well — inverting assertion 1 reddens exactly that test. Nothing asserts that
+`build` still iterates (blocker 3, the worst of the three) or that `test` still passes `-r` (blocker 2).
+Demonstrated: I reverted `Makefile:61` to the single-invocation `bash -n $(SHELL_FILES)` form, leaving
+scope untouched — clean tree gave **`GATES_EXIT:0`**, and with the syntax error planted back in
+`lib/log.sh` it gave **`BUILD_EXIT:0`** while all 10 bats assertions stayed green. Dropping `-r` is
+equally undetectable on today's flat suite.
+
+Not a blocker: the Product Owner chose scope-assertion over an end-to-end gate run, the Makefile is
+@architect's file, the fixes demonstrably work today, and this is guard-the-guard depth rather than an
+unmet requirement. If it is ever picked up, assert on the **recipe**, not by running the gate — a bats
+test that shells out to `make test` from inside `make test` recurses:
+
+- `run make -n build` → output contains the per-file loop
+- `run make -n test` → output contains `bats -r`
+
+**N3 — `SHELL_FILES` and `CHANGES` disagree about `openspec/changes/archive/`.** Planted `.sh` files
+under `.claude/hooks/` and `openspec/changes/archive/2020-01-01-old/`: both appear in
+`make shell-files` and both redden `format`/`lint`. That is "gated the moment it appears" working as
+intended, and the reviewer already flagged the `openspec/changes/**` sweep — but note the internal
+asymmetry: `Makefile:37` deliberately excludes `archive/` from `CHANGES` because archived material is
+frozen, while `Makefile:42-43` sweeps it. An archived change carrying an example script would redden
+the gates on immutable history, and the only fix would be editing the archive — which is the exact
+reason `docs/` is excluded. One more `-not -path './openspec/changes/archive/*'` makes the Makefile
+self-consistent. Nothing to fix today; no such file exists.
+
+**Non-holes I checked and cleared** (recorded so nobody re-checks): a `.bats` file with zero `@test`
+blocks does **not** pass — bats itself errors `Found no tests`, `TEST_EXIT:1`, so the "green over zero
+tests" variant is closed; `test/` with no `.bats` at all fires the guard (`TEST_EXIT:1`); the build
+loop's `|| code=$$?` cannot be reset by a later success (a good file after a bad one still gives
+`BUILD_EXIT:2`); `-not -path './docs/*'` matches recursively.
+
+**Does the section satisfy its intent?** Yes. The brief's goal was "a green set of gates to land
+against" for every later block, and the surface now genuinely covers any `*.sh` anywhere in the tree
+outside `docs/`, checks each of them individually, and runs the whole test suite however it is
+organised. `make shell-files` plus `test/gate-scope.bats` make the difference between "green" and
+"green over almost nothing" observable from outside, which is the property that was missing. N1 is the
+residual, and it is a naming convention away from closed.
+
+**On `2.6` being human-in-the-loop — confirmed, and now for two reasons.** The amended gate table still
+carries no Dockerfile linter (correctly; adding one is outside this change's scope), so
+`image/Dockerfile` is checked only by `make image`, which is deliberately not a gate. Second reason:
+`2.5`'s `BASH_ENV` / `.bashrc` restructure is *behaviour*, observable only by running a container. The
+§2 brief should say both up front rather than let a worker reach `2.6` and discover it.
+
+**Deferrals and scope discipline — clean.** `image/Dockerfile` still deferred to `2.1` with
+`image/.gitkeep` carrying its own removal condition inline; README still deferred to §8 with
+`design.md`'s "the README must not describe H-2 as a boundary" attached. The remediation touched
+exactly five files (`CLAUDE.md`, `Makefile`, `design.md`, `DEVLOG.md`, new `test/gate-scope.bats`),
+ticked nothing, and reached into no later section — `tasks.md` is byte-identical to `7acbd38`. The
+architect's record correction on the reviewer's nit is right and the append-only thread reads
+coherently with it.
+
+**Section 1 is closed.** Section 2 may open.
+
+**[architect]** **Section 1 closed** — supervisor approved on round 2. Blocks landed: `1.1–1.5`
+(`7acbd38`) and the remediation (`d0ae8b1`). Boxes `1.1`–`1.5` ticked; `tasks.md` untouched by the
+remediation, as §3c.3 requires.
+
+Of the supervisor's three residuals I took **one now** and carried two, because this one was a
+one-line change in my own file and a live inconsistency rather than a future risk:
+
+- **`SHELL_FILES` swept `openspec/changes/archive/` while `CHANGES` excluded it.** Now excluded in
+  both. An example script in an archived proposal would have reddened the gates over immutable
+  history — the same failure mode the `docs/` exclusion exists to prevent, so leaving the two rules
+  disagreeing was a trap. Verified: a deliberately broken `.sh` planted under `archive/` no longer
+  enters scope and the gates stay green; removed, still green.
+- I also **wrote the extension rule into the Makefile header** where it is load-bearing. The
+  supervisor's sharpest residual is that discovery is by *extension*: an extensionless
+  `image/bootstrap` is rejected by `bash -n`, `shellcheck` **and** `shfmt` when run against it
+  directly, yet never enters `SHELL_FILES` and the gates report green. That rule cannot be inferred
+  from the code, so it is now stated in the code.
+
+Carried, not fixed — both belong to later briefs and are in `## NEXT` below: the in-image shell
+convention for §2/§3, and the missing regression tests for blockers 2 and 3.
+
 ## NEXT
 
-- Section 1 **not closed** — supervisor requested changes. Remediation block in flight: Makefile,
-  `design.md` and `CLAUDE.md` done by me; `test/gate-scope.bats` + independent re-verification with
-  the worker. Then re-run the supervisor on `b0a03a9..HEAD` (§3c.3). This is round 1 of at most 2.
-- **Every gate result recorded in this DEVLOG before the blocker-3 fix should be read as covering
-  `hackinabox` only, for `build`.** The other four gates were unaffected.
-- Section 2 opens on `image/`: 2.1 writes `image/Dockerfile` and **deletes `image/.gitkeep`**, whose
-  own text says so. Note for that brief: `design.md`'s gate table has **no Dockerfile linter**, so
-  section 2's deliverable has no automated check at all and `2.6` is necessarily human-in-the-loop —
-  say so up front rather than letting a worker discover it at the end (supervisor).
-- Carried into section 5's brief: reserve the subcommand verbs against box names **and settle
-  leading-dash box names** — `hackinabox:35` claims `-h|--help` before the box arm, so a box named
-  `-foo` is already unreachable (supervisor). Give the currently-identical `case` arms real bodies.
-- Carried into section 5's brief (`5.1`): `lib/log.sh`'s `die` hardcodes `exit 1`, fixing the failure
-  vocabulary before preflight decides whether its failures should be distinguishable by exit status.
-  Cheapest to settle before there are call sites (supervisor).
-- `lib/log.sh`'s `not_implemented` has a death date — zero callers once §5 lands — but no note saying
-  so, unlike `image/.gitkeep`. Cosmetic; fold into §5 (supervisor).
+- **Section 1 is closed** (supervisor `Approve`, round 2). Section 2 is next; its base commit post
+  goes under `## 2.` before any of it is briefed.
+- **Historical note on this file:** every `build` result recorded above the blocker-3 fix covered
+  `hackinabox` **only**. The other four gates were unaffected. Left standing rather than edited —
+  the DEVLOG is append-only, and how the miss happened is worth more than a tidy record.
+
+**For the §2 brief (base image)**
+
+- `2.1` writes `image/Dockerfile` and **deletes `image/.gitkeep`**, whose own text says so.
+- **`2.6` is human-in-the-loop, for two reasons** — say both up front rather than letting a worker
+  discover them at the end. There is no Dockerfile linter in `design.md`'s gate table, so §2's
+  deliverable has no automated check at all; and `2.5`'s `BASH_ENV` / `.bashrc` restructure is
+  behaviour only observable by running a container (supervisor, both rounds). `make image` needs a
+  live Docker daemon and is the Product Owner's to run — no agent runs it.
+- **Mandate that in-image shell lives in `image/*.sh` and is `COPY`ed, not written as inline `RUN`
+  heredocs.** Heredoc'd shell is invisible to all five gates *and* unreachable by a Dockerfile
+  linter that does not exist. That single constraint converts §2–§3's most fragile code from
+  ungatable to gated (supervisor). This is why §3's bootstrap must be a `.sh` file.
+
+**For the §3 brief (bootstrap)** — the bootstrap is the file most at risk from the extension rule:
+it must be `image/*.sh` (or `lib/*.sh`), never extensionless, or it is silently ungated.
+
+**For the §5 brief (launcher)**
+
+- Reserve the subcommand verbs against box names, **and settle leading-dash box names** —
+  `hackinabox:35` claims `-h|--help` before the box arm, so a box named `-foo` is already
+  unreachable (supervisor).
+- Give the currently-identical `case` arms real bodies, with a comment on why they were split.
+- `5.1`: `lib/log.sh`'s `die` hardcodes `exit 1`. Settle whether preflight failures should be
+  distinguishable by exit status **before there are call sites** (supervisor).
+- `lib/log.sh`'s `not_implemented` has a death date — zero callers once §5 lands — but no note
+  saying so, unlike `image/.gitkeep`. Cosmetic.
+
+**Gate-surface backlog** (my file; pick up when a section touches the area)
+
+- **Only blocker 1 has a regression test.** The supervisor reverted `build` to the one-shot form
+  with scope intact and got `GATES_EXIT:0` on a broken `lib/log.sh` while all 10 bats assertions
+  stayed green; dropping `-r` is equally undetectable on today's flat suite. If picked up, assert on
+  the **recipe** — `make -n build` contains the loop, `make -n test` contains `bats -r` — because a
+  bats test that runs `make test` inside `make test` recurses.
+- `SHELL_FILES` / `BATS_FILES` word-split on a filename containing a space (latent Make limitation,
+  not a regression; no such file exists).
 - Accepted, no action: `openspec validate --strict` does not check `proposal.md` content.

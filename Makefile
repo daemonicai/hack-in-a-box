@@ -21,10 +21,22 @@
 # directly. Anything shell-shaped is gated the moment it appears; nothing has to
 # remember to widen this line.
 #
-# docs/ is excluded on purpose and is the one exception: it holds preserved spike
-# material that is reference, not source, and docs/spike/bootstrap-prototype.sh
-# does not satisfy `shfmt -i 2 -ci`. Excluding it is what lets discovery be broad
-# everywhere else.
+# Two exclusions, both holding frozen material that is reference rather than
+# source, and excluding them is what lets discovery be broad everywhere else:
+#   docs/                      — preserved spike material.
+#                                docs/spike/bootstrap-prototype.sh does not
+#                                satisfy `shfmt -i 2 -ci`.
+#   openspec/changes/archive/  — shipped changes. CHANGES excludes it for the
+#                                same reason; the two must agree, or an example
+#                                script in an archived proposal would redden the
+#                                gates over immutable history.
+#
+# DISCOVERY IS BY EXTENSION, so the convention is load-bearing: shell files are
+# named *.sh, tests *.bats. An extensionless `image/bootstrap` is rejected by
+# bash -n, shellcheck AND shfmt when run against it directly, yet is invisible
+# here and the gates stay green. Anything shell-shaped must carry .sh to be
+# gated — that is the rule, and it is written here because it cannot be
+# inferred from the code.
 #
 # *.bats files are NOT in SHELL_FILES — `@test` is not valid Bash, so bash -n and
 # shellcheck would reject the suite. The test gate covers those.
@@ -40,7 +52,10 @@ CHANGES := $(notdir $(patsubst %/,%,$(filter-out %/archive/,$(wildcard openspec/
 # between them, and `[ -z " " ]` is false — the guards below would never fire and
 # the gates would silently read stdin instead.
 SHELL_FILES := $(strip $(wildcard hackinabox) \
-  $(shell find . -name '*.sh' -not -path './docs/*' -not -path './.git/*' | sed 's|^\./||' | sort))
+  $(shell find . -name '*.sh' \
+    -not -path './docs/*' \
+    -not -path './.git/*' \
+    -not -path './openspec/changes/archive/*' | sed 's|^\./||' | sort))
 
 BATS_FILES := $(strip $(shell find test -name '*.bats' 2>/dev/null | sort))
 
