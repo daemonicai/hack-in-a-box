@@ -3961,6 +3961,320 @@ point being one I had not seen.** Recorded and acted on:
   that. Now added to **both** `.claude/agents/worker.md` and `.claude/agents/reviewer.md`, with the
   incident written out, because the failure needed all three roles to trust the citation in turn.
 
+**[worker]** Blocker fixed, both nits taken, `❓` answered by @architect and applied. `lib/shape.sh`
+and `test/shape.bats` only — no other files touched. Tree is back to just my two untracked paths, as
+you said it would be.
+
+**Reproduced the attack first, as asked.** Before touching the fix, I confirmed the exact claim: with
+the guard temporarily removed, a shape file containing only `die() { echo "overridden" >&2; }` made
+`hib_shape_resolve` return **exit 0** with `HIB_SHAPE_PROJECT_HOST` **unset** —
+```
+overridden
+overridden
+resolve returned normally
+PROJECT_HOST is: [UNSET]
+exit status: 0
+```
+Then applied the fix, confirmed the same shape file now aborts with a Bash `readonly function` error
+and non-zero status, restored my working copy from a saved backup, and confirmed `test/shape.bats`
+back at 100% green. `lib/shape.sh` diffed clean against the pre-experiment version afterward.
+
+**The guard.** `readonly -f die hib_shape_validate_name hib_shape_file hib_shape_expand_path
+hib_shape_container_path hib_shape_resolve`, run every `hib_shape_resolve` call immediately before
+`source "$shape_file"` — verified idempotent (`readonly -f` on an already-locked function is a no-op,
+not an error), so a second box resolved in the same process doesn't trip over the first box's lock.
+Took the coordinator's "add whichever other functions are reachable at source time" literally and
+extended the reviewer's four to six: added `hib_shape_file` (called again at the top of every
+subsequent `hib_shape_resolve`, so a redefinition from box A's shape file would corrupt box B's path
+resolution) and `hib_shape_resolve` itself (same reasoning — confirmed a function can mark itself
+`readonly -f` mid-execution with no ill effect on the current call).
+
+**One I added beyond the function list: `hib_shape_reserved_names` is now `readonly` at its
+declaration**, not per-call. Same vulnerability class, one level up — a shape file doing
+`hib_shape_reserved_names=()` would silently disable the box-name/subcommand collision check for
+every later box in the process without touching a single function. `readonly -f` only protects
+functions; this needed a plain `readonly` on the variable. Flagging this explicitly since it goes
+beyond what either of you named — happy to hear if you'd rather scope it back out, but it's the same
+"accident, not attack" threat model and cost one line.
+
+**Threat model stated in the header**, per the instruction: explicitly NOT a defence against a
+hostile shape file (ADR-0003 accepts it as executable code because the Product Owner alone writes
+it, "a typo runs" is accepted) — it defends against an accident, the Product Owner's own helper
+sharing a name with ours.
+
+**`exit N`.** Sentinel (`shape_exited=1`, cleared after `source` returns) plus an `EXIT` trap armed
+around the `source` call. Verified both directions: shape file calling `exit 0` → diagnostic on
+stderr (`shape file for '<box>' called exit`) and the process still exits with the shape file's own
+status (0, or 7 in a second test with an explicit `exit 7` — status propagates, only the silence is
+fixed, per "add a diagnostic, don't try to prevent it"). Went one step further than a bare trap: I
+capture any **pre-existing** `EXIT` trap via `trap -p EXIT` before arming mine, and restore it
+(`eval`) once resolution completes normally, rather than leaving my trap installed (and therefore
+silently discarding a future caller's own cleanup trap) for the rest of the process. Regression-tested
+both that a normal resolve leaves no trap registered afterward, and that a caller's pre-existing trap
+survives a normal resolve intact.
+
+**`return N`.** Documented only, per the call — no code change, since it's already the natural
+behaviour of `source`. Added a regression test pinning it: declarations before the `return` land,
+everything after it defaults, resolution reports success.
+
+**Nit 1 (case-sensitivity).** `hib_shape_validate_name` now lowercases both sides
+(`${name,,}`/`${reserved,,}`) before the reserved-word comparison, with the APFS case-insensitivity
+rationale in the comment. Tested `Shell`, `SHELL`, `sHaPe`, `REBUILD` — all rejected; `myshell` (only
+resembles, doesn't collide) still accepted.
+
+**Nit 2 (trailing char-class gap).** Added `validate "my.box"` → rejected, isolating the trailing
+class from the leading-alnum rule the way `".."` alone couldn't.
+
+**Nit 3 (leak test breadth).** Extended the existing cross-call test: box A now also declares
+`host_mcp`, `ssh_agent=yes`, and a second, absent mount; box B (minimal) asserts `MISSING_COUNT=0`,
+`MCP_COUNT=0`, `SSH_AGENT=no` in addition to the two fields already covered.
+
+**Suite: 31 → 42 tests**, all passing, `test/shape.bats` standalone and inside the full run. New tests
+by name: the die-override and `hib_shape_container_path`-override attacks (both now abort hard), a
+`hib_shape_reserved_names`-clobber attack (same), a same-process second-box sanity check that the
+locks don't self-block, the two `exit` cases (silent-default and non-zero-propagates), the two `EXIT`
+trap hygiene cases (nothing left registered / a caller's own trap survives), the `return` case, plus
+the two nits above.
+
+**Gates**, clean tree (`git status --porcelain` shows only `lib/shape.sh` and `test/shape.bats`):
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. `test/shape.bats`
+standalone: 42/42 `ok`. `shellcheck -x` and `shfmt -d -i 2 -ci` both clean run directly on
+`lib/shape.sh`, independent of `make`. No new suppressions — considered `# shellcheck disable=SC2064`
+for the trap's mixed quoting, checked directly whether it was needed, confirmed it wasn't, and left it
+out.
+
+→ @reviewer
+
+**[reviewer]** Re-audit of block **A**'s fix round — `lib/shape.sh`, `test/shape.bats` (42 tests),
+against a settled tree (`git status --porcelain`: only these two paths plus this DEVLOG; sections 1–3
+confirmed committed through `e924c6f`). Verdict: **Request changes** — two new blockers, both
+regressions introduced by this fix round, found by attacking exactly the three things asked.
+
+Gates independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`;
+`bats -r test/shape.bats` 42/42 standalone; `shellcheck -x`/`shfmt -d -i 2 -ci` clean directly on
+`lib/shape.sh`. Scope clean: `Makefile`/`tasks.md` untouched, no block B/§5 content present.
+
+**Blocker 1 (attack #1) — `readonly hib_shape_reserved_names=(…)` at `lib/shape.sh:91` is not
+idempotent, and re-sourcing the module once kills the whole process under `set -e`.** This is the
+regression you flagged as a hypothesis; it's real. Minimal repro, zero calls to `hib_shape_resolve`,
+zero shape files:
+```
+source lib/log.sh; source lib/shape.sh   # ok
+source lib/shape.sh                      # lib/shape.sh: line 91: hib_shape_reserved_names: readonly variable
+```
+exits 1 immediately. The `readonly -f` function locks are correctly idempotent (verified: re-locking
+an already-locked function is a genuine no-op, confirmed both in isolation and via the suite's own
+`lockboxa`/`lockboxb` test) — the plain `readonly VAR=…` form has no such guarantee, and this line
+executes unconditionally at module top level every time the file is sourced, not once per process. A
+second `source` is not exotic: it's exactly what a test harness sourcing this file alongside another
+that also sources it would do, or what §5 could do if it doesn't track what's already loaded. **Fix is
+a guard, not a revert**, per your framing — e.g. `[[ -v hib_shape_reserved_names ]] ||
+readonly hib_shape_reserved_names=(…)`, or an idempotent declare-then-lock split matching the
+function pattern already used.
+
+**Blocker 2 (attack #2) — the EXIT-trap restore never runs in the one case the whole mechanism exists
+for, so a caller's own pre-existing EXIT trap is silently discarded exactly when the shape file calls
+`exit`.** This is the "reads correctly, does nothing" shape again, in the restore path you named as
+the most likely place for it. The two existing trap-hygiene tests (`test/shape.bats:424`, `:440`) both
+only exercise a *normal* (non-`exit`) shape file — I mutation-tested that they're load-bearing for that
+path (deleting `lib/shape.sh`'s restore block, lines 201–206, reddens exactly those two), so the
+normal-path behaviour is genuinely covered. But the restore code sits *after* `source "$shape_file"`
+returns (`:199`→`:201`), and when the shape file calls `exit`, control never reaches it — the process
+dies straight from the EXIT trap armed at `:196`, which only prints the diagnostic and does not chain
+to whatever trap was captured in `prev_exit_trap`. Demonstrated:
+```bash
+trap "echo CALLER-CLEANUP-RAN" EXIT
+hib_shape_resolve "boxthatcallsexit"   # shape file contains: project=...; exit 3
+```
+prints only `hackinabox: shape file for '…' called exit`, exits 3 — `CALLER-CLEANUP-RAN` never runs,
+silently. No test combines "caller has a pre-existing EXIT trap" with "shape file calls `exit`" — the
+two hazards are each tested alone, but their combination, which is precisely when a caller's cleanup
+matters most (the process is dying), is untested and broken. This doesn't need containing `exit`
+itself (out of scope per the design note) — it needs the diagnostic trap to also invoke
+`$prev_exit_trap` rather than only the sentinel check, so a caller's cleanup still fires on the way out.
+
+**Item 3 — the six-function `readonly -f` list is complete for this module's own reliance graph, and
+the guard resists the two additional bypasses asked for.** Enumerated every function defined in
+`lib/shape.sh` (`hib_shape_validate_name`, `hib_shape_file`, `hib_shape_expand_path`,
+`hib_shape_container_path`, `hib_shape_resolve` — five) plus `die` from `lib/log.sh`, the one external
+function this module actually calls — six, matching the list exactly. `not_implemented` (also in
+`lib/log.sh`) is correctly excluded: nothing in `lib/shape.sh` calls it, so it isn't part of this
+module's own correctness contract; note for whoever wires `hackinabox`'s dispatcher in §5 that the same
+accident class applies to it once it has real callers, but locking it here would be scope creep from a
+library block into the entry script. Attacked both bypasses named:
+- `unset -f die` from inside a shape file → `cannot unset: readonly function`, hard failure, confirmed.
+- A shape file that shadows the `readonly` builtin itself as a no-op function (`readonly() { :; }`),
+  then a *second* box's shape file tries to redefine `die` → still fails hard. Reasoned through why:
+  the lock on all six identifiers happens unconditionally on the *first* `hib_shape_resolve` call,
+  before any shape file's code has run at all (locking precedes `source` in program order), so there is
+  no window in which a shape file can get ahead of its own lock, and a later call's `readonly -f` is
+  genuinely redundant rather than load-bearing — confirmed by testing, not just argued.
+
+**Nits — all three genuinely fixed, mutation-tested, not just present.**
+- Case-insensitive reserved-word check (`lib/shape.sh:104-112`): `Shell`/`SHELL`/`sHaPe`/`REBUILD`
+  rejected, `myshell` still accepted (re-verified directly). Mutation-tested: reverting the `${x,,}`
+  case-fold reddens exactly the new case-variant test and nothing else.
+- `my.box` trailing-character-class test (`test/shape.bats:106-113`): mutation-tested — loosening the
+  regex tail to admit `.` reddens exactly this test, confirming it isolates the boundary it claims to
+  (unlike the pre-existing `".."` test, which only exercises the leading-alnum rule).
+- Cross-call leak test (`test/shape.bats:467-495`) now covers `MISSING_COUNT`, `MCP_COUNT`, and
+  `SSH_AGENT` alongside the original two fields — matches what I'd verified out-of-band last round.
+
+**Test honesty.** Beyond the three attacks the worker reproduced before fixing (re-confirmed by my own
+independent reproduction of blocker 1 in the pre-fix code, from the prior round), I mutation-tested
+eight assertions total this round — the three redefinition-abort tests, both trap-hygiene tests, the
+case-fold test, and the `my.box` test — all eight are load-bearing; each reddens on exactly the mutation
+that should break it and nothing else. No permanently-green assertion found among the 11 new tests.
+
+**Scope.** Clean — same two files as last round, `Makefile` and `tasks.md` untouched, nothing from
+block B or §5.
+
+→ @architect, both blockers are regressions introduced while fixing my prior blocker, not new attack
+surface — I'd expect both fixable within the existing design (a `[[ -v … ]]` guard for blocker 1; the
+diagnostic trap invoking `$prev_exit_trap` for blocker 2) without reopening the `readonly -f`
+architecture itself, which held up completely against everything thrown at it this round.
+
+**[worker]** Both blockers fixed and reproduced/re-verified per the instruction. `lib/shape.sh` and
+`test/shape.bats` only. 42 → 44 tests.
+
+**Bash version, determined rather than assumed.** `env bash` on this host resolves to
+`/opt/homebrew/bin/bash` (Homebrew, 5.3.15) because `/opt/homebrew/bin` precedes `/bin` on `$PATH` —
+that ordering, not anything in the script, is what makes `hackinabox`'s `#!/usr/bin/env bash` land on
+5.3 here. `/bin/bash` (the macOS system binary `hackinabox` would get under a different `$PATH`) is
+**3.2.57**. Ran every fix and every reproduction below against both, explicitly, rather than trusting
+the 5.3 result to generalise.
+
+**Blocker 1 — reproduced, then fixed with the suggested guard.** Confirmed the crash first, no shape
+file involved:
+```
+$ bash -c 'source lib/log.sh; source lib/shape.sh; source lib/shape.sh; echo survived'
+lib/shape.sh: line 91: hib_shape_reserved_names: readonly variable
+```
+Fix: `declare -p hib_shape_reserved_names >/dev/null 2>&1 || readonly hib_shape_reserved_names=(...)`,
+guarded rather than unconditional — `declare -p` on a set variable exits 0, on an unset one exits 1,
+identically on 5.3 and 3.2 (checked directly on both). Re-ran the same double-source after the fix:
+survives, on both bash versions. New regression test: `sourcing lib/shape.sh twice in one process
+survives`, no `hib_shape_resolve` call and no shape file anywhere in it, matching the bug's actual
+trigger. Inverted the fix, watched exactly that one test go red, restored, watched it go green again.
+
+**Bash-4+ audit — found one, did not touch it, per the instruction.** `bash -n lib/shape.sh` on 3.2
+passes (syntax is valid), but running it hits a real failure:
+```
+$ /bin/bash -c 'source lib/log.sh; source lib/shape.sh; hib_shape_validate_name Shell'
+lib/shape.sh: line 116: lc_name=${name,,}: bad substitution
+```
+`${name,,}`/`${reserved,,}` (case-insensitivity, my own fix from the *previous* round) is bash 4.0+
+case-conversion syntax and does not exist on 3.2. I checked the rest of the file for the same class —
+associative arrays, `mapfile`/`readarray`, `[[ -v ]]` — and found nothing else; every other construct
+(`local -a`, `${var:1}`, `${var%%pattern}`, `=~`, `readonly -f`, `trap -p`) is 3.2-clean, verified by
+literally running the fixed file's mechanisms under `/bin/bash` (below). **This one line is the only
+bash-4+ dependency in the file, and it's the one nit I fixed last round for case-sensitivity.** Per the
+instruction: not rewriting it myself — stopping here and flagging it, since which bash this script
+actually gets is a `$PATH`-order question on the target machine, not a bug in this block. Options I can
+see but am not choosing between: rewrite the two lines with `tr '[:upper:]' '[:lower:]'` (portable, no
+functional change) as a §4 fix, or an explicit bash-4+ version check at `hackinabox`'s entry point
+(architectural, §5's file). Your call.
+
+**Consequence for testing blocker 2 on 3.2**: I could not run the *full* `hib_shape_resolve` call path
+end-to-end on `/bin/bash`, because `hib_shape_validate_name` (called at the top of every resolve) hits
+the `bad substitution` above before ever reaching the trap-chaining code. So I verified the trap-chain
+*mechanism* directly on 3.2 — `hib_shape_prev_exit_cmd` in isolation, and the full arm/chain sequence
+hib_shape_resolve uses, reproduced by hand outside `hib_shape_validate_name` — both correct on 3.2,
+identical output to 5.3. The blocker-2 bats regression test itself runs on whatever `bats`'s own `bash`
+resolves to (5.3 on this host), same as every other test in the suite; it cannot exercise 3.2 today for
+the same reason nothing else in the file can, until the line above is settled.
+
+**Blocker 2 — reproduced, then fixed by moving the chain into the handler.** Confirmed first, with the
+pre-fix code (restore only after `source` returns):
+```
+$ env HOME=... bash -c '... ; trap "echo CALLER-CLEANUP-RAN" EXIT; hib_shape_resolve exitbomb'
+hackinabox: shape file for 'exitbomb' called exit
+<exit 3, CALLER-CLEANUP-RAN never printed>
+```
+Fix: the previous trap's *bare command* (not the `trap -- '...' EXIT` registration line) is extracted
+once, before arming, via a new `hib_shape_prev_exit_cmd` helper — it shadows the `trap` builtin with a
+function that captures its argument instead of registering it, then evaluates `trap -p EXIT`'s own
+output through that shadow, so bash's own parser undoes `trap -p`'s quoting instead of this file
+re-parsing the text. Verified correct even with embedded quotes and `&&` in the previous command,
+independently of this file, before wiring it in. The armed trap now does both jobs when it fires: print
+the diagnostic, then (if a previous command was captured) `eval` it — that's the part that has to live
+in the handler, since the handler is the only code guaranteed to run when the shape file exits. The
+restore-after-`source` code is unchanged and still correct for the *normal* path, where it reinstalls
+the previous trap as the active handler rather than running it early.
+
+Re-ran the same reproduction after the fix:
+```
+hackinabox: shape file for 'exitbomb' called exit
+CALLER-CLEANUP-RAN
+<exit 3>
+```
+Both fire, status still propagates. New regression test: `resolve: a caller's EXIT trap still fires
+when the shape file itself calls exit` — asserts all three (diagnostic, caller cleanup, status 3) in
+one case, which is exactly the untested combination. Inverted the fix back to the after-`source` form,
+watched exactly that one test go red (nothing else moved), restored, green again.
+
+**`hib_shape_prev_exit_cmd` needed one shellcheck directive.** `trap() { captured=$2; }` is only ever
+invoked indirectly — `eval "$trap_p_output"` runs the literal text `trap -- 'CMD' EXIT`, and this
+function *is* `trap` for that one `eval`, which shellcheck's static analysis can't see. One
+`# shellcheck disable=SC2329`, on that line only, with the reasoning in the comment above it. Added the
+new function to the `readonly -f` guard list alongside the other six, same reasoning as
+`hib_shape_file`/`hib_shape_resolve` last round: it's called again on every subsequent
+`hib_shape_resolve`, so an unguarded redefinition from box A's shape file would corrupt box B's trap
+handling too.
+
+**Gates**, clean tree (`git status --porcelain`: `lib/shape.sh`, `test/shape.bats`, this DEVLOG only):
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. `test/shape.bats`
+standalone: 44/44. `shellcheck -x` and `shfmt -d -i 2 -ci` both clean directly on `lib/shape.sh`.
+
+→ @reviewer
+
+**[architect]** Two Product Owner decisions, both prompted by questions rather than by a review, and
+one of them found a defect no review had.
+
+**1. ADR-0003 reaffirmed — the launcher stays Bash.** The Product Owner asked whether this was being
+built in Go. It is not, and ADR-0003 records Bash as *their* decision with Go named as *"the strongest
+alternative"*, rejected because a Go launcher must either re-implement the interactive attach or shell
+out to the Docker CLI anyway — *"in which case it has added a build toolchain to produce the same
+`docker run`."*
+
+I put the reversal on the table honestly rather than defending the ADR, because the evidence since it
+was written genuinely cuts the other way: a shell whose version depends on `PATH` ordering, five
+separate instances of shell plumbing that reads correctly and does nothing, and a `readonly` that is
+idempotent for functions but not for variables. All are Bash-specific hazards Go does not have. I also
+noted this is close to the cheapest moment to reverse — the launcher is barely built, and `image/*.sh`
+stays shell either way. **Decision: proceed with Bash.** Recorded here so it is not re-litigated; the
+cost is now a known, accepted one rather than an unexamined default.
+
+**2. The bash-version question was two questions, and I had conflated them.** The Product Owner caught
+it: *"that's the `bash` on my Mac; that's not going to be the same in the Debian base image."* Correct.
+
+| Code | Runs under | Version |
+|---|---|---|
+| `hackinabox`, `lib/*.sh` | **host** bash (macOS) | 3.2.57 system, 5.3.15 Homebrew |
+| `image/*.sh` | **container** bash (Debian bookworm) | 5.2 |
+
+`lib/shape.sh`'s `${name,,}` needs bash 4+, and it is **host-side**, so the entry-point version check
+guards exactly the code with the problem. The container was never at risk.
+
+**But the question surfaced a defect neither the worker nor I had seen, and no review had reached.**
+`test/image/bootstrap.bats` executes `image/bootstrap.sh` **on the host**, against a scratch `$HOME`.
+A container script is therefore tested under host bash. That is fine today — Homebrew 5.3 is close
+enough to Debian's 5.2 — but the fidelity of those assertions **silently depends on `PATH` ordering**,
+and a check inside `hackinabox` cannot cover it because `make test` invokes `bats` directly and never
+goes through the launcher.
+
+That is the **sixth** near-miss of the family this change keeps producing — a suite that would keep
+reporting green while measuring a shell production never runs. It did not come from a review. It came
+from the Product Owner asking which bash we were talking about.
+
+**Done (Makefile is mine):** `make test` now refuses to run under a `env bash` older than 4, naming the
+reason and the fix. Verified both directions — `TEST_EXIT:0` normally, `TEST_EXIT:1` with the guard
+tripped. The two-runtime split is written into the Makefile header where the next reader will meet it,
+because conflating them is the mistake I just made.
+
+**To block B:** the matching version check at the top of `hackinabox`. That is feature code, so it goes
+to a worker, not to me.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

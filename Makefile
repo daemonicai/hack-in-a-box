@@ -81,9 +81,32 @@ build:
 # `bats test/` skips subdirectories entirely, so test/shape/x.bats would never
 # run while TEST_EXIT:0 claimed it had. Harmless with one flat suite; a lie the
 # moment the suite is organised per capability.
+#
+# The bash-version guard is about TEST FIDELITY, not about the launcher. Two
+# different runtimes are in play and it is easy to conflate them:
+#
+#   hackinabox, lib/*.sh   run on the HOST      — macOS: /bin/bash is 3.2.57,
+#                                                 Homebrew bash is 5.x
+#   image/*.sh             run in the CONTAINER — Debian bookworm, bash 5.2
+#
+# The suite runs image/*.sh on the HOST against a scratch $HOME. Those scripts
+# are written for the container's bash 5.2, so if the host's `env bash` ever
+# resolved to 3.2 the bootstrap suite would be exercising a shell production
+# never uses — passing or failing for reasons that do not exist in a real box.
+# `#!/usr/bin/env bash` makes that depend on PATH ordering, which is not a
+# property anyone is testing. A check inside hackinabox cannot cover this,
+# because `make test` invokes bats directly and never goes through the launcher.
+BASH_MAJOR := $(shell env bash -c 'echo $${BASH_VERSINFO[0]}' 2>/dev/null)
+
 test:
 	@if [ -z "$(BATS_FILES)" ]; then \
 		echo "no bats tests found under test/"; code=1; \
+	elif [ -z "$(BASH_MAJOR)" ] || [ "$(BASH_MAJOR)" -lt 4 ]; then \
+		echo "bash 4+ required to run the suite faithfully; 'env bash' is $(BASH_MAJOR)."; \
+		echo "image/*.sh target the container's bash 5.2 — testing them under"; \
+		echo "macOS's bash 3.2 measures a shell production never uses."; \
+		echo "  brew install bash   (and ensure it precedes /bin on PATH)"; \
+		code=1; \
 	else \
 		bats -r test/; code=$$?; \
 	fi; \
