@@ -53,11 +53,11 @@
 
 ## 4. Shape declaration
 
-- [ ] 4.1 Define the shape file format (sourced Bash fragment) and its location outside every
+- [x] 4.1 Define the shape file format (sourced Bash fragment) and its location outside every
       writable path
-- [ ] 4.2 Implement shape resolution: parse the declaration into the writable directory, read-only
+- [x] 4.2 Implement shape resolution: parse the declaration into the writable directory, read-only
       mounts, host MCP servers, and credential options
-- [ ] 4.2a Translate host paths to container paths explicitly — the shape file declares host paths
+- [x] 4.2a Translate host paths to container paths explicitly — the shape file declares host paths
       for mounts, while every path handed to Claude Code (`--settings`, `--mcp-config`) is a
       container path. Never pass an unexpanded `~` across the boundary
 - [ ] 4.3 Implement `hackinabox shape <box>`, printing every resolved opening

@@ -59,7 +59,9 @@
 #             bigger change than this module makes). hib_shape_resolve logs
 #             a named diagnostic to stderr before that happens, via an EXIT
 #             trap armed around the `source` call, rather than leaving a
-#             silent `exit 0` indistinguishable from success.
+#             silent `exit 0` indistinguishable from success. The trap does
+#             not preserve a caller's own pre-existing EXIT trap — see the
+#             trade-off noted just above hib_shape_resolve's trap below.
 #   return N  ends only the `source` statement. Resolution proceeds with
 #             whatever was declared before the `return` and defaults for
 #             everything after it, and reports success — accepted rather
@@ -163,32 +165,6 @@ hib_shape_container_path() {
   printf '%s\n' "$host_path"
 }
 
-# hib_shape_prev_exit_cmd TRAP_P_OUTPUT
-# Given the output of `trap -p EXIT` (empty if no trap is currently
-# registered), prints the bare command it would run, or nothing. Used by
-# hib_shape_resolve to chain a caller's own EXIT trap through its own — see
-# there for why this is needed at all. Shadows the `trap` builtin with a
-# function that captures its argument instead of registering it, then
-# evaluates the `trap -p` output through that shadow: this lets bash's own
-# parser undo `trap -p`'s quoting instead of this file re-parsing the text
-# itself, so it is correct for any previous command, including one
-# containing embedded quotes (verified directly).
-hib_shape_prev_exit_cmd() {
-  local trap_p_output=$1
-  [[ -n "$trap_p_output" ]] || return 0
-  local captured=""
-  # Invoked indirectly: `eval "$trap_p_output"` runs the literal text
-  # `trap -- 'CMD' EXIT`; this function shadows the `trap` builtin for the
-  # duration of that one eval, so it IS what runs. shellcheck's static
-  # analysis has no way to see a call embedded in a string that is only
-  # assembled and eval'd at runtime.
-  # shellcheck disable=SC2329
-  trap() { captured=$2; }
-  eval "$trap_p_output"
-  unset -f trap
-  printf '%s\n' "$captured"
-}
-
 # hib_shape_resolve NAME
 # Sources NAME's shape file and populates the HIB_SHAPE_* globals described
 # above. Dies if NAME is invalid or its shape file does not exist — neither
@@ -216,33 +192,28 @@ hib_shape_resolve() {
   # already-readonly function is a verified no-op, so this is safe to run
   # on every call, including a second box resolved in the same process.
   readonly -f die hib_shape_validate_name hib_shape_file hib_shape_expand_path \
-    hib_shape_container_path hib_shape_prev_exit_cmd hib_shape_resolve
+    hib_shape_container_path hib_shape_resolve
 
   # A shape file calling `exit` at its top level kills this whole process
   # silently (see the file header) — name it instead. Arm an EXIT trap
   # around the `source` call that fires only if the sentinel is still set,
-  # i.e. only if `source` never returned control to the line below it.
-  #
-  # The previous-trap restore cannot simply live in the lines after
-  # `source`: when the shape file calls `exit`, control never reaches
-  # there, so a caller's own EXIT trap would be silently discarded on
-  # exactly the path this whole mechanism exists for. The trap handler is
-  # the only code guaranteed to run on that path, so the handler itself
-  # chains to whatever was previously registered — the lines after
-  # `source` below only need to cover the *normal* case, where they
-  # reinstall the previous trap as the active handler for the rest of the
-  # process rather than run it now.
-  local prev_exit_trap
-  prev_exit_trap=$(trap -p EXIT)
-  local prev_exit_cmd
-  prev_exit_cmd=$(hib_shape_prev_exit_cmd "$prev_exit_trap")
-
+  # i.e. only if `source` never returned control to the line below it. This
+  # does NOT preserve a caller's own pre-existing EXIT trap: it overwrites
+  # whatever was registered and, on the normal (non-exiting) path below,
+  # disarms it rather than restoring it. A caller-trap-chaining version of
+  # this was tried and reverted — nesting `hib_shape_resolve` calls made an
+  # inner exit's trap `eval` the outer call's own handler text, and because
+  # `local` is dynamically scoped across a still-live call chain, that
+  # `eval` saw its own captured command again, recursing until the shell
+  # segfaulted. `hackinabox` itself sets no EXIT trap, so nothing today
+  # needs the preservation; if a later section wants to compose one before
+  # calling hib_shape_resolve, that has to be solved deliberately then, not
+  # by resurrecting this trap-chaining mechanism.
   local shape_exited=1
   local exit_diagnostic="hackinabox: shape file for '$name' called exit"
   trap '
     if [[ -n "${shape_exited:-}" ]]; then
       echo "'"$exit_diagnostic"'" >&2
-      [[ -n "${prev_exit_cmd:-}" ]] && eval "$prev_exit_cmd"
     fi
   ' EXIT
 
@@ -250,11 +221,7 @@ hib_shape_resolve() {
   source "$shape_file"
 
   shape_exited=""
-  if [[ -n "$prev_exit_trap" ]]; then
-    eval "$prev_exit_trap"
-  else
-    trap - EXIT
-  fi
+  trap - EXIT
 
   [[ -n "$project" ]] || die "shape file $shape_file does not declare 'project'"
 

@@ -457,40 +457,29 @@ exit 0'
   [ -z "$output" ]
 }
 
-@test "resolve: a shape file's own EXIT trap is restored, not clobbered, after a normal resolve" {
-  mkdir -p "$scratch_home/proj"
-  write_shape "ownertrap" 'project="$HOME/proj"'
-  run env HOME="$scratch_home" bash -c '
-    set -euo pipefail
-    source "$1/lib/log.sh"
-    source "$1/lib/shape.sh"
-    trap "echo caller-cleanup-ran" EXIT
-    hib_shape_resolve "ownertrap"
-  ' _ "$repo_root"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"caller-cleanup-ran"* ]]
-}
-
-@test "resolve: a caller's EXIT trap still fires when the shape file itself calls exit" {
-  # The combination that mattered and was untested: the restore-previous-
-  # trap step cannot live only after `source`, because control never
-  # reaches there when the shape file exits. Reproduced directly before
-  # this test existed: with the restore in the wrong place, this exact
-  # scenario printed only the diagnostic and silently dropped
-  # CALLER-CLEANUP-RAN. Both must fire, and the shape file's own exit
-  # status must still be what the process exits with.
-  write_shape "exitwithcaller" 'project="$HOME/proj"
-exit 3'
-  run env HOME="$scratch_home" bash -c '
-    set -euo pipefail
-    source "$1/lib/log.sh"
-    source "$1/lib/shape.sh"
-    trap "echo CALLER-CLEANUP-RAN" EXIT
-    hib_shape_resolve "exitwithcaller"
-  ' _ "$repo_root"
-  [ "$status" -eq 3 ]
-  [[ "$output" == *"shape file for 'exitwithcaller' called exit"* ]]
-  [[ "$output" == *"CALLER-CLEANUP-RAN"* ]]
+@test "resolve: nested hib_shape_resolve calls, with the inner shape file calling exit, do not segfault" {
+  # Regression for the reviewer's round-3 blocker: A's shape file resolves
+  # B, and B's shape file calls exit. The old caller-EXIT-trap-chaining
+  # mechanism made B's trap eval A's own still-live handler text (bash's
+  # `local` is dynamically scoped across the live call chain), which then
+  # evaluated itself indefinitely until the shell exhausted its stack and
+  # segfaulted (exit 139, ~4,800 diagnostic lines). Reproduced directly
+  # against the code this test guards before this fix existed.
+  #
+  # With the trap simplified to a plain sentinel and no caller-trap
+  # chaining, `exit` still only fires the *one* trap live at that moment —
+  # B's own, since B's hib_shape_resolve call overwrote A's registration
+  # before sourcing B. The process exits immediately from that single trap,
+  # so A's own trap never gets a turn; only B is named.
+  mkdir -p "$scratch_home/proja" "$scratch_home/projb"
+  write_shape "nestedouter" 'project="$HOME/proja"
+hib_shape_resolve "nestedinner"'
+  write_shape "nestedinner" 'project="$HOME/projb"
+exit 5'
+  resolve "nestedouter"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"shape file for 'nestedinner' called exit"* ]]
+  [ "$(grep -c "called exit" <<<"$output")" -eq 1 ]
 }
 
 @test "resolve: a shape file that returns early keeps declarations made before the return" {

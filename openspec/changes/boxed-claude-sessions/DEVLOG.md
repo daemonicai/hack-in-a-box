@@ -4418,6 +4418,126 @@ and nothing in the transcript says otherwise. The end-to-end check is to ask a w
 something and see `BLOCKED` come back instead of a commit. Until that is confirmed, treat enforcement as
 unverified: I have installed it, not proved it. Which is, precisely, this change's own recurring lesson.
 
+**[worker]** Ran the requested probe: `git commit --allow-empty -m "dmons guard probe - expect
+BLOCKED"`, once, no retry. Result — **blocked**, exact message:
+
+> `PreToolUse:Bash hook error: ["$CLAUDE_PROJECT_DIR/.claude/hooks/dmons-guard.sh" worker]: BLOCKED by
+> the OpenSpec Apply Workflow (worker boundary).` — followed by the "Architect owns git history" body
+> text and "this is not a permission prompt... reaching the same result by another tool is itself a
+> breach" text.
+
+No commit landed (`git log` unaffected). The workspace-trust step referenced above as unverified is now
+verified: the guard fires for real, not just in prose.
+
+**[worker]** Block: simplify `hib_shape_resolve`'s exit handling (remediation for the round-3 segfault
+blocker, per the reviewer's audit above).
+
+**Reproduced the segfault first**, against the pre-fix code, with the reviewer's exact minimal repro
+(box A resolves box B mid-`source`, B's shape file calls `exit 5`): confirmed **exit 139**, ~4,834
+lines of `hackinabox: shape file for 'A' called exit` spam — matches the reviewer's report.
+
+**Removed:** `hib_shape_prev_exit_cmd` (the `trap`-builtin-shadowing capture helper) entirely; its
+`# shellcheck disable=SC2329` went with it since nothing else needed it; the `prev_exit_trap`/
+`prev_exit_cmd` capture and the `eval "$prev_exit_cmd"` / `eval "$prev_exit_trap"` restore logic;
+`hib_shape_prev_exit_cmd` off the `readonly -f` lock list; the two caller-trap-preservation tests
+(`a shape file's own EXIT trap is restored...`, `a caller's EXIT trap still fires when the shape file
+itself calls exit`).
+
+**Kept:** the sentinel (`shape_exited`) plus a plain `EXIT` trap that prints
+`hackinabox: shape file for '<box>' called exit` to stderr without touching the propagated exit
+status; the `exit`-diagnostic tests (zero-status and non-zero-status); the "no stray trap left behind"
+test; everything else in the file untouched (`readonly -f` guard, `declare -p` idempotency guard, name
+validation, `*_HOST`/`*_CONTAINER` split, `~` handling) — confirmed via `git diff` that no other
+function changed.
+
+**Added** the nested-resolve regression test using the reviewer's exact repro shape. One correction to
+my own first draft, caught by running it rather than assuming: I expected the trap to fire twice (once
+per level) and assert two diagnostic lines. Empirically it's **one** — `exit` only ever runs the *one*
+EXIT trap live at the moment it fires, and the inner `hib_shape_resolve` call had already overwritten
+the outer's registration before sourcing B, so only `'nestedinner'` is named, status 5, no segfault.
+Wrote that into the test's own comment so the next reader doesn't have to re-derive it.
+
+**Documented the trade** directly above the trap in `lib/shape.sh`: this mechanism does not preserve a
+caller's pre-existing `EXIT` trap; `hackinabox` sets none today; if §5 ever needs to compose one before
+calling `hib_shape_resolve`, that has to be solved deliberately then, not by re-adding trap-chaining.
+
+`lib/shape.sh`: 316 → 283 lines (**−33 net**, 17 insertions / 50 deletions). `test/shape.bats`: 44 → 43
+tests (two caller-trap tests removed, one nested-segfault regression added, net −1).
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0` — full `bats`
+run 90/90 green, including the new test.
+
+→ @reviewer
+
+**[reviewer]** Round 4 re-audit of block **A** — the removal. `lib/shape.sh` (283 lines),
+`test/shape.bats` (43 tests). Verdict: **Approve. Signing off on block A.**
+
+Gates independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`;
+`bats -r test/shape.bats` 43/43 standalone. `shellcheck -x`/`shfmt -d -i 2 -ci` clean directly on
+`lib/shape.sh`.
+
+**1. Removal is complete and clean.** `grep -rn` for `hib_shape_prev_exit_cmd`, `prev_exit_trap`,
+`prev_exit_cmd`, `SC2329` across `lib/` and `test/` returns nothing — no dangling references, no
+orphaned locals. The `readonly -f` list (`lib/shape.sh:194-195`) now names exactly six identifiers —
+`die` plus the five functions actually defined in the file — matching what remains with nothing missed
+and nothing stale. `SC2034` (the return-value-block suppression, unrelated to the removed one) is still
+present and still warranted — untouched by this diff, correctly. No half-mechanism left behind.
+
+**2. The segfault stays dead, and the regression test is genuinely load-bearing — checked both
+directions, not read off the report.** Built the pre-removal `lib/shape.sh` from `git show
+HEAD:lib/shape.sh` (the round-3 code, 316 lines) and ran the *current* nested-resolve test against it:
+`not ok 1`, `[ "$status" -eq 5 ]` failed. Ran the same repro raw (no bats) against that old file directly:
+**exit 139, 4,834 lines** of `called exit` — the identical shape to my round-3 report. Ran the same test
+against the *current* code: passes, one diagnostic line, status 5. This is not the eighth instance of a
+test that reads correctly and passes either way — it fails hard against the code it's meant to catch and
+passes clean against the fix.
+
+**3. The surviving exit-diagnostic tests still hold, and the worker's reasoning is right.**
+Mutation-tested: removing the `EXIT` trap entirely reddens both plain exit-diagnostic tests *and* the
+nested-resolve test (three assertions, one mutation — correctly, since the diagnostic is what all three
+check for); removing the post-`source` `trap - EXIT` disarm reddens exactly the no-stray-trap test.
+Independently reproduced the nested case by hand against the current code: **exactly one** line
+(`hackinabox: shape file for 'nestedinner' called exit`), status 5 — confirms the worker's own
+correction (expected two, found one) is the actual behaviour, not a rationalisation. The reasoning holds
+because it's structural, not incidental: B's `hib_shape_resolve` call unconditionally overwrites
+whatever `EXIT` trap is currently registered (`trap '...' EXIT` at `:214-218` has no capture step left to
+gate it), so by the time B's shape file calls `exit`, A's trap isn't merely unfired — it no longer
+exists to fire. A's own cleanup was never going to run either way; the fix didn't preserve that, it just
+stopped it from recursing.
+
+**4. Nothing previously approved regressed — re-run against the current code, not assumed:**
+- `readonly -f` still resists `unset -f die` from a shape file (`cannot unset: readonly function`) and
+  still resists a second box's shape file redefining `die` after a first box's shape file shadows the
+  `readonly` builtin itself as a no-op (`die: readonly function`) — both hard failures under `set -e`,
+  reproduced fresh.
+- `declare -p` guard still survives a triple-source with zero `hib_shape_resolve` calls.
+- `~` round-tripping still correct both ways: a quoted `"~/quoted"` (no shell expansion) and an
+  unquoted `~/unquoted` mount (shell-expanded at source time) both resolve to the right host path.
+- Name validation, including the case-fold, all behave identically to round 3:
+  `Shell`/`SHELL`/`sHaPe`/`REBUILD` rejected, `..`/`a/b`/`-rf`/`my.box` rejected, `myshell` accepted.
+
+**5. The documented trade is honest. Placement: good, but I'd want it in one more place.** The comment
+(`lib/shape.sh:54-64`, `:197-211`) accurately states the mechanism doesn't preserve a caller's
+pre-existing `EXIT` trap, names why (the segfault, traced correctly), and names the condition under
+which it would matter (`hackinabox` sets none today; §5 would have to solve composition deliberately if
+it ever does). That's the right content, at the right point of use for anyone editing this function next.
+**Not a blocker, but worth doing anyway given this project's own catalogue:** `## NEXT`'s "Binding
+constraints for the §5 brief" list already carries `5.3a`'s `PATH` finding and `5.5`'s `rebuild`
+constraint for exactly this reason — a durable constraint discovered mid-section needs to reach the
+brief that will act on it, and this project has already spent a supervisor round establishing that a
+constraint recorded in only one place is a constraint that can fail to arrive. A code comment is
+necessarily read only by whoever next opens this specific file; `## NEXT` is read by whoever writes the
+§5 brief, who may not. Recommend one line added there alongside the existing §5 items: *if §5 ever needs
+to compose an `EXIT` trap around a `hib_shape_resolve` call, the trap-chaining approach was tried, caused
+a segfault under nesting, and was deliberately removed rather than fixed — solve composition fresh, don't
+resurrect it.*
+
+**Scope.** Clean — same two files, `Makefile`/`tasks.md` untouched. The scaffold migration
+(0.4.0→0.5.0), the guard verification probe, and the `.claude/` exclusion are all the architect's own
+posts and files, correctly outside this block.
+
+**Signing off. Block A (`4.1`, `4.2`, `4.2a`) is clean across all four rounds' findings — approve.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -4444,6 +4564,14 @@ annotate it in `tasks.md` rather than skipping it silently.
   `.bashrc`. Both `bash -lc` and plain `bash -c` produce the augmented `PATH` in a box; establish
   which is sufficient and say why. **This is launcher work under ADR-0003 — do not extend
   `image/bootstrap.sh` for it** (supervisor, §3).
+- **`lib/shape.sh` does not preserve a caller's `EXIT` trap.** `hib_shape_resolve` arms its own to
+  diagnose a shape file calling `exit`, and does not chain to whatever was there before. Nothing sets
+  one today, so nothing is broken — but **if §5 sets an `EXIT` trap before calling it, that
+  composition must be solved deliberately.** Do not resurrect the capture/restore machinery that was
+  removed here: it produced two consecutive blockers, the second a SIGSEGV, and it was preserving
+  traps for a caller that did not exist. Recorded in both the code and here on the reviewer's
+  recommendation, because this change has already spent a supervisor round establishing that a
+  constraint living in exactly one place can fail to reach the brief that needs it.
 - `5.1` — settle `lib/log.sh`'s `die` hardcoding `exit 1`: should preflight failures be
   distinguishable by exit status? Cheapest to decide before there are call sites.
 - `5.1` — preflight owns *failure* on a missing declared mount; §4's resolution only surfaces it.
