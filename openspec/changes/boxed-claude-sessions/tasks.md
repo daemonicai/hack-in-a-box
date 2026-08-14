@@ -78,7 +78,11 @@
       installed. **Added 2026-08-13 (Product Owner)** after `3.4` verification found a fresh session
       could not resolve `node` from an `nvm` install that `docker exec bash -c` resolved fine
 - [ ] 5.4 Implement `hackinabox shell <box>` opening an interactive shell in the running box
-- [ ] 5.5 Implement `hackinabox stop`, `rebuild`, and a separately named destructive `reset`
+- [ ] 5.5 Implement `hackinabox stop`, `rebuild`, and a separately named destructive `reset`.
+      **`rebuild` MUST be `docker rm` + `docker run`, never `docker restart`** — image layers,
+      `ENTRYPOINT` and `ENV` all freeze into a container at `docker create`, so a plain start runs
+      the *old* bootstrap and regenerates the *old* head, and `box-state`'s "an existing box
+      receives newly added setup" silently reverts to unmet with nothing to catch it
 - [ ] 5.6 Implement listing boxes, reporting each box's state and image age
 - [ ] 5.7 Verify: first run creates and attaches; a later run attaches in seconds; exit codes
       propagate; two terminals can share one box

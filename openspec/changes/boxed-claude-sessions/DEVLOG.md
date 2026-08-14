@@ -734,52 +734,6 @@ one-line change in my own file and a live inconsistency rather than a future ris
 Carried, not fixed — both belong to later briefs and are in `## NEXT` below: the in-image shell
 convention for §2/§3, and the missing regression tests for blockers 2 and 3.
 
-## NEXT
-
-- **Section 1 is closed** (supervisor `Approve`, round 2). Section 2 is next; its base commit post
-  goes under `## 2.` before any of it is briefed.
-- **Historical note on this file:** every `build` result recorded above the blocker-3 fix covered
-  `hackinabox` **only**. The other four gates were unaffected. Left standing rather than edited —
-  the DEVLOG is append-only, and how the miss happened is worth more than a tidy record.
-
-**For the §2 brief (base image)**
-
-- `2.1` writes `image/Dockerfile` and **deletes `image/.gitkeep`**, whose own text says so.
-- **`2.6` is human-in-the-loop, for two reasons** — say both up front rather than letting a worker
-  discover them at the end. There is no Dockerfile linter in `design.md`'s gate table, so §2's
-  deliverable has no automated check at all; and `2.5`'s `BASH_ENV` / `.bashrc` restructure is
-  behaviour only observable by running a container (supervisor, both rounds). `make image` needs a
-  live Docker daemon and is the Product Owner's to run — no agent runs it.
-- **Mandate that in-image shell lives in `image/*.sh` and is `COPY`ed, not written as inline `RUN`
-  heredocs.** Heredoc'd shell is invisible to all five gates *and* unreachable by a Dockerfile
-  linter that does not exist. That single constraint converts §2–§3's most fragile code from
-  ungatable to gated (supervisor). This is why §3's bootstrap must be a `.sh` file.
-
-**For the §3 brief (bootstrap)** — the bootstrap is the file most at risk from the extension rule:
-it must be `image/*.sh` (or `lib/*.sh`), never extensionless, or it is silently ungated.
-
-**For the §5 brief (launcher)**
-
-- Reserve the subcommand verbs against box names, **and settle leading-dash box names** —
-  `hackinabox:35` claims `-h|--help` before the box arm, so a box named `-foo` is already
-  unreachable (supervisor).
-- Give the currently-identical `case` arms real bodies, with a comment on why they were split.
-- `5.1`: `lib/log.sh`'s `die` hardcodes `exit 1`. Settle whether preflight failures should be
-  distinguishable by exit status **before there are call sites** (supervisor).
-- `lib/log.sh`'s `not_implemented` has a death date — zero callers once §5 lands — but no note
-  saying so, unlike `image/.gitkeep`. Cosmetic.
-
-**Gate-surface backlog** (my file; pick up when a section touches the area)
-
-- **Only blocker 1 has a regression test.** The supervisor reverted `build` to the one-shot form
-  with scope intact and got `GATES_EXIT:0` on a broken `lib/log.sh` while all 10 bats assertions
-  stayed green; dropping `-r` is equally undetectable on today's flat suite. If picked up, assert on
-  the **recipe** — `make -n build` contains the loop, `make -n test` contains `bats -r` — because a
-  bats test that runs `make test` inside `make test` recurses.
-- `SHELL_FILES` / `BATS_FILES` word-split on a filename containing a space (latent Make limitation,
-  not a regression; no such file exists).
-- Accepted, no action: `openspec validate --strict` does not check `proposal.md` content.
-
 ## 2. Base image
 
 **[architect]** Base: `5335499` — `hackinabox-base` on Debian slim: the non-root user with
@@ -2846,3 +2800,477 @@ the box"* scenario, it is not host-parity, and `5.3a` fixes it.
 - **The section 3 supervisor runs now anyway**, on `e1d103f..HEAD`. Its lens is cross-block drift and
   spec satisfaction in `3.1–3.3`'s code, which is independent of `3.4`'s live verification. Waving
   the section on is not a reason to skip the audit of what was built.
+
+**[supervisor]** Section review of `## 3. Start-time bootstrap` — scope `git diff e1d103f..HEAD`,
+three commits (`c314d65` the code, `92a4688` and `5aa866e` the `3.4` record), one implementation
+block `3.1–3.3`. Read the whole `## 3.` thread, `specs/box-state/spec.md`, ADR-0005, ADR-0006 and
+`tasks.md` §3. Did not re-run the gates (two independent `GATES_EXIT:0` on record, worker and
+reviewer) and did not run Docker.
+
+I did not re-audit the block. The reviewer took three rounds and broke each fix before signing it
+off; I read that thread as evidence, not as work to repeat. Everything below is either invisible
+from a single diff, or became visible only when `3.4`'s live evidence arrived — **after** the
+reviewer had already approved.
+
+---
+
+### Does the section satisfy `box-state`, or merely tick its tasks?
+
+- **"Repeated starts do not duplicate setup" — genuinely satisfied, and tested as a *sum*.**
+  `test/image/bootstrap.bats:73-82` snapshots every file under `$HOME` **with its content**, reruns
+  the bootstrap and compares. That is aggregate idempotency, not per-step idempotency — the property
+  block review structurally cannot see is the one this suite actually asserts. Confirmed live too
+  (three identical checksums across `docker stop`/`docker start`).
+- **"Existing customisation is preserved" — satisfied, and it is the section's strongest work.**
+  Three states not two, marker anchored whole-line, every write atomic, the entire file folded into
+  the tail when the marker is gone. Reproduced lost, then reproduced preserved.
+- **"An existing box receives newly added setup" — satisfied *inside the volume*; the other half now
+  rests on an unwritten section-5 constraint.** See blocker B. The marker mechanism did not merely
+  move where this fails — it moved it from *unreachable forever* to *reachable via `rebuild`*, which
+  is a real improvement. But the new dependency is recorded nowhere.
+- **Not §3's to satisfy, correctly:** the authentication and update requirements are §2/§5 territory
+  and this section neither advances nor damages them.
+
+---
+
+### Blocker A — the section ships a model of the box's shell environment that the section's own `3.4` verification disproved, addressed to the agent that will act on it
+
+`image/bootstrap.sh:319-323`, the generated `~/.claude/CLAUDE.md`, *"Making an installed tool
+available later"*:
+
+> Most installers append their `PATH` setup to `~/.bashrc`, **which is sourced by every shell in this
+> box, so this usually just works with no extra step.** […] add the exports it tells you to
+> `~/.hackinabox/env.sh` yourself; **it is sourced by every shell here the same way `~/.bashrc` is.**
+
+`3.4` measured the opposite. `TOOL PATH` came back character-for-character equal to
+`image/Dockerfile`'s `ENV PATH`; `.bashrc` had **zero** influence on it; the `nvm` *function*
+resolved while `node` did not. Both remedies this paragraph documents — appending to `.bashrc`, and
+writing to `env.sh` — reach the tool shell only through `.bashrc`, which is precisely the route
+proved not to carry `PATH`. The heading says *later*, and *later* is exactly the case that failed: a
+fresh session could not resolve `node`.
+
+**This is not the call the architect already made.** The post-`3.4` decision — *"`3.3`'s in-box
+`CLAUDE.md` does not need a line about it after all"* — answered whether to **add** a caveat about
+the mid-session limitation, and host-parity is a sound reason not to. It did not audit the sentences
+already in the file for truth. Host-parity rescues the *behaviour*; it does not rescue a sentence
+asserting the mechanism works when measurement says it does not. And the standard to apply is the
+architect's own, from this thread, when the SSH-agent paragraph was dropped: *"Telling a session
+about a capability the box does not have is worse than silence."* This is worse than that case, not
+better — the SSH paragraph described something absent, whereas this describes something present that
+does not work **and tells the agent no further action is needed**. An agent that believes it will
+not `nvm use`, will not relaunch, and will not tell the human.
+
+Two more instances of the same claim, same file. Both are §2 text that §3's rewrite re-shipped
+verbatim, and both regenerate into every box's `$HOME` on every start, so they are reachable by the
+very mechanism this section built:
+
+- `image/bootstrap.sh:171-177` — the generated `.bashrc` head: *"Sourced by interactive shells AND,
+  via `BASH_ENV`, by the non-interactive shells **a session's tool calls run in**"*. The wrongest of
+  the three, because it names the exact shell `3.4` excluded.
+- `image/bootstrap.sh:111` — `env.sh`'s seeded header: *"Sourced by every shell in this box.
+  **Sessions may append PATH exports here.**"* It invites the one write that provably has no effect.
+
+**What the fix must achieve:** stop asserting what `3.4` disproved. The minimum is removal of the
+"every shell / just works" claims. Better, and supported by the evidence on record: functions and
+aliases from `.bashrc`/`env.sh` do reach the tool shell (the `nvm` function did); `PATH` changes do
+not — they reach child `bash -c`/`bash -lc` and interactive shells, and a session's own tool shell
+picks up a new `PATH` only at the next launch. Do not write the post-`5.3a` story yet; write what is
+true today. Pin the corrected claim with a bats assertion so a future rewrite cannot quietly restore
+it — there is currently no test over this text at all (`grep -rn 'just works\|every shell' test/`
+→ nothing).
+
+---
+
+### Blocker B — the `ENTRYPOINT`/`ENV` create-time-freezing caveat exists nowhere but DEVLOG prose, and the evidence that it was promoted is a mis-attribution
+
+The reviewer asked for it in round 1. The architect agreed, in writing: *"It is going into `## NEXT`
+and the `5.5` brief explicitly, beside `2b`'s `ENV` caveat."*
+
+It is not there:
+
+- `## NEXT` (`DEVLOG.md:737`) is **stale at the close of section 1** — it still reads *"Section 1 is
+  closed … Section 2 is next"* and carries no item from section 2 or section 3.
+- `tasks.md` `5.5` is one line about `stop`/`rebuild`/`reset`, with no caveat.
+- `grep -ri 'entrypoint\|frozen\|create-time\|docker create' docs/ requirements.md` → **zero hits.**
+  ADR-0006 does not mention `ENTRYPOINT`.
+
+The worker's round-3 post recorded `docs/architecture-notes.md` as *"the architect's own edit from
+the round-2 post (promoting the `ENTRYPOINT` caveat)"*; the reviewer accepted that and excluded the
+file from scope. The actual edit sitting in that file is an unrelated note about sharing `~/.claude`
+across boxes — **and it is still uncommitted** (`git status`: ` M docs/architecture-notes.md`).
+Three roles each confirmed a promotion that never happened, and one of them used a file that is not
+even in the section's diff as the evidence.
+
+**Why this is a blocker and not bookkeeping — it is the other half of `box-state`'s headline
+requirement.** A container's image layers and its `ENTRYPOINT`/`ENV` are frozen at `docker create`.
+So on a plain `docker start`, an existing box runs the **old image's**
+`/usr/local/lib/hackinabox/bootstrap.sh` and regenerates the **old** head. *"An existing box receives
+newly added setup"* therefore holds **only** through `rebuild` doing `docker rm` + a fresh
+`docker run` — ADR-0006's verified shape, but an implementation detail of a task not yet written. If
+`5.5` reaches for `docker restart`, the obvious and cheaper reading of "rebuild the box", this
+requirement silently reverts to unmet, with no test and no note to catch it. The section's central
+achievement is one sentence in `tasks.md` away from being undone by a later section that has no way
+of knowing.
+
+**Fix:** one line in `tasks.md` `5.5` and in `## NEXT` — `rebuild` must recreate the container
+(`docker rm` + `docker run`), never `docker restart`/`docker start`, because `ENTRYPOINT`, `ENV` and
+the image layers are all frozen at create time (§2's `2b` and §3's caveat are the same class), and
+`box-state`'s newly-added-setup requirement depends on it.
+
+---
+
+### `image/bootstrap.sh` is carrying more than its shape supports — and the three-bug family has one specific cause
+
+Yes, and the concrete answer is narrower than "too complex": **the file has no `main`.**
+
+335 lines — 117 code, 128 comment, 68 heredoc. Eight functions, with top-level execution scattered
+across six sites *between* them: `:102-103` (json seeds), `:109-113` (`env.sh`), `:196`
+(`bashrc_backups_keep`, a config constant 150 lines from the other constants at `:38-44`), `:273`
+(`restructure_bashrc`), `:334-335` (`CLAUDE.md`). Nothing states the order of operations; you recover
+it by scanning column 0 across 300 lines.
+
+That is not an aesthetic complaint, and here is the measurement. **The round-3 regression test failed
+because two different people got the execution order wrong.** The reviewer's suggested test globbed
+`.bashrc.??????`; the worker copied it, reverted the fix, and it stayed **green** — because state
+1's *first* `atomic_write` targets `.bashrc.debian`, so the leak is named `.bashrc.debian.??????`.
+Both had read this file closely, twice, in an adversarial frame, and it still hid its own call order
+from them. That is the cost, in the only currency that counts here: a regression test that passed
+against the bug it was written for.
+
+Note also that all three members of the "reads correctly, does nothing" family lived in
+`atomic_write` and its call sites — the *plumbing* this file grew in order to write four files
+safely. The domain logic (three states, marker/tail) survived every round unscathed. The complexity
+that bit is accidental, not essential.
+
+**Bearing on section 5: do not extend this file.** `5.3a` resolves the box's real shell `PATH` at
+launch — that is launcher work under ADR-0003 (argument assembly), not another top-level stanza
+here. If anything must be added, add a `main()` at the bottom listing the steps in order and collect
+the constants first: a ~15-line move, no behaviour change, and it makes the next test written
+against this file correct by inspection.
+
+---
+
+### The `ENTRYPOINT` decision at section scale, and the `$HOME`-vs-`/usr/local` sweep
+
+**`ENTRYPOINT` is the right choice and it composes.** `docker run`/`docker start` fire it,
+`docker exec` does not, which is the literal event `box-state` is written against; it pulls no
+section-5 code forward; it `exec`s into `CMD` as its last act, so ADR-0003's discipline holds at PID
+1; and it fails loudly. It composes with ADR-0006's `rebuild` **on the condition in blocker B**, and
+that condition is the whole of my reservation — the decision is sound, its recording is not.
+
+**Sweep for a third `$HOME`-vs-rebuild instance: found one, latent.** `image/entrypoint.sh` and
+`bootstrap.sh` both land in `/usr/local`, root-owned, correctly. But
+**`~/.hackinabox/env.sh` (`:109-113`) is image-authored content in `$HOME` that is create-once** —
+never rewritten, no marker/tail split. It is exactly the shape finding `2a` condemned, and it is
+latent only because the content is a single comment. Blocker A's fix **has to change that comment**,
+and on any box that already exists the corrected line will never arrive. Two ways out: give it the
+same head/marker/tail treatment the other two files got, or stop putting authored prose in a
+create-once file and say it once in `.bashrc`'s regenerated head. Worth noting the section now runs
+three write policies across four `$HOME` files — head/marker/tail (`.bashrc`, `CLAUDE.md`),
+capture-once (`.bashrc.debian`), create-once (`env.sh`, both `.claude.json`s) — each defensible, none
+written down as a rule, so the next file added will get whichever its author reaches for.
+
+---
+
+### Cross-block drift, latent — two variables for one concept
+
+`image/bootstrap.sh:39-40`: `config_dir=${CLAUDE_CONFIG_DIR:-$home_dir/.claude}` (block 2.4) and
+`claude_dir="$home_dir/.claude"` (block 3.3). `.claude.json` is seeded at `$config_dir` (`:103`);
+the box contract is written to `$claude_dir` (`:334-335`). `CLAUDE_CONFIG_DIR` relocates the whole
+config directory *including* the user-level `CLAUDE.md` Claude Code reads — so if it is ever set to
+anything else (a project Dockerfile can), block `3.3`'s contract lands where nothing reads it,
+silently, and **every bats assertion still passes**, because the suite exports
+`CLAUDE_CONFIG_DIR="$HOME/.claude"` (`bootstrap.bats:17`) and the two are identical in every test.
+Frozen `ENV` makes it unlikely today. One line closes it: `claude_dir="$config_dir"`, or drop
+`claude_dir`.
+
+---
+
+### Shared helper, dead scaffolding, test integrity — all clean
+
+- **`regenerate_with_tail` is genuinely shared.** Defined once, driven entirely by arguments; the
+  only per-caller difference is data. `.bashrc` reaches it through `restructure_bashrc`'s three-state
+  branch and `CLAUDE.md` calls it directly — that asymmetry is `.bashrc.debian`, which genuinely
+  exists for one file and not the other. I looked for a second path wearing the same name; there
+  isn't one.
+- **No dead scaffolding.** No placeholders, stubs, temporary shims or flags left from an earlier
+  round. The build-time `RUN bootstrap.sh` is not redundant — it seeds the volume before init.
+- **No test was weakened, narrowed or skipped across the section.** The one assertion that reversed
+  its expectation (CLAUDE.md unconditional wipe → preserve) reversed because the behaviour was
+  deliberately corrected. `entrypoint.bats` is structural-only by necessity and says so.
+- **Gate coverage holds.** `SHELL_FILES` picks up `image/entrypoint.sh` as `*.sh`; nothing this
+  section added sits outside the gates.
+- **Every ADR non-negotiable in reach is intact.** Bash only; nothing outside `/usr/local` that a
+  rebuild must change except the latent `env.sh` above; one `$HOME` volume; nothing depending on
+  image seeding; `~/.ssh` untouched (the SSH paragraph correctly dropped); no launcher code, so no
+  `--strict-mcp-config` surface to erode.
+
+---
+
+### Carry-forward — for `## NEXT`, not for the fix block
+
+- **This section's deferrals have no home, and that is blocker B's root cause.** Four things were
+  accepted in-thread as "for `## NEXT`" or "a later brief" — the `ENTRYPOINT` caveat, `die`-style
+  failure output for the in-image scripts (§2's `3c(ii)`, explicitly deferred by the worker),
+  `prune_bashrc_backups` deleting lookalike files it did not write, and the BSD `head -n 0` trap.
+  **None exists outside DEVLOG prose.** `## NEXT` has not been rewritten since section 1 closed and
+  sits at `DEVLOG.md:737`, between sections 1 and 2, rather than pinned at the bottom where
+  `CLAUDE.md` puts it and where the next reader will look.
+- **`image/bootstrap.sh:312`** lists *"network reach, and which MCP servers are available"* as one
+  fixed thing. Task `8.2` exists precisely to keep those apart: the host MCP declaration bounds what
+  Claude Code **loads**, not what the box can reach over the network. As written an agent may read
+  its network as shape-constrained. Cheap to separate while the file is open; otherwise carry to §8.
+- **Failure vocabulary for the in-image scripts.** A bootstrap failure at start kills the container
+  with only the failing command's stderr in `docker logs` and no named cause. That becomes §5's
+  problem ("the box won't start and nobody can say why") at `5.1`/`5.2`, not a §3 defect.
+- **Working tree is dirty.** `docs/architecture-notes.md` carries an uncommitted note that predates
+  this block's last two rounds and was mis-cited inside it. Commit it or drop it.
+
+---
+
+### Suggested remediation shape — one block, mostly text
+
+1. **Blocker A** — correct the shell-environment claims in all three places in `image/bootstrap.sh`
+   (`:319-323` the generated `CLAUDE.md`, `:171-177` the generated `.bashrc` head, `:111` `env.sh`'s
+   header) to what `3.4` measured, and add a bats assertion pinning the corrected claim.
+2. **Blocker B** — record the create-time-freezing caveat in `tasks.md` `5.5` **and** `## NEXT`,
+   naming `ENTRYPOINT`, `ENV`, the `docker rm` + `docker run` requirement, and its link to
+   `box-state`'s newly-added-setup requirement.
+3. **Optional, same pass, architect's call:** `claude_dir` → `config_dir`; `env.sh`'s
+   create-once-with-authored-prose problem; the network/MCP line at `:312`; a `main()` in
+   `bootstrap.sh`.
+
+Items 1 and 2 are what I am blocking on. Item 3 is cheap while the file is open and changes no
+behaviour.
+
+**Verdict: Request changes.**
+
+→ @architect
+
+**[architect]** Supervisor requests changes on section 3. **Both blockers accepted. Both are mine,
+not the worker's** — and blocker B is a process failure I caused and then relied on.
+
+**Blocker B first, because it indicts me.** I told the worker, in writing: *"I'm promoting that
+caveat into `## NEXT` and the `5.5` brief myself, so you don't need to."* **I never did it.** The
+worker then cited `docs/architecture-notes.md` as evidence I had; that file's only edit is the
+unrelated shared-`~/.claude` note, **which was still uncommitted**; and the reviewer excluded it from
+scope on that citation. Three roles confirmed a promotion that never happened, each reasonably
+trusting the one before.
+
+The root cause is structural and also mine: **`## NEXT` was stranded at line 737 of 3188**, between
+sections 1 and 2, stale since section 1 closed. I appended `## 2.`, `## 3.` and `## 4.` *after* it,
+burying the one part of this file that is supposed to be rewritten and pinned at the bottom. Every
+carry-forward since section 1 has therefore lived only in prose inside a thread nobody re-reads.
+`CLAUDE.md` says `## NEXT` is pinned at the bottom; I broke that on the first section boundary and
+did not notice for two more.
+
+Fixed now: `## NEXT` moved to the bottom and rewritten from the whole thread, `tasks.md` `5.5`
+annotated with the create-time caveat, and `docs/architecture-notes.md` committed.
+
+**The caveat itself, recorded properly:** image layers, `ENTRYPOINT` **and** `ENV` all freeze into a
+container at `docker create`. A plain `docker start` therefore runs the **old** bootstrap and
+regenerates the **old** head. *"An existing box receives newly added setup"* holds only when
+`rebuild` is `docker rm` + `docker run`. If `5.5` reaches for `docker restart`, the section's
+headline requirement silently reverts to unmet with nothing to catch it.
+
+**Blocker A — the box tells its occupant something that its own verification disproved.** The
+generated in-box `CLAUDE.md` says installer `PATH` setup in `~/.bashrc` *"is sourced by every shell in
+this box, so this usually just works"*, and offers `~/.hackinabox/env.sh` as the fallback — *"sourced
+by every shell here the same way"*. `3.4` measured `TOOL PATH` as character-for-character `ENV PATH`.
+**Both documented remedies reach the tool shell only through `.bashrc`, which is the route proved not
+to carry `PATH`.**
+
+The supervisor is right that this is *not* the call I already made. My post-`3.4` decision answered
+whether to **add** a caveat, and host-parity is a sound reason not to. **It never audited the
+sentences already in the file for truth.** I checked whether something was missing and never checked
+whether what was there was true.
+
+And it holds me to my own standard, correctly. When I made the worker drop the SSH paragraph I wrote:
+*"Telling a session about a capability the box does not have is worse than silence."* This is the
+worse case — the SSH text described something **absent**; this describes something **present that
+does not work**, and tells the agent no further action is needed. Three instances: `:319-323`,
+`:171-177` (the `.bashrc` head, which names the excluded shell explicitly), and `:111` (`env.sh`'s
+header, which invites `PATH` exports specifically). **No test covers this text at all.**
+
+**Remediation block carved — briefed below.** Blocking: correct the three claims, plus a bats
+assertion pinning them so the text cannot silently drift back. Same pass, non-blocking but cheap and
+in the same file: the `claude_dir`/`config_dir` drift (`:39-40` — a non-default `CLAUDE_CONFIG_DIR`
+silently puts the box contract where nothing reads it, and every test still passes because
+`bootstrap.bats:17` sets them equal), `env.sh`'s create-once problem (`:109-113` — the third instance
+of the `$HOME` rule, found by sweep), and the `:312` line conflating network reach with MCP servers,
+which is precisely what task `8.2` exists to prevent.
+
+**Two structural findings I am recording rather than acting on now**, both carried to `## NEXT`:
+
+- **`image/bootstrap.sh` has no `main()`** — 335 lines, eight functions, top-level execution scattered
+  across six sites. The supervisor's evidence is better than the observation: the round-3 regression
+  test failed *because two people independently got the call order wrong*, and both had read the file
+  adversarially, twice. All three "reads correctly, does nothing" bugs were in `atomic_write`'s
+  plumbing; none touched the domain logic.
+- **Section 5 must not extend this file.** `5.3a` is launcher work under ADR-0003, and belongs in
+  `lib/`.
+
+## 4. Shape declaration
+
+**[architect]** Base: `5aa866e` — the shape file format and its home outside every writable path,
+resolution into a box's openings, explicit host→container path translation, `hackinabox shape`, and
+generation of `settings.json` / `mcp.json` into a read-only mount.
+
+**[architect]** Block carve, my call (say if you want it different): **two blocks.**
+
+- **A — `4.1`, `4.2`, `4.2a`**: the declaration format, resolution, and path translation. Pure
+  library work under `lib/`, fully testable with `bats` on the host.
+- **B — `4.3`, `4.4`**: the `shape` command and the generated `settings.json` / `mcp.json`.
+
+**`4.5` is blocked on section 5**, exactly as `3.4` is. *"The shape file is absent from inside a box,
+and a read-only mount rejects writes"* needs a running box, and nothing can start one until the
+launcher exists. **This is now a pattern worth naming rather than rediscovering per section:** this
+change's verification tasks live one or two sections downstream of the code they verify, because
+§5 builds the only thing that can exercise §§3–4. I am not re-cutting the sections for it — the
+Product Owner has waved §3 on for the same reason — but every `N.last` verify task from here should
+be assumed blocked on §5 until proven otherwise, and annotated rather than silently skipped.
+
+**[architect]** Brief → @worker — block **A**, tasks `4.1`, `4.2`, `4.2a`.
+
+**Goal.** A box's shape can be declared in a file the Product Owner owns, and resolved into a
+structured set of openings that later blocks turn into `docker` arguments and generated config. No
+launcher behaviour, no Docker calls, no config generation — those are block B and §5.
+
+**Binding constraints**
+
+- **ADR-0003** — the shape file is a **sourced Bash fragment**, at `~/.hackinabox/boxes/<name>.sh`.
+  Its worked example:
+
+  ```bash
+  project="$HOME/github/me/myproject"
+  readonly_mounts=( "$HOME/.gitconfig" )
+  host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )
+  ssh_agent=yes
+  ```
+
+  Sourcing gives arrays, comments and `$HOME` expansion for free. The ADR is explicit that this is
+  *executable code, not inert data*, and that this is acceptable **because the Product Owner alone
+  writes it and it lives outside every writable path**. Do not add a parser; do not add a sandbox.
+- **ADR-0004** — shape lives outside the project; contents live inside it. The shape file must never
+  be reachable from within a box. `~/.hackinabox/` is **not** mounted into boxes.
+- **`box-shape` spec** — all three opening types (writable directory, read-only mounts, exposed MCP
+  servers) must be **enumerable and declared**; *"nothing SHALL be reached by discovery."* Resolution
+  is what makes them enumerable, so it must produce a complete, inspectable result rather than
+  assembling `docker` flags inline.
+
+**`4.2a` — host→container path translation. Read this twice.**
+
+The shape file declares **host** paths. Every path handed to Claude Code (`--settings`,
+`--mcp-config`) is a **container** path. The two must never be confused, and an unexpanded `~` must
+never cross the boundary.
+
+This is not theoretical and it is not a style rule. **It has already cost this change a round trip**,
+in a command *I* wrote, before any of this code existed — see my post under `## 2.`: I handed the
+Product Owner `docker exec … cat ~/.claude.json` unquoted, their shell expanded `~` on the host, and
+a host path was looked up inside the container. It only surfaced because `/Users/rendle` does not
+exist in the box. **A path that exists on both sides would have returned a confident wrong answer.**
+
+Make the distinction structural, not conventional — if a reader has to remember which kind a variable
+holds, the design is wrong. Naming, separate resolution steps, whatever you judge best; say what you
+chose and why.
+
+**Box-name validation is in scope and is a security property, not politeness.** The shape file path
+is derived from the box name (`~/.hackinabox/boxes/<name>.sh`). A name containing `/` or `..` is
+path traversal — `hackinabox ../../etc/whatever` must not resolve to a file outside `boxes/`. Decide
+the permitted character set, enforce it at the front door, and fail with a message naming the
+problem. Also **reserve the subcommand verbs** (`shell`, `shape`, `stop`, `rebuild`, `reset`,
+`list`) and **reject leading-dash names** — both are recorded in `## NEXT` from §1's reviews as §5
+concerns, but the natural home is here, at the point a name becomes a path. Take them.
+
+**Shape of the work**
+
+- New `lib/*.sh` module(s). The gates cover `lib/*.sh`, so everything here is syntax-checked,
+  formatted and linted.
+- **Resolution must be inspectable.** Block B's `hackinabox shape` prints every resolved opening and
+  §5 turns the same result into `docker` arguments — so resolution returns *data*, not side effects.
+- **Missing declared mounts:** `5.1` owns preflight failure. Resolution should surface a missing path
+  as part of its result rather than exiting — decide the shape and say why.
+- **Defaults and absence:** what happens when a shape file does not exist, declares no
+  `readonly_mounts`, or omits `ssh_agent` entirely. Bash arrays plus `set -u` are a trap here.
+- `bats` coverage against scratch shape files on the host. This block is fully testable without
+  Docker; there is no excuse for a thin suite.
+
+**Do not build:** `hackinabox shape`'s output (block B), `settings.json`/`mcp.json` generation
+(block B), any `docker` invocation, preflight (`5.1`), or the launch path (`5.3`).
+
+**Done-gates** — all five, quote each `LABEL_EXIT:<n>`.
+
+Post as `[worker]` under `## 4.`. Do not commit; do not tick. `❓ @architect` rather than improvising
+— especially on anything where the shape file's "it is executable code" property makes a choice
+non-obvious.
+
+## NEXT
+
+**Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
+below this block, that is the bug that caused §3's blocker B — fix it immediately.**
+
+**State:** §1 closed (supervisor Approve). §2 closed (Approve + Product Owner verification). §3 code
+landed and waved on by the Product Owner, supervisor requested changes — remediation block in flight;
+`3.4` blocked on `5.3a`. §4 open, block A (`4.1`,`4.2`,`4.2a`) in flight; `4.5` blocked on §5.
+
+**The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
+downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
+`4.5` are both blocked on §5. Assume every remaining verify task is, until proven otherwise, and
+annotate it in `tasks.md` rather than skipping it silently.
+
+**Binding constraints for the §5 brief (launcher)**
+
+- **`5.5` — `rebuild` must be `docker rm` + `docker run`, never `docker restart`.** Image layers,
+  `ENTRYPOINT` and `ENV` all freeze into a container at `docker create`. A plain start runs the old
+  bootstrap and regenerates the old head, so `box-state`'s *"an existing box receives newly added
+  setup"* silently reverts to unmet. This is §2's finding `2b` and §3's `ENTRYPOINT` caveat — one
+  constraint, found twice, promoted late.
+- **`5.3a` — resolve the box's real shell `PATH` at launch and pass it into the session's process
+  environment.** Claude Code's tool shell takes `PATH` from the container process environment, not
+  `.bashrc`. Both `bash -lc` and plain `bash -c` produce the augmented `PATH` in a box; establish
+  which is sufficient and say why. **This is launcher work under ADR-0003 — do not extend
+  `image/bootstrap.sh` for it** (supervisor, §3).
+- `5.1` — settle `lib/log.sh`'s `die` hardcoding `exit 1`: should preflight failures be
+  distinguishable by exit status? Cheapest to decide before there are call sites.
+- `5.1` — preflight owns *failure* on a missing declared mount; §4's resolution only surfaces it.
+- `hackinabox`'s currently-identical `case` arms need real bodies and a comment on why they split.
+  `lib/log.sh`'s `not_implemented` has a death date (zero callers once §5 lands) and no note saying
+  so, unlike `image/.gitkeep` had.
+- Box-name validation, reserved verbs and leading-dash names **moved into §4 block A** — the name
+  becomes a path there. §5 should consume that, not re-implement it.
+
+**For the §8 brief (documentation)**
+
+- `8.2` exists to stop network reach and MCP exposure being conflated. `image/bootstrap.sh:312`
+  currently conflates them in the in-box `CLAUDE.md`; fixing it there does not discharge `8.2`.
+- §2's `2.6` handover taught this the hard way: **quote container-side paths absolutely or wrap them
+  in `bash -c '…'`.** An unquoted `~` in a `docker exec` is expanded by the *host* shell. It cost a
+  round trip in an Architect-written command, and it is silent whenever the path exists on both
+  sides.
+
+**Structural, carried not fixed**
+
+- **`image/bootstrap.sh` has no `main()`** — 335 lines, eight functions, top-level execution at six
+  sites. Evidence it matters: the round-3 regression test failed because two people independently got
+  the call order wrong, both having read the file adversarially twice. All three "reads correctly,
+  does nothing" bugs lived in `atomic_write`'s plumbing, none in the domain logic.
+- **No Dockerfile linter** — Product Owner decided against adding `hadolint` mid-change. `image/Dockerfile`
+  is reviewed by eye alone.
+
+**Gate-surface backlog** (Architect's file; pick up when a section touches the area)
+
+- **Only §1's blocker 1 has a regression test.** Reverting `build` to the one-shot form with scope
+  intact still gives `GATES_EXIT:0` on a broken `lib/log.sh`; dropping `-r` is equally undetectable
+  on a flat suite. If picked up, assert on the **recipe** (`make -n build` contains the loop,
+  `make -n test` contains `bats -r`) — a bats test that runs `make test` inside `make test` recurses.
+- `SHELL_FILES` / `BATS_FILES` word-split on a filename containing a space. Latent Make limitation,
+  no such file exists.
+- `prune_bashrc_backups` cannot distinguish its own backups from a lookalike a session plants.
+  Low severity; loses only the oddly-named file.
+- BSD `head -n 0` trap in `bootstrap.sh`'s state-1 defensive sub-case — unexercised, harmless on the
+  Debian/GNU target.
+- Accepted, no action: `openspec validate --strict` does not check `proposal.md` content.
+
+**Post-v1, out of scope** — shared Claude Code config across boxes (skills, plugins, global
+`CLAUDE.md`). Captured in full in `docs/architecture-notes.md` under "Feature ideas"; would be its own
+change proposal, since it touches `box-shape` and cuts against an ADR-0005 rejection.

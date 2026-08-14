@@ -44,6 +44,50 @@ Notes for `design.md`:
   start it — F-1 argues one command should just work), and whether `hackinabox <box>` and
   `hackinabox shell <box>` should share the create-if-absent path.
 
+### Shared Claude Code configuration across boxes — skills, plugins, global `CLAUDE.md`
+
+**Asked about 2026-08-13, explicitly as a question rather than a request. Deferred to post-v1 — not
+in scope for `boxed-claude-sessions`.** The Product Owner keeps a lot of shared skills and
+marketplace plugins and wondered whether a host directory (e.g. `~/.hackinabox/.claude`) could be
+mounted at `~/.claude` inside every box, instead of each box holding its own copy.
+
+The reason this is a *future investigation* and not a small change is that `~/.claude` is not one
+kind of thing. It holds two sets with opposite requirements:
+
+| Wants to be shared | Must stay per-box |
+|---|---|
+| `skills/`, `plugins/`, `agents/`, `commands/` | `.credentials.json` — auth |
+| `CLAUDE.md` — global instructions | `.claude.json` — per-project trust, MCP state |
+| `settings.json` | `projects/`, `sessions/` — history and `--resume` |
+
+Mounting the path wholesale merges them, and Claude Code writes into that directory constantly, so a
+read-only mount over the whole of `~/.claude` breaks it outright.
+
+Notes for whoever picks this up:
+
+- **A writable host mount already has a rejection on the record.** ADR-0005 rejected bind-mounting
+  host caches under C-3: *"it is ambient host filesystem access, and it is writable, so a box could
+  corrupt the host's own toolchain state."*
+- **This variant is sharper than the cache case it resembles.** `hooks/`, `skills/` and marketplace
+  `plugins/` are **executable code**, and `settings.json` can declare hooks. Sessions run
+  unrestricted. So a writable shared `~/.claude` lets box A plant a hook that box B executes on its
+  next start — cross-box *code execution*, where the rejected shared-cache proposal only reached
+  dependency poisoning. Same threat named in §6, worse payload.
+- Siting it under `~/.hackinabox/` rather than the host's real `~/.claude` does keep the host's own
+  Claude Code out of the blast radius. It does nothing about box-to-box.
+- **The read-only variant may need no new mechanism.** `box-shape` already makes declared read-only
+  mounts first-class, so a shared skills directory is arguably expressible the day section 4 lands,
+  with the shape file staying the single enumerable source of openings. The wrinkle is placement: it
+  cannot land *at* `~/.claude`, so it needs a read-only mount elsewhere plus bootstrap work to link
+  or copy it into place. That is real design work, not free.
+- **Two unknowns block a recommendation**, and neither was resolved when this was captured: whether
+  Claude Code follows symlinks out of `~/.claude/skills/` and `plugins/`, and whether plugins write
+  state back into their own directories. If they write back, read-only is not viable and the choice
+  collapses to per-box duplication versus the cross-box execution risk.
+- If pursued, this is a **new change proposal**, not an addition to `boxed-claude-sessions` — it
+  touches the `box-shape` capability and cuts against a recorded ADR-0005 rejection, so it needs its
+  own proposal and its own ADR rather than being folded into a change already in flight.
+
 ## Open, deliberately deferred to `opsx:propose`
 
 - The exact command surface of the launcher beyond `hackinabox <box>` — `shape`, `rebuild`, `reset`
