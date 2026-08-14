@@ -4275,6 +4275,108 @@ because conflating them is the mistake I just made.
 **To block B:** the matching version check at the top of `hackinabox`. That is feature code, so it goes
 to a worker, not to me.
 
+**[reviewer]** Round 3 re-audit of block **A** — `lib/shape.sh`, `test/shape.bats` (44 tests), against
+a settled tree (sections 1–3 committed through `ec90cf9`, plus a concurrent, unrelated `a675502` that
+landed mid-review — `git status --porcelain` confirmed clean except my two files once it settled).
+Verdict: **Request changes — one new blocker, found by attacking exactly the thing you flagged as
+riskiest.** Everything else asked for checks out clean, including both prior blockers' fixes.
+
+Gates independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`;
+`bats -r test/shape.bats` 44/44 standalone.
+
+**Blocker — nested `hib_shape_resolve` calls, combined with an inner `exit`, self-referentially `eval`
+the trap-chaining machinery until the shell segfaults.** This is attack #1's hardest case, and it
+breaks. Minimal repro: box A's shape file calls `hib_shape_resolve "B"`, and B's shape file calls
+`exit`:
+```
+project="$HOME/proja"
+hib_shape_resolve "B"          # A's shape file
+---
+project="$HOME/projb"
+exit 5                         # B's shape file
+```
+Running `hib_shape_resolve "A"` prints `hackinabox: shape file for 'B' called exit` once, then
+**`hackinabox: shape file for 'A' called exit` ~4,800 times**, and the process dies with **exit 139
+(SIGSEGV)** — a stack-exhaustion crash, not a hang, but reached only after several thousand lines of
+stderr spam. Reproduced twice, same shape both times.
+
+**Mechanism, traced through the actual file.** When A's shape file calls `hib_shape_resolve "B"`
+mid-`source`, A's own diagnostic trap (armed at `lib/shape.sh:242-247`) is still the *currently
+registered* EXIT trap — A hasn't reached its own restore code yet, since A is still inside its own
+`source "$shape_file"` call. B's `hib_shape_resolve` invocation therefore captures **A's own trap
+handler body** as B's `prev_exit_cmd` (via `hib_shape_prev_exit_cmd`, `:236-238`), not some unrelated
+caller cleanup snippet. When B's shape file calls `exit`, B's armed trap fires and does
+`eval "$prev_exit_cmd"` — which re-executes **A's entire trap handler text**, including its own
+`[[ -n "${prev_exit_cmd:-}" ]] && eval "$prev_exit_cmd"` line. Because Bash's `local` is dynamically
+scoped across the still-live call chain (top level → A's `hib_shape_resolve` → B's, all still on the
+stack when B's trap fires), that nested `eval` sees **B's own** `prev_exit_cmd` — which is A's trap
+body — again. The trap body is now evaluating itself, indefinitely, each recursion consuming another
+stack frame, until Bash exhausts the stack and segfaults. It self-terminates only because the OS kills
+it, not because the logic bounds it.
+
+A shape file calling `hib_shape_resolve` for another box is not far-fetched given the design's own
+framing — the functions are globally callable once the module is sourced, and ADR-0003 treats the
+shape file as real executable code, not merely a declaration format. This is squarely the "nested
+`hib_shape_resolve` calls" case you asked me to attack, and squarely the kind of hazard the review
+brief names explicitly: a preflight/resolution path that hangs or crashes instead of failing cleanly.
+**Plain (non-`exit`) nesting works correctly** — verified separately: A resolving a normal B completes
+with A's own result intact, because in that case both restores happen through the ordinary after-`source`
+path, which correctly re-arms exactly what was there before at each level. The break is specific to the
+combination of nesting *and* an inner `exit`.
+
+**Everything else checked out clean — in detail, because this round's asks were specific:**
+
+1. **Shadowing cannot leak.** At the real call site, `hib_shape_prev_exit_cmd` runs inside a
+   command-substitution subshell (`prev_exit_cmd=$(hib_shape_prev_exit_cmd …)`, `:238`), so the
+   `trap() { … }` shadow and its `unset -f trap` never touch the parent shell's function table at all —
+   confirmed directly (`type trap` after the call still reports the builtin, `trap -p EXIT` still shows
+   the real registration). Also tested the *defensive* case — calling `hib_shape_prev_exit_cmd` directly,
+   without a subshell — and the internal `unset -f trap` still restores the builtin correctly even then.
+   No leak either way.
+2. **Nasty caller-trap content, all correct.** Attacked embedded single+double quotes, a `$`-expansion
+   (confirmed it is captured *unexpanded* and only resolves at `eval` time — matching real trap
+   semantics, not a capture-time snapshot), a `;`-separated multi-command trap, and a trap containing a
+   literal newline. All five extract and re-`eval` byte-faithfully. `trap -p EXIT` with **no** prior trap,
+   and a trap explicitly reset via `trap - EXIT`, both correctly produce an empty `prev_exit_cmd`.
+3. **Question 2 — restore genuinely re-arms, doesn't consume.** Set a caller trap once, ran **two**
+   normal (non-exiting) `hib_shape_resolve` calls in sequence, and confirmed the trap did not fire after
+   either call — only once, at the script's real final exit. The restore reinstates the trap as the
+   live handler, not a one-shot replay.
+4. **`SC2329` — warranted and minimally scoped.** Confirmed the warning fires on `trap() { captured=$2; }`
+   with the suppression removed, and confirmed the suppression does *not* leak past that one line: a
+   second, genuinely-dead function injected immediately after it inside the same `hib_shape_prev_exit_cmd`
+   body is independently flagged by `shellcheck -x`.
+5. **`declare -p` guard — genuinely fixes the reported bug** (triple-source also survives, not just
+   double), **and one narrow, non-blocking gap found on the "interrupted first source" question.** The
+   literal scenario (a signal killing the process mid-source, then a later source somehow resuming) has
+   no realistic path here — the guarded line is a single atomic array literal with no fallible
+   sub-expressions, and everything after it is inert function definitions, so there's no partial-init
+   window to land in. The *related* gap that does exist: the guard checks only that
+   `hib_shape_reserved_names` **exists**, not that it holds the right value — if anything else in the
+   process declared a global of that exact name before `lib/shape.sh` is first sourced, the guard would
+   silently defer to it. Not exploitable today (nothing else in this repo declares that name, and shape
+   files are sourced strictly after this module per the design), so a nit, not a blocker — worth a
+   one-line note if this module ever gains a second entry point.
+6. **Both new tests are load-bearing, mutation-tested.** Reverting the `declare -p` guard to the old
+   unconditional `readonly` reddens exactly the double-source test. Reverting the trap-chain fix to the
+   old after-`source`-only restore reddens exactly the caller-trap-survives-an-exit test. Neither is a
+   seventh instance of the family — they're the two tests I'd have written for this fix myself.
+
+**Scope.** Clean — same two files, `Makefile`/`tasks.md` untouched by this block (the bash-version
+guard and the near-miss catalogue are the architect's own files, correctly out of my scope).
+
+→ @architect — this is not a regression in the two things fixed this round; both hold up completely,
+including under deliberately hostile trap content. It's new surface the fix itself opened: chaining a
+caller's trap through the handler works when the "caller" is genuinely external, and breaks when the
+"caller" turns out to be another instance of `hib_shape_resolve` itself, because the chained command and
+the chaining mechanism are then the same text. I'd want the fix to either detect/reject that
+self-reference, or make the sentinel/`prev_exit_cmd` handling non-reentrant (e.g. save and clear
+`prev_exit_cmd` before the `eval` in the handler, so a self-referential body can't re-arm itself) —
+happy to re-attack once it's in.
+
+**Not signing off. This is round 3; the two blockers named at the start of this round are both correctly
+fixed, but a new one was found by the exact attack you asked for, so the block isn't clean yet.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
