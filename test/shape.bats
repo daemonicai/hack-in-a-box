@@ -422,26 +422,32 @@ hib_shape_reserved_names=()'
 
 # --- resolution: a shape file calling exit or return at its top level ----
 
-@test "resolve: a shape file that calls exit is named in a diagnostic, not left silent" {
+@test "resolve: a shape file that calls exit propagates its own status; nothing after it runs" {
+  # hib_shape_resolve arms no mechanism for this (see the file header for
+  # why: a prior EXIT trap mechanised the lesser of the two hazards and was
+  # removed). This pins the documented behaviour instead: the shape file's
+  # own `exit 0` ends the whole invocation immediately, silently, with
+  # nothing declared after the `source` call ever running.
   write_shape "exitbomb" 'project="$HOME/proj"
 exit 0'
   resolve "exitbomb"
-  # The shape file's own `exit 0` is what the whole process exits with —
-  # this test pins that it is no longer *silent*, not that it is prevented
-  # (the brief's explicit call: diagnose, don't try to contain it).
   [ "$status" -eq 0 ]
-  [[ "$output" == *"shape file for 'exitbomb' called exit"* ]]
   [[ "$output" != *"PROJECT_HOST="* ]]
+  # The observable difference from the removed EXIT-trap mechanism: no
+  # diagnostic on stderr (or anywhere else — $output merges both streams).
+  # A re-added trap would print "hackinabox: shape file for 'exitbomb'
+  # called exit" here; this is what makes the removal enforceable rather
+  # than advisory.
+  [ -z "$output" ]
 }
 
-@test "resolve: a shape file that calls exit with a non-zero status propagates it, named" {
+@test "resolve: a shape file that calls exit with a non-zero status propagates it" {
   write_shape "exitbombnonzero" 'exit 7'
   resolve "exitbombnonzero"
   [ "$status" -eq 7 ]
-  [[ "$output" == *"shape file for 'exitbombnonzero' called exit"* ]]
 }
 
-@test "resolve: a normal shape file leaves no exit diagnostic and no stray trap behind" {
+@test "resolve: a normal shape file leaves no EXIT trap behind" {
   mkdir -p "$scratch_home/proj"
   write_shape "notrap" 'project="$HOME/proj"'
   run env HOME="$scratch_home" bash -c '
@@ -452,25 +458,19 @@ exit 0'
     trap -p EXIT
   ' _ "$repo_root"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"called exit"* ]]
-  # No EXIT trap left registered once resolution has genuinely finished.
+  # hib_shape_resolve arms no EXIT trap of its own, so a caller composing
+  # one before calling it is free to.
   [ -z "$output" ]
 }
 
-@test "resolve: nested hib_shape_resolve calls, with the inner shape file calling exit, do not segfault" {
-  # Regression for the reviewer's round-3 blocker: A's shape file resolves
-  # B, and B's shape file calls exit. The old caller-EXIT-trap-chaining
-  # mechanism made B's trap eval A's own still-live handler text (bash's
-  # `local` is dynamically scoped across the live call chain), which then
-  # evaluated itself indefinitely until the shell exhausted its stack and
-  # segfaulted (exit 139, ~4,800 diagnostic lines). Reproduced directly
-  # against the code this test guards before this fix existed.
-  #
-  # With the trap simplified to a plain sentinel and no caller-trap
-  # chaining, `exit` still only fires the *one* trap live at that moment —
-  # B's own, since B's hib_shape_resolve call overwrote A's registration
-  # before sourcing B. The process exits immediately from that single trap,
-  # so A's own trap never gets a turn; only B is named.
+@test "resolve: nested hib_shape_resolve calls, with the inner shape file calling exit, propagate cleanly" {
+  # Regression context, not current behaviour: a prior EXIT-trap-chaining
+  # mechanism made this segfault under nested resolves (docs/near-misses.md
+  # entry 6's fix, then its own fix). That mechanism, and the simpler
+  # sentinel trap that replaced it, are both gone — hib_shape_resolve arms
+  # no trap at all now, so there is nothing left to chain or recurse. The
+  # inner shape file's `exit` just ends the whole process, same as the
+  # single-level case above.
   mkdir -p "$scratch_home/proja" "$scratch_home/projb"
   write_shape "nestedouter" 'project="$HOME/proja"
 hib_shape_resolve "nestedinner"'
@@ -478,8 +478,7 @@ hib_shape_resolve "nestedinner"'
 exit 5'
   resolve "nestedouter"
   [ "$status" -eq 5 ]
-  [[ "$output" == *"shape file for 'nestedinner' called exit"* ]]
-  [ "$(grep -c "called exit" <<<"$output")" -eq 1 ]
+  [[ "$output" != *"PROJECT_HOST="* ]]
 }
 
 @test "resolve: a shape file that returns early keeps declarations made before the return" {

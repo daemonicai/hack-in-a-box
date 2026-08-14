@@ -33,6 +33,11 @@
 # kind. See hib_shape_container_path for the translation this project
 # chose and why.
 #
+# One explicit exception: the generated settings.json/mcp.json container
+# paths are ADR-0004 constants, not a mirror of a host path, so they are
+# not produced by hib_shape_container_path at all — lib/config.sh owns
+# them (hib_config_settings_container_path / hib_config_mcp_container_path).
+#
 # A sourced file shares this module's namespace — the same lesson 4.2a
 # teaches about paths applies to identifiers too. Bash puts a sourced
 # file's function and variable definitions in the *global* namespace, not
@@ -52,20 +57,28 @@
 # function" guarantee.
 #
 # A shape file that itself calls `exit` or `return` at its top level is the
-# other face of "executable code, not inert data":
-#   exit N    kills the entire hackinabox invocation immediately — there is
-#             no way for a sourced script to contain it (running it in a
-#             subshell would lose the arrays this design depends on, a
-#             bigger change than this module makes). hib_shape_resolve logs
-#             a named diagnostic to stderr before that happens, via an EXIT
-#             trap armed around the `source` call, rather than leaving a
-#             silent `exit 0` indistinguishable from success. The trap does
-#             not preserve a caller's own pre-existing EXIT trap — see the
-#             trade-off noted just above hib_shape_resolve's trap below.
+# other face of "executable code, not inert data". Both are accepted rather
+# than guarded against, the same trade as a typo:
+#   exit N    kills the entire hackinabox invocation immediately — visible
+#             as nothing happening, and it propagates its own exit status.
+#             There is no way for a sourced script to contain it (running
+#             it in a subshell would lose the arrays this design depends
+#             on, a bigger change than this module makes).
 #   return N  ends only the `source` statement. Resolution proceeds with
 #             whatever was declared before the `return` and defaults for
-#             everything after it, and reports success — accepted rather
-#             than guarded against, the same trade as a typo.
+#             everything after it, and reports success. This is the more
+#             dangerous of the two — a truncated shape file yields a
+#             silently partial shape, not a loud failure — and the defence
+#             against it is validating the resolved result: a missing
+#             `project` already dies, below.
+#
+# A prior version of this file armed an EXIT trap around the `source` call
+# to diagnose the `exit N` case with a named message. It was removed: it
+# mechanised the lesser hazard while the greater one got documentation
+# only, it did not preserve a caller's own pre-existing EXIT trap, and a
+# trap-chaining fix for that produced a shell segfault under nested
+# resolves (docs/near-misses.md). hib_shape_resolve arms no EXIT trap of
+# its own; a caller is free to use one.
 #
 # Result contract — every field below is reset on each hib_shape_resolve
 # call, in declaration order for anything array-shaped:
@@ -196,33 +209,10 @@ hib_shape_resolve() {
     hib_shape_container_path hib_shape_resolve
 
   # A shape file calling `exit` at its top level kills this whole process
-  # silently (see the file header) — name it instead. Arm an EXIT trap
-  # around the `source` call that fires only if the sentinel is still set,
-  # i.e. only if `source` never returned control to the line below it. This
-  # does NOT preserve a caller's own pre-existing EXIT trap: it overwrites
-  # whatever was registered and, on the normal (non-exiting) path below,
-  # disarms it rather than restoring it. A caller-trap-chaining version of
-  # this was tried and reverted — nesting `hib_shape_resolve` calls made an
-  # inner exit's trap `eval` the outer call's own handler text, and because
-  # `local` is dynamically scoped across a still-live call chain, that
-  # `eval` saw its own captured command again, recursing until the shell
-  # segfaulted. `hackinabox` itself sets no EXIT trap, so nothing today
-  # needs the preservation; if a later section wants to compose one before
-  # calling hib_shape_resolve, that has to be solved deliberately then, not
-  # by resurrecting this trap-chaining mechanism.
-  local shape_exited=1
-  local exit_diagnostic="hackinabox: shape file for '$name' called exit"
-  trap '
-    if [[ -n "${shape_exited:-}" ]]; then
-      echo "'"$exit_diagnostic"'" >&2
-    fi
-  ' EXIT
-
+  # (see the file header) — no mechanism here catches it; see the file
+  # header for why.
   # shellcheck source=/dev/null
   source "$shape_file"
-
-  shape_exited=""
-  trap - EXIT
 
   [[ -n "$project" ]] || die "shape file $shape_file does not declare 'project'"
 

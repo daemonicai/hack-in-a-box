@@ -128,3 +128,40 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -eq 0 ]
   [[ "$output" != *"Missing on host"* ]]
 }
+
+# --- the subcommand verb list: three independent copies, pinned together ---
+#
+# lib/shape.sh's hib_shape_reserved_names, this script's usage() heredoc,
+# and its `case` dispatch arms are three unsynchronised lists of the same
+# six verbs, in two files from two different blocks. Nothing asserted they
+# agreed. A verb added to the dispatcher without also reaching the reserved
+# list means a box could be named after it.
+
+@test "the reserved verb list, hackinabox's usage text, and its dispatch arms all agree" {
+  local reserved usage_verbs case_verbs
+
+  reserved=$(env HOME="$scratch_home" bash -c '
+    set -euo pipefail
+    source "$1/lib/log.sh"
+    source "$1/lib/shape.sh"
+    printf "%s\n" "${hib_shape_reserved_names[@]}"' _ "$repo_root" | sort)
+
+  # Every "       hackinabox <verb> ..." usage line except the bare
+  # "Usage: hackinabox <box> ..." invocation line, which names no verb.
+  usage_verbs=$("$entry" --help | awk '/^       hackinabox [a-z]/ {print $2}' | sort)
+
+  # Every case-pattern line in the dispatch, excluding -h|--help and the
+  # bare-box fallthrough *) -- both are not box-name verbs.
+  case_verbs=$(awk '/case "\$1" in/,/^  esac/' "$entry" \
+    | grep -E '^[[:space:]]*[A-Za-z0-9_|*, -]+\)[[:space:]]*$' \
+    | grep -v -- '--help' \
+    | grep -v -- '^[[:space:]]*\*)' \
+    | sed -E 's/^[[:space:]]*//; s/\)[[:space:]]*$//' \
+    | tr '|' '\n' \
+    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' \
+    | sort)
+
+  [ -n "$reserved" ]
+  [ "$reserved" = "$usage_verbs" ]
+  [ "$reserved" = "$case_verbs" ]
+}

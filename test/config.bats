@@ -26,6 +26,19 @@ setup() {
   mcp_path_script="$load_libs"'
     hib_config_mcp_path "$2"'
 
+  settings_container_path_script="$load_libs"'
+    hib_config_settings_container_path'
+
+  mcp_container_path_script="$load_libs"'
+    hib_config_mcp_container_path'
+
+  # $2 is the box to resolve first (empty string skips resolving
+  # entirely); $3 is the box hib_config_mcp_json is then called with. The
+  # two differ in the mismatch tests below.
+  mcp_json_script="$load_libs"'
+    if [[ -n "$2" ]]; then hib_shape_resolve "$2"; fi
+    hib_config_mcp_json "$3"'
+
   generate_script="$load_libs"'
     hib_config_generate "$2"
     printf "SETTINGS_PATH=%s\n" "$(hib_config_settings_path "$2")"
@@ -51,6 +64,9 @@ write_shape() {
 config_dir() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $dir_script" _ "$repo_root" "$1"; }
 settings_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $settings_path_script" _ "$repo_root" "$1"; }
 mcp_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_path_script" _ "$repo_root" "$1"; }
+settings_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $settings_container_path_script" _ "$repo_root"; }
+mcp_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_container_path_script" _ "$repo_root"; }
+mcp_json() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_json_script" _ "$repo_root" "$1" "$2"; }
 generate() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "$1"; }
 generate_without_jq() {
   run env -i HOME="$scratch_home" PATH="$no_jq_bin" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "$1"
@@ -80,6 +96,63 @@ generate_without_jq() {
   mcp_path "mybox"
   [ "$status" -eq 0 ]
   [ "$output" = "$scratch_home/.hackinabox/run/mybox/mcp.json" ]
+}
+
+# --- container paths: ADR-0004's two fixed literals, owned in code ---------
+#
+# grep -rn '/run/hackinabox' used to return three hits, all of them
+# comments -- nothing in executable code produced either path, so section
+# 5 had no way to build its mount arguments except by writing the literal
+# lib/shape.sh's invariant forbids. These pin the literals directly, and
+# that they do NOT vary with the box (unlike every host-path accessor
+# above).
+
+@test "hib_config_settings_container_path is the ADR-0004 constant" {
+  settings_container_path
+  [ "$status" -eq 0 ]
+  [ "$output" = "/run/hackinabox/settings.json" ]
+}
+
+@test "hib_config_mcp_container_path is the ADR-0004 constant" {
+  mcp_container_path
+  [ "$status" -eq 0 ]
+  [ "$output" = "/run/hackinabox/mcp.json" ]
+}
+
+# --- hib_config_mcp_json's contract: it must know which box it renders -----
+#
+# Regression for the supervisor's finding: what protected this function was
+# `set -u` on a never-declared array, an accident rather than a check.
+# Forced both directions against the pre-fix code before writing these: no
+# prior hib_shape_resolve at all died on an unbound variable with no
+# diagnostic naming the problem; arrays declared but empty (what any prior
+# resolve of an MCP-less box leaves behind) returned exit 0 with a
+# plausible, valid, wrong document.
+
+@test "hib_config_mcp_json with no prior resolve dies naming the box" {
+  mcp_json "" "mybox"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"mybox"* ]]
+}
+
+@test "hib_config_mcp_json for a box other than the one last resolved dies naming both" {
+  mkdir -p "$scratch_home/proj"
+  write_shape "boxa" 'project="$HOME/proj"
+host_mcp=( "a=http://host.docker.internal:1/mcp" )'
+  write_shape "boxb" 'project="$HOME/proj"'
+  mcp_json "boxa" "boxb"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"boxb"* ]]
+  [[ "$output" == *"boxa"* ]]
+}
+
+@test "hib_config_mcp_json for the box that was actually resolved succeeds" {
+  write_shape "mybox" 'project="$HOME/proj"
+host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )'
+  mcp_json "mybox" "mybox"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers | keys | join(",")' <<<"$output"
+  [ "$output" = "xcode" ]
 }
 
 # --- hib_config_generate: settings.json --------------------------------------

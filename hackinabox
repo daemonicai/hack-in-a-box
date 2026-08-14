@@ -7,6 +7,25 @@
 # supervising process may sit between the terminal and the container. This
 # is the real entry point, not a placeholder: later sections extend the
 # dispatch below rather than replace it.
+#
+# This check runs before anything else — including sourcing lib/ — because
+# macOS ships bash 3.2.57 as /bin/bash and `#!/usr/bin/env bash` resolves by
+# PATH ordering (docs/near-misses.md #7). lib/shape.sh's box-name validation
+# uses `${name,,}`, a bash-4+ construct; under 3.2 it fails with a raw "bad
+# substitution" citing a library line number, with no `hackinabox:` prefix,
+# on the first command that names a box — while `--help` still exits 0 and
+# looks healthy. `make test` refuses to run under bash < 4 (Makefile), so
+# this path is never exercised by the suite; this guard is what stands in
+# its place, and it must not depend on anything sourced afterward.
+if [[ -z "${BASH_VERSINFO:-}" ]] || ((BASH_VERSINFO[0] < 4)); then
+  {
+    echo "hackinabox: bash 4+ required, found ${BASH_VERSION:-an unknown version} via \$PATH."
+    echo "hackinabox: macOS ships bash 3.2 as /bin/bash; install a newer one and put it ahead on PATH:"
+    echo "hackinabox:   brew install bash   (and ensure it precedes /bin on PATH)"
+  } >&2
+  exit 1
+fi
+
 set -euo pipefail
 
 hackinabox_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

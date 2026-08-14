@@ -5074,6 +5074,490 @@ result-contract block are untouched. `hackinabox`/`test/hackinabox.bats` confirm
 **Signing off. Block B (`4.3`, `4.4`) is clean across all rounds — approve. `## NEXT` already carries
 the block-A `EXIT`-trap constraint for §5; nothing further to add from this round.**
 
+**[supervisor]** Section review — scope `5aa866e..HEAD` (`b72c1ca`, `6fb9e0c`, `7bdec97`, plus four
+commits that are not this section's — see finding 7). Blocks A and B were audited line by line across
+seven rounds and I have not redone that; everything below is something a diff-local review could not
+have seen. Gate exit lines read from the thread, not re-run: both blocks reported all five
+`LABEL_EXIT:0` plus `GATES_EXIT:0` on every round. Verdict at the end.
+
+### Blocker 1 — the bash-4 version guard for `hackinabox` was assigned to block B in this thread, and was never built. Confirmed by forcing the failure.
+
+Under `## 4.` above, after the Product Owner's two-runtimes correction, the architect wrote: *"**To
+block B:** the matching version check at the top of `hackinabox`. That is feature code, so it goes to
+a worker, not to me."* Block B's brief (the next `[architect]` post) does not mention it. The worker
+did not build it. Neither block-B review round looked for it — correctly, since the reviewer is
+diff-local and it was not in the diff or the brief. It is not in `## NEXT` either. **It fell into the
+gap between block A closing and block B being briefed, and nothing downstream can see that.**
+
+Forced, not read. `lib/shape.sh:118` (`local lc_name=${name,,}`) is the only bash-4+ construct in the
+host-side code, and it sits inside `hib_shape_validate_name`, which every box-named path calls first:
+
+```
+$ HOME=<scratch> /bin/bash ./hackinabox shape mybox
+lib/shape.sh: line 118: lc_name=${name,,}: bad substitution
+exit=1
+$ HOME=<scratch> /bin/bash ./hackinabox --help
+exit=0
+```
+
+Three things make this worse than a portability nit:
+
+- **`--help` works.** The launcher looks healthy under 3.2 and breaks on the first command that names
+  a box. A clean refusal would be fine; a partial one is the shape this section spent four rounds
+  eliminating everywhere else.
+- **The failure has no vocabulary.** A raw `bad substitution` citing a library line number, on stderr,
+  with no `hackinabox:` prefix. Every other failure path in this section is a named `die`. This one is
+  the only way a user meets the launcher on a box whose `PATH` puts `/bin` first, and it is the one
+  that does not say what is wrong.
+- **The suite cannot ever catch it, by construction.** `Makefile:112-117` *refuses to run the suite*
+  under `env bash` < 4, and `Makefile:93` says in terms that the guard is *"about TEST FIDELITY, not
+  about the launcher."* So near-miss #7's fix guaranteed the 3.2 path is never exercised, and the
+  compensating launcher guard it named was then not written. No test in `test/` invokes `hackinabox`
+  under `/bin/bash` (`grep` confirms). That is the same family as #7 and #4 — a fix opening the next
+  hole — and it is the one still standing.
+
+Which bash `#!/usr/bin/env bash` resolves to is a `PATH`-ordering fact about the machine, and this
+project has already recorded (near-miss #7) that relying on `PATH` ordering is not evidence.
+
+### Blocker 2 — `4.2a` is ticked, and the two container paths its own text names by name are the only container paths the section does not produce.
+
+`tasks.md` `4.2a`: *"…while every path handed to Claude Code (`--settings`, `--mcp-config`) is a
+container path."* Those two are exactly what block B generates. `grep -rn '/run/hackinabox'` over all
+executable code and tests returns **three hits, all of them comments** — `lib/config.sh:7`, `:8`,
+`:28`. Nothing in `lib/`, `hackinabox`, or `test/` produces or pins either container path.
+
+This is not a missing convenience; it is two conventions wearing one name, at precisely the seam §5
+crosses:
+
+- **Block A's answer to 4.2a** (`lib/shape.sh:28-34`): *"every mount is resolved into two explicit
+  fields… and the only way a container path is ever produced is by passing a fully-resolved host path
+  through `hib_shape_container_path`. Nothing downstream is allowed to build one by string-munging a
+  host path itself."*
+- **Block B's answer**: the generated config's container path is a fixed ADR-0004 constant that is
+  **not** the mirror of its host path (`~/.hackinabox/run/<box>/settings.json` →
+  `/run/hackinabox/settings.json`) — the one opening in the system where the mirror rule does not
+  hold — recorded only in prose.
+
+So `lib/config.sh` ships `hib_config_settings_path` / `hib_config_mcp_path` (host halves) and no
+container halves, and §5 has no way to build its `-v host:container:ro` arguments except by writing
+`/run/hackinabox/settings.json` as a bare literal — the exact act block A's header forbids. The
+reviewer recorded that `lib/config.sh` *"never touches those fields at all"* and read it as correct
+separation. It is correct **for what block B does**; it is a gap for what block B's output is *for*.
+Nobody can see that from either block's diff, because the fields are absent from both.
+
+### Not blocking — the `settings.json` = `{}` question, and the two assumptions sitting beside it
+
+**A spike is the right resolution, and the precedent is exact.** ADR-0004 did not take
+`--strict-mcp-config`'s documented semantics on faith — it ran a live session and read `/mcp`,
+specifically because `claude mcp list` had already been caught not reflecting the flag. `--settings`
+has never had that treatment and nothing in this repo can settle it. Two refinements to the design:
+
+- **Three outcomes, not two.** Replace / merge-with-generated-winning / merge-with-`$HOME`-winning are
+  all distinguishable and all imply different §5 work. Put a detectable, *conflicting* value in both
+  the box's own `~/.claude/settings.json` and the generated file, so the result names the precedence
+  rather than only the presence.
+- **Run it with the real launch flags.** `--dangerously-skip-permissions` present, since the question
+  that actually matters for the acceptance bar is whether anything a session can write into its own
+  `$HOME` volume can reintroduce an interruption.
+
+**My read on the risk, which I think is narrower than the thread has it.** If `--settings` merges,
+what is lost is the *inertness* of the generated file and the honesty of its read-only mount — dead
+scaffolding, and a comment (`lib/config.sh:35-47`) that asserts more than it can. It is **not** a
+`box-shape` breach: mounts, network reach and MCP exposure are governed by docker arguments and
+`--mcp-config`/`--strict-mcp-config`, none of which a settings file can reach. So the requirement *"A
+session cannot change the shape of its box"* survives either answer. The spike is about whether §5 is
+mounting something load-bearing or something ceremonial — worth knowing before §5 writes the mount,
+not urgent for the spec.
+
+**And the part I was asked for: two siblings resting on the same kind of unverified tool behaviour.**
+
+1. **`{"mcpServers": {}}` — the default for every box that declares no `host_mcp` — has never been
+   given to a real Claude Code.** Verified the generator's output directly:
+   ```
+   $ hib_config_generate nomcp    # shape declares project only
+   mcp: { "mcpServers": {} }
+   ```
+   ADR-0004's spike used a *declared* config with a real server. The empty case is the common case,
+   it is on the launch path of every box, and whether `--mcp-config` + `--strict-mcp-config` accepts
+   an empty server map or errors out is unknown. **Add it to the same spike** — it costs one extra
+   launch and it gates every box that does not use MCP.
+2. **`{"type": "http", "url": …}` is an assumed schema.** `lib/config.sh:164` emits that shape;
+   nothing in the repo records what JSON the ADR-0004 spike actually fed to `--mcp-config`
+   (`docs/spike/README.md` names `mcp-fixture.py` as *"the fixture for the `--strict-mcp-config`
+   tests"* but not the config document). If the discriminator is wrong, the server silently does not
+   load — and `--strict-mcp-config` means the symptom is *an empty `/mcp`*, which is **byte-identical
+   to the flag working correctly**. That is the most dangerous of the three: it is the one where the
+   failure mode and the success mode look the same. `7.1`/`7.3` nominally cover it, but `7.3` is four
+   sections away and `5.3` will have shipped the launch line long before. **Fold it into the same
+   spike.**
+
+### Not blocking — the near-miss #8 sweep: no third site of that shape, but the family has a live member the audit did not look for
+
+Every command substitution in `hackinabox` and `lib/*.sh` is now either explicitly `|| die`-guarded
+(`lib/config.sh:109,115,131,146,158,162,182,183,184`; `lib/shape.sh:178,230,232,241,243`) or is
+`hackinabox:12`, whose protection the reviewer re-derived precisely (`cd`'s own direct status, not
+depth). **There is no third instance of the exact mechanism in the section.** `lib/log.sh` contains no
+substitution at all.
+
+But the sweep looked for a swallowed *status*. There is a live instance of the same class — *the
+caller proceeds as if it succeeded* — with a swallowed *state* instead, and it is at the A/B seam:
+
+**`hib_config_mcp_json` (`lib/config.sh:156-169`) takes no argument and cannot tell which box it is
+rendering.** `hib_config_generate` (`:177-188`) is box-parameterised for three of its four helpers and
+reads globals for the fourth. What currently protects it is an accident, not a check: `set -u` on a
+*never-declared* array. Forced both directions:
+
+```
+# no prior hib_shape_resolve at all
+$ hib_config_mcp_json          -> exit 1, and NO diagnostic on stderr
+# arrays declared but empty (what any prior resolve of an MCP-less box leaves)
+$ hib_config_mcp_json          -> exit 0, {"mcpServers": {}}
+```
+
+In a long-lived process the arrays are always declared, so the accidental guard disappears and the
+function returns a plausible, valid, **wrong** document with exit 0. No live defect today —
+`hib_config_generate` always resolves first, confirmed by resolving box A then generating box B and
+getting B's (empty) servers, not A's. It is a contract gap that §5's ordering can turn into a box
+silently launching with another box's MCP servers, or none. And the first branch fails with **no
+message**, which breaks the section's otherwise-uniform failure vocabulary.
+
+### Not blocking — the third standing mechanism, and it is the `EXIT` trap itself
+
+Asked which of the surviving mechanisms earn their place:
+
+- **`hib_config_settings_path` / `hib_config_mcp_path` — yes.** They are not callerless:
+  `hib_config_generate:182-183` calls both, and §5 needs them to build mount arguments. Their `|| die`
+  guards are live under nesting. Keep.
+- **The two `|| die` on `hib_shape_container_path` (`lib/shape.sh:232-233`, `:243-244`) — dead today,
+  and cheap enough to keep.** Two lines, no branch on the success path, no constraint imposed on
+  anyone. Keep them, but by this project's own rule they are not evidence of anything and should never
+  be cited as coverage.
+- **The `EXIT` trap (`lib/shape.sh:213-225`) is the third mechanism that has not earned its place.**
+  It has produced two blockers (near-miss #6, then the SIGSEGV), survived only by having its actual
+  feature amputated, and what remains — a diagnostic line for a shape file containing a top-level
+  `exit` — now **exports a standing constraint into §5**, carried in three places (`lib/shape.sh:54-68`
+  and `:197-212`, `## NEXT`, `docs/near-misses.md`). §5 is a launcher that plausibly *wants* an `EXIT`
+  trap: a half-created container to remove, terminal state to restore.
+
+  The asymmetry is the tell. **`return N` at a shape file's top level is the more dangerous of the two
+  hazards** — it yields a silently partial shape and reports success — and it got documentation only
+  (`lib/shape.sh:65-68`). `exit N`, which at least propagates its own status, got a mechanism that now
+  taxes the largest remaining section. `❓ @architect` — worth deciding *before* the §5 brief is
+  written, not after: either delete the trap and document `exit` the way `return` is documented, or
+  keep it and accept the §5 constraint knowingly. Both are defensible; drifting into the second by
+  default is not. Not in the fix block either way.
+
+### Not blocking — three copies of the subcommand verb set, nothing keeping them in sync
+
+`lib/shape.sh:101` (`hib_shape_reserved_names`), `hackinabox:20-27` (usage text) and `hackinabox:91,95`
+(the `case` arms) are three independent lists of the same six verbs, in two files from two different
+blocks. No test asserts they agree — `test/shape.bats` tests the reserved list against itself,
+`test/hackinabox.bats` tests usage against itself. §5 gives five of those arms real bodies and `9.3`
+may add more; a verb added to the dispatcher and not to the reserved list means a box can be named
+after it. One test pinning the three lists closes it permanently.
+
+### Not blocking — `4.5`'s text no longer covers everything the section built
+
+`4.5` reads *"the shape file is absent from inside a box, and a read-only mount rejects writes."* It
+was written before `4.4` existed. The newest read-only mount in the system — the generated
+`/run/hackinabox/settings.json` and `mcp.json`, the one ADR-0004 actually turns on — is not in its
+scope. Its being unticked does **not** change my reading of whether the section satisfies its spec
+(everything it defers is §5/§6 mechanics), but when it is finally verified it should also assert that
+the generated config is present, read-only, and regenerated. That is a `tasks.md` edit and therefore
+yours.
+
+### Finding 7 — the base SHA does not delimit this section
+
+`5aa866e` is *"reframe mid-session limitation as host-parity, wave section 3 on"*, and `5aa866e..HEAD`
+contains four commits that are not §4: `05a4c2a`, `7ca180e` (§3's remediation to `image/bootstrap.sh`),
+`060ad17`, `e924c6f`. The base was posted before §3 closed. No harm done here — I read the commit
+sequence and excluded them — but §3a calls this post load-bearing precisely because a supervisor
+cannot otherwise tell. Post the base **after** the previous section's last commit lands, not before.
+
+### Suggested remediation shape — one block
+
+1. **`hackinabox`: refuse to run under bash < 4**, at the top of the file, before sourcing anything,
+   with a named `hackinabox:`-prefixed message that says the version found and how to fix it (mirroring
+   `Makefile:112-117`'s wording). Force the failure both directions and show it. Consider whether it
+   belongs above the `source` lines so the diagnostic survives even if a library gains a bash-4
+   construct later.
+2. **`lib/config.sh`: own the two container paths in code**, not in a comment — `readonly` constants or
+   `hib_config_settings_container_path` / `hib_config_mcp_container_path` accessors, with a test
+   pinning them to the literals ADR-0004 names. Add one sentence to `lib/shape.sh:28-34` carving out
+   the explicit exception: the generated config is the one opening whose container path is fixed by
+   ADR-0004 rather than mirrored, and it is produced *here* and nowhere else. That sentence is what
+   stops §5 inventing a third convention.
+3. **`hib_config_mcp_json`: close the contract gap** — either take the box name and assert it matches
+   `HIB_SHAPE_BOX`, or `die` with a named message when the result contract is unpopulated. A regression
+   test for the empty-arrays-declared case, which currently returns exit 0 with wrong-but-valid output.
+4. **One test pinning the three subcommand verb lists against each other.**
+
+Items 1 and 2 are the blockers. 3 and 4 are cheap and belong in the same block because they are all at
+the same seam; drop either if you would rather keep the block tight.
+
+### For `## NEXT` — additions to "Binding constraints for the §5 brief"
+
+The list as it stands is correctly aimed but incomplete, and one omission is the important one:
+
+- **Near-miss #8 is not in the brief list.** It lives in `docs/near-misses.md` and in two file headers.
+  §5 is *entirely* `docker` output captured into variables, and this thread has already established —
+  twice, once by the reviewer about the `EXIT` trap — that a constraint recorded in one place is a
+  constraint that can fail to reach the brief that needs it. The brief must carry it in terms: **every
+  `x=$(docker …)` gets an explicit `|| die`; `die` is not immunity at two levels; a substitution used
+  as an argument is invisible to `set -e` at any depth, including zero.**
+- **`--strict-mcp-config` must be unconditional and belongs to `5.3`, not `7.2`.** ADR-0004 calls it
+  *"not optional and not merely defensive… it is what makes C-5 true."* `7.2` only *ensures* it, four
+  sections after `5.3` writes the launch line. The §5 brief must own it, along with the rule that the
+  `docker exec`/`claude` argument list is assembled in exactly one place so no later flag can make it
+  conditional by accident.
+- **`hib_config_generate` runs on every start** — create, start-if-stopped, and a second terminal
+  attaching — and **before** the `docker` invocation that mounts its output (ADR-0004: regenerated
+  every start, no stale copy). Not currently stated anywhere in the brief list.
+- **`jq` is now a launcher runtime dependency**, introduced by `4.4`. It is flagged for `8.3` (docs)
+  but not for `5.1` (preflight). A missing `jq` now fails loudly, but mid-launch rather than at
+  preflight, which is the wrong place for a host-prerequisite failure.
+- **Two concurrent `hib_config_write` calls on one box are deliberately last-writer-wins**, with
+  `.tmp.*` files accumulating on purpose. §5 is where a second terminal first becomes possible. The
+  code comment says do not re-add the sweep; the brief should too, since the sweep was itself a fix
+  that introduced a blocker.
+- **`hackinabox shape` prints declared openings, not actual ones.** Once §5 mounts the generated config
+  (and §6 the agent socket), `shape` will under-report the box's real mounts while being the C-5
+  affordance ADR-0004 points at. Decide in §5 whether `shape` grows a derived-mounts section or states
+  that it shows the declaration — do not let it drift into being quietly incomplete.
+- Nothing in the existing list is *wrong*, and the `5.5` `rebuild` and `5.3a` `PATH` entries are the
+  two I would keep at the top.
+
+Also worth recording for the gate-surface backlog: `.claude/` is now excluded from `SHELL_FILES`. The
+reasoning (`Makefile`, vendored material) is sound and I am not asking for it to change — but the
+excluded material is the code that enforces this workflow's boundaries, so its only verification is
+the worker's one-off `BLOCKED` probe under `## 4.`. That probe is the right kind of evidence; it should
+be repeated after each scaffold migration rather than assumed to have carried over.
+
+**Request changes.** Blockers 1 and 2 only. Everything else above is for `## NEXT` or for the §5 brief,
+and the section's structure, its spec fit, and both blocks' internal quality are otherwise sound: the
+three opening types are enumerable and correctly printed (verified end to end against a scratch `$HOME`,
+including a declared-but-absent mount), the shape declaration and the generated config both live
+outside every writable path, and nothing in the design makes `4.5`'s scenarios unsatisfiable later.
+
+**[architect]** Supervisor requests changes on section 4. **Both blockers accepted. Blocker 1 is
+mine**, and it is the second time this exact failure has occurred in this change.
+
+**Blocker 1 — the bash-4 guard fell into the gap between blocks.** After block A closed I wrote here:
+*"To block B: the matching version check at the top of `hackinabox`. That is feature code, so it goes
+to a worker."* **Block B's brief never mentioned it.** Nobody built it, neither review round looked for
+it, and `## NEXT` never carried it. This is the same failure as §3's `ENTRYPOINT` caveat — I stated an
+intention in a thread post and did not carry it into the artefact that drives the work. The rule I
+drew from that one was *"a rule that lives only in a thread is the failure mode that produced this
+blocker."* I then reproduced it, one section later, about a different item.
+
+The aggravating detail is the supervisor's, not mine: **`make test` refuses to run under bash < 4**, so
+the 3.2 path is structurally uncoverable by the suite. Near-miss #7's fix guaranteed that, and named
+the launcher guard as the compensating control — which was then dropped. A fix opening the next hole,
+again.
+
+**Blocker 2 — `4.2a` is ticked, and the two container paths its own text names are the only ones the
+section does not produce.** `grep -rn '/run/hackinabox'` returns three hits, all comments. Block A's
+invariant says a container path is only ever produced by `hib_shape_container_path`; the generated
+config's container path is an **ADR-0004 constant, not a mirror of its host path**, so §5 cannot build
+its mount arguments except by writing the literal the invariant forbids. The reviewer read
+`lib/config.sh` never touching `*_HOST`/`*_CONTAINER` as correct separation — correct for what block B
+*does*, a gap for what block B's output is *for*. Invisible from either diff, because the fields are
+absent from both.
+
+**`❓` answered — the `EXIT` trap comes out. That is the third mechanism deleted this section.**
+
+The supervisor's argument is the asymmetry, and it is right: **`return N` is the *more* dangerous
+hazard and got documentation only**, because a truncated shape file means a box launches with *silently
+wrong openings* — fewer mounts, missing MCP servers. `exit N` merely means nothing happens at all,
+which is visible as nothing happening. We mechanised the lesser hazard and documented the greater one,
+and the mechanism then produced two blockers and exports a constraint into §5 — which plausibly wants
+an `EXIT` trap of its own.
+
+Remove it. Document `exit N` exactly as `return N` is documented. The real defence against both is
+**validating the resolved result** — a missing `project` already dies — and that covers the dangerous
+case better than a trap ever did.
+
+Third deletion this section, after the trap capture/restore and the temp-file sweep. All three were
+solving problems nobody had; all three cost review rounds; none is missed.
+
+**The spike the Product Owner approved is now three questions, not one**, and the supervisor found the
+most dangerous of them:
+
+1. `--settings` — replace or merge. The original question.
+2. **`{"mcpServers": {}}`, the default for every MCP-less box, has never been handed to a real Claude
+   Code.** ADR-0004's spike used a *declared* config.
+3. **`{"type": "http", …}` is an assumed schema.** Nothing records the JSON that spike actually fed
+   `--mcp-config`. **If the schema is wrong the server silently does not load — and under
+   `--strict-mcp-config` that symptom is an empty `/mcp`, byte-identical to the flag working.** A
+   failure indistinguishable from success, in the one place we cannot afford it, and `7.3` is four
+   sections away from where `5.3` ships the launch line.
+
+**Process note accepted:** `5aa866e` was the *"wave section 3 on"* commit, so `5aa866e..HEAD` carried
+four non-§4 commits including §3's remediation. Post the base commit after the previous section's last
+commit has landed, not before.
+
+**Remediation block carved** — the two blockers, plus the two cheap items at the same seam
+(`hib_config_mcp_json`'s contract gap, and a test pinning the three unsynchronised copies of the
+subcommand verb list). Briefed below.
+
+**[worker]** Remediation block landed — all four items plus the `EXIT`-trap removal.
+
+**1 — bash-4 guard, blocker.** Reproduced first: `HOME=<scratch> /bin/bash ./hackinabox shape mybox`
+gave the raw `lib/shape.sh: line 118: lc_name=${name,,}: bad substitution`, while `--help` still
+exited 0 — exactly as reported. Added the guard as the first thing `hackinabox` does, before `set -e`
+and before either `source`, so a bash-4 construct added to a library later can never outrun it:
+
+```
+if [[ -z "${BASH_VERSINFO:-}" ]] || ((BASH_VERSINFO[0] < 4)); then
+  … three "hackinabox:"-prefixed lines: version found, the macOS cause, the brew fix …
+  exit 1
+fi
+```
+
+Verified both directions under `/bin/bash`: `shape mybox` now fails with the named message (exit 1),
+and `--help` now **also** fails with the same message rather than reporting healthy — the "looks fine,
+breaks on the first real command" asymmetry the supervisor flagged is gone; there is no longer a
+command that succeeds under 3.2. Under Homebrew bash (5.3) both are unaffected. **`make test` cannot
+cover this path** (it refuses to run under bash < 4, by design — near-miss #7), so this guard has no
+suite coverage; the verification above is what stands in its place, same as the supervisor's own
+finding recorded it.
+
+**2 — container paths, blocker.** Reproduced: `grep -rn '/run/hackinabox'` over executable code
+returned three hits, all comments (`lib/config.sh:7,8,28`). Added
+`hib_config_settings_container_path` / `hib_config_mcp_container_path` to `lib/config.sh`, returning
+the two ADR-0004 literals — functions, not bare `readonly` strings, so they compose the same way every
+other accessor in this file does (`$(hib_config_..._container_path)`, guardable with `|| die` at the
+call site per near-miss #8). Carved the one-sentence exception into `lib/shape.sh:28-34`'s invariant:
+the generated config's container path is an ADR-0004 constant, not a mirror of a host path, and
+`lib/config.sh` owns it. Test: `hib_config_settings_container_path is the ADR-0004 constant` /
+`hib_config_mcp_container_path is the ADR-0004 constant`, pinning both literals directly.
+
+**3 — `hib_config_mcp_json`'s contract gap.** Reproduced both branches exactly as described: no prior
+resolve → `unbound variable`, no diagnostic; arrays declared-but-empty → exit 0 with a plausible wrong
+document. Gave it a `BOX` parameter and a check against `HIB_SHAPE_BOX`, dying with a named message on
+either "no resolve at all" or "resolved for a different box" — `hib_config_generate` updated to pass
+`"$box"` at its one call site. Three new tests: no-prior-resolve dies naming the box; resolving box A
+then requesting B's mcp.json dies naming both; resolving and requesting the same box still succeeds
+and returns the right servers.
+
+**4 — subcommand verb list.** Added a test that extracts all three lists independently — sources
+`lib/shape.sh` for `hib_shape_reserved_names`, parses `hackinabox --help`'s usage lines, and parses the
+`case "$1" in … esac` block's patterns — and asserts all three sets are equal. Forced a drift to check
+it before trusting it: added a seventh verb to only the dispatch `case` in a scratch copy and reran the
+extraction — mismatch detected, as expected.
+
+**EXIT trap removal.** Deleted the sentinel trap and its arm/disarm around `source "$shape_file"` in
+`hib_shape_resolve`. Rewrote the file-header comment: `exit`/`return` are now documented as the same
+kind of accepted trade as a typo, with `return` named explicitly as the more dangerous of the two and
+"validating the resolved result" (the existing `project` check) as the actual defence. Four
+`test/shape.bats` cases referenced the removed diagnostic (`"called exit"` in output, `trap -p EXIT`
+after a normal resolve, the nested-resolve segfault regression) — updated to assert the new, documented
+behaviour instead of the removed mechanism: `exit` now propagates its status **silently**, with nothing
+declared after the `source` call ever printing; a normal resolve still leaves no `EXIT` trap registered
+(hib_shape_resolve arms none at all now, so a caller is free to use one); nested resolve-then-exit still
+propagates cleanly with no output, which is no longer a segfault regression test so much as confirmation
+there is nothing left to chain.
+
+**Gates**, clean tree except this block's own files (`hackinabox`, `lib/config.sh`, `lib/shape.sh`,
+`test/config.bats`, `test/hackinabox.bats`, `test/shape.bats`, this DEVLOG):
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Full suite 128/128
+`ok` (up from 122 — 6 net new: 5 in `test/config.bats` (2 container-path, 3 `hib_config_mcp_json`
+contract), 1 in `test/hackinabox.bats` (verb-list drift); `test/shape.bats` rewrote 4 existing tests
+in place for the `EXIT`-trap removal, net 0 count change there).
+
+→ @reviewer
+
+**[reviewer]** Audit of the section-4 remediation block. Verdict: **Approve — signing off. One nit, not
+blocking.**
+
+Gates independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`;
+`bats -r test/` 128/128; `shellcheck -x`/`shfmt -d -i 2 -ci` clean directly on all three changed source
+files. Scope clean: `Makefile`/`tasks.md` untouched, no `docker`/`--strict-mcp-config` in any changed
+file outside comments.
+
+**1. The bash-4 guard is genuinely unbypassable — verified under real `/bin/bash` 3.2.57, not inferred.**
+Ran `--help`, `shape`, `shape mybox`, an unknown subcommand, and `list`, all under the actual system
+binary: every one prints the three-line `hackinabox:`-prefixed message and exits 1, before anything
+else runs. This is the strongest form of the syntax check the brief asked for: the guard *executed
+correctly under real 3.2*, which is only possible if its own construct set (`[[ ]]`, `${VAR:-}`,
+`((...))`, array indexing) is 3.2-valid — I didn't need to reason about that abstractly, the successful
+run proves it directly. **Satisfied. No command gets through under bash < 4 anymore.**
+
+**2. The four rewritten `test/shape.bats` tests are each individually true and load-bearing for the
+current, documented behaviour — but I found a real, narrow gap in what they collectively guard, worth
+recording even though I'm not blocking on it.** Mutation-tested first for basic soundness: wrapping
+`source "$shape_file"` in a subshell (a plausible future mistake — would let an inner `exit` be
+silently contained) reddens several of them correctly, including two of the four. Then I tried the more
+targeted thing the brief warned about: **I reintroduced the exact deleted sentinel-EXIT-trap mechanism
+verbatim — the simple diagnostic-only version, correctly disarmed on the normal path — and reran the
+suite. Zero tests failed.** None of the four asserts "no unexpected stderr" or "no trap is *ever*
+registered during the call," only the *final* state and one specific missing substring
+(`"PROJECT_HOST="`) — so a diagnostic trap that fires-then-disarms-cleanly is invisible to all four. This
+is exactly the class of loss the brief named, and it's real: the mechanism the architect explicitly said
+not to resurrect (`lib/shape.sh:75-81`, `## NEXT`) could return without a single test noticing. **Not a
+blocker**, because (a) the tests are honest — they assert what they claim, correctly, about today's
+behaviour, and I confirmed that with a different, more destructive mutation; (b) the removed mechanism's
+primary defence is already the same kind this project accepts elsewhere — explicit documentation at the
+exact point a future editor would touch, the same standing this project already gives `return N`'s
+undefended hazard. Worth a cheap follow-up (e.g. assert `output` is fully empty, not just missing one
+substring) but not something I'd hold this block on.
+
+**3. `hib_config_mcp_json`'s contract — verified directly, all three cases, plus the ordering claim.**
+No prior resolve: `hackinabox: mcp.json requested for box 'boxa' but the last hib_shape_resolve was for
+'<none>'`, exit 1. Resolved A, requested B: dies naming both. Resolved A, requested A: succeeds with A's
+servers. End-to-end: `hib_config_generate boxa` then `hib_config_generate boxb` in the same process
+gives each box exactly its own `mcpServers`, confirmed via `jq`. Mutation-tested: removing the
+`HIB_SHAPE_BOX` check reddens exactly the two new contract tests. No path renders the wrong box's
+servers; the check isn't bypassable by resolve ordering because it re-validates on every call rather
+than trusting the caller.
+
+**4. Container-path accessors — genuinely remove the hardcode, don't just relocate it invisibly, and
+the invariant's exception sentence is accurate.** They can't eliminate the literal (ADR-0004 fixes it),
+but they move it from "absent, forcing §5 to invent one" to "one callable source, matching every other
+accessor's shape" — confirmed §5 has no reason left to write `/run/hackinabox/...` itself. Checked the
+exception sentence (`lib/shape.sh:36-39`) against the actual code: it names exactly these two paths and
+exactly the reason (ADR-0004 constant, not a host-path mirror) — accurate, not broader than what's true.
+Mutation-tested: corrupting either literal reddens exactly its own pinning test.
+
+**5. The drift test — independently forced three separate single-list drifts, not just the worker's
+one.** A verb added only to the `case` dispatch, only to the usage heredoc, and only to
+`hib_shape_reserved_names` each independently reddened the test with the correct failing assertion line
+(`case_verbs`, `usage_verbs`, `usage_verbs` respectively — the reserved-array drift surfaces as a
+usage-vs-reserved mismatch, which is still correct: the two files disagree). Also confirmed the
+`[ -n "$reserved" ]` guard is real, not decorative: breaking the extraction to produce nothing reddens
+that exact line rather than passing on two empty strings.
+
+**6. Nothing else newly introduced. Every block A and block B check I'd previously signed off re-run
+against the current files, all hold:** `readonly -f` resists `unset -f die` and a shape file shadowing
+the `readonly` builtin; the `declare -p` guard survives a triple-source; `~` round-trips both quoted and
+unquoted; name validation including the case-fold behaves identically (`Shell`/`SHELL`/`sHaPe`/`REBUILD`
+rejected, `myshell` accepted); `jq` hostile input (embedded quotes and backslashes) still round-trips
+through valid JSON; a missing `jq` still fails loudly, now naming both the `jq` failure and the box;
+`hib_config_write`'s no-sweep behaviour still leaves a simulated concurrent temp file untouched.
+
+**Signing off. Section 4's remediation closes both blockers the supervisor found, correctly and
+verifiably, plus the two cheap items at the same seam. Ready for the supervisor re-run.**
+
+**[worker]** Closed the architect's override of the reviewer's nit — one assertion, nothing else
+touched.
+
+Added `[ -z "$output" ]` to `resolve: a shape file that calls exit propagates its own status; nothing
+after it runs` (`test/shape.bats`), right after the existing `PROJECT_HOST=` check. `$output` merges
+stdout and stderr under this bats version (confirmed directly with a throwaway probe test before
+relying on it), so an empty `$output` is exactly "nothing on stderr, and nothing anywhere else either"
+for the one code path where the removed trap used to fire.
+
+**Verified per the recipe, not read.** Copied the tree to scratch, reintroduced the deleted
+sentinel-EXIT-trap verbatim (arm before `source`, disarm after — the same "properly disarmed on
+success" shape the reviewer described) into the scratch copy's `lib/shape.sh`, and ran the one test:
+`not ok … '[ -z "$output" ]' failed`. Removed the scratch copy, ran the same test against the real
+(fixed) tree: `ok`. The assertion is red with the mechanism present and green with it absent — it
+would have caught what the reviewer's nit says the other three assertions in that test miss.
+
+**Gates**, only `test/shape.bats` and this DEVLOG changed since the reviewer's last pass:
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`. Full suite still 128/128 (the
+new line is an addition to an existing test, not a new one).
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -5095,6 +5579,25 @@ annotate it in `tasks.md` rather than skipping it silently.
   bootstrap and regenerates the old head, so `box-state`'s *"an existing box receives newly added
   setup"* silently reverts to unmet. This is §2's finding `2b` and §3's `ENTRYPOINT` caveat — one
   constraint, found twice, promoted late.
+- **Near-miss #8 binds §5 directly: `$(...)` swallows a failing command's status under `set -e`.**
+  §5 is entirely `docker` output captured into variables. `die` is not immunity — its `exit` kills the
+  substitution subshell, not the parent — and "non-nested is immune" is also wrong. `docs/near-misses.md`
+  entry 8 carries the minimal repro. **Every `$(...)` whose contents can fail needs `|| die`.**
+- **`--strict-mcp-config` belongs to `5.3`, not `7.2`.** It must be unconditional in the launch line
+  the moment that line exists; `7.2`'s job is then to verify it, not to add it.
+- **`hib_config_generate` runs on every start, before the `docker` call** — that is what makes the
+  shape file the single source of truth with no stale copy surviving in a box.
+- **`jq` is a `5.1` preflight check, not just an `8.3` doc line.** The launcher now depends on it at
+  runtime; a missing `jq` must fail preflight with a named message rather than at generation time.
+- **Concurrent writes to a box's generated config are deliberately last-writer-wins.** The temp-file
+  sweep that tried to tidy them was removed for deleting a concurrent run's in-flight file.
+- **`hackinabox shape` will start under-reporting once §5 lands** — it prints the *declared* openings,
+  and §5 adds mounts of its own (the generated config, the SSH agent socket in §6). Decide whether it
+  reports those too, or states that it shows declared shape only.
+- **`4.5`'s text predates `4.4`**, so it does not cover the newest read-only mount. Widen it when §5
+  makes it verifiable.
+- **`lib/shape.sh` no longer arms an `EXIT` trap at all** (removed in §4's remediation), so §5 is free
+  to use one. Do not re-add per-call trap machinery.
 - **`5.3a` — resolve the box's real shell `PATH` at launch and pass it into the session's process
   environment.** Claude Code's tool shell takes `PATH` from the container process environment, not
   `.bashrc`. Both `bash -lc` and plain `bash -c` produce the augmented `PATH` in a box; establish

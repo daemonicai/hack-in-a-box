@@ -7,6 +7,14 @@
 #   /run/hackinabox/settings.json   -> claude --settings
 #   /run/hackinabox/mcp.json        -> claude --mcp-config --strict-mcp-config
 #
+# Those two literals live in exactly one place: hib_config_settings_container_path
+# and hib_config_mcp_container_path, below. lib/shape.sh's invariant — "the
+# only way a container path is produced is hib_shape_container_path" — carries
+# an explicit exception for these two, because they are ADR-0004 constants,
+# not a mirror of a host path the way every other opening's container path
+# is. Callers (section 5) must call these accessors rather than writing the
+# literal.
+#
 # Both are generated on the HOST from a box's resolved shape (lib/shape.sh)
 # and regenerated on every start, so the shape file stays the single source
 # of truth and no stale copy survives inside a box. This module only
@@ -116,6 +124,23 @@ hib_config_mcp_path() {
   printf '%s/mcp.json\n' "$dir"
 }
 
+# hib_config_settings_container_path / hib_config_mcp_container_path
+# The fixed container-side paths ADR-0004 names for the generated config,
+# mounted read-only at start. Unlike every other container path in this
+# project (lib/shape.sh's hib_shape_container_path), these are NOT the
+# mirror of a host path — they are constants regardless of which box or
+# where its generated files live on the host. Kept as functions, not bare
+# literals at each call site, so ADR-0004's two paths are owned in exactly
+# one place; a caller composes these with the host paths above rather than
+# writing "/run/hackinabox/..." itself.
+hib_config_settings_container_path() {
+  printf '%s\n' "/run/hackinabox/settings.json"
+}
+
+hib_config_mcp_container_path() {
+  printf '%s\n' "/run/hackinabox/mcp.json"
+}
+
 # hib_config_write DEST CONTENT
 # Writes CONTENT to DEST atomically: a temp file in DEST's own directory,
 # then a rename, so nothing reading DEST (or a `docker run` racing this
@@ -148,12 +173,27 @@ hib_config_write() {
   mv -f -- "$tmp" "$dest"
 }
 
-# hib_config_mcp_json
+# hib_config_mcp_json BOX
 # Builds mcp.json's content from the HIB_SHAPE_MCP_NAME[]/HIB_SHAPE_MCP_URL[]
 # globals a prior hib_shape_resolve call left behind (lib/shape.sh) — the
 # same result-contract convention that file already establishes for its own
-# callers.
+# callers. BOX is not used to look anything up; it exists so this function
+# can verify it is rendering the box the caller thinks it is, rather than
+# trusting that HIB_SHAPE_* is still whoever resolved last.
+#
+# Without that check, the only thing standing between "no prior resolve"
+# and "the wrong box's servers" was `set -u` on a never-declared array — an
+# accident, not a contract. Forced both directions: no prior resolve dies
+# on an unbound variable with no diagnostic naming the problem; arrays
+# declared but empty (what any prior resolve of an MCP-less box leaves
+# behind) returns exit 0 with a plausible, valid, wrong document. Neither
+# is a live defect today (hib_config_generate always resolves BOX
+# immediately before calling this), but nothing enforced the ordering.
 hib_config_mcp_json() {
+  local box=$1
+  [[ "${HIB_SHAPE_BOX:-}" == "$box" ]] ||
+    die "mcp.json requested for box '$box' but the last hib_shape_resolve was for '${HIB_SHAPE_BOX:-<none>}'"
+
   local json
   json=$(jq -n '{"mcpServers": {}}') || die "jq failed to build the base mcp.json document"
 
@@ -181,7 +221,7 @@ hib_config_generate() {
   local settings_path mcp_path mcp_content
   settings_path=$(hib_config_settings_path "$box") || die "could not resolve settings.json's path for box '$box'"
   mcp_path=$(hib_config_mcp_path "$box") || die "could not resolve mcp.json's path for box '$box'"
-  mcp_content=$(hib_config_mcp_json) || die "could not build mcp.json's content for box '$box'"
+  mcp_content=$(hib_config_mcp_json "$box") || die "could not build mcp.json's content for box '$box'"
 
   hib_config_write "$settings_path" '{}'
   hib_config_write "$mcp_path" "$mcp_content"
