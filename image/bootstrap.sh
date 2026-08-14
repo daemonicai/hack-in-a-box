@@ -3,9 +3,9 @@
 # number of times, and — since block 3.1 — safe to run against a live,
 # persisted volume: every write to a file that may already carry a
 # session's own content goes through atomic_write (temp file + `mv -f`), and
-# .bashrc / ~/.claude/CLAUDE.md are both regenerated above a marker line on
-# every run while everything from the marker down is preserved verbatim —
-# never guessed at, never silently discarded.
+# .bashrc, ~/.hackinabox/env.sh and ~/.claude/CLAUDE.md are all regenerated
+# above a marker line on every run while everything from the marker down is
+# preserved verbatim — never guessed at, never silently discarded.
 #
 # Run at image build time (block 2.1-2.5) so a freshly created box's $HOME
 # starts out correct, and again on every container start (block 3.1, via
@@ -37,7 +37,6 @@ set -euo pipefail
 
 home_dir=${HOME:?HOME must be set}
 config_dir=${CLAUDE_CONFIG_DIR:-$home_dir/.claude}
-claude_dir="$home_dir/.claude"
 bashrc="$home_dir/.bashrc"
 bashrc_debian="$home_dir/.bashrc.debian"
 bashrc_marker='# ---- installers append below this line ----'
@@ -102,16 +101,6 @@ seed_claude_json() {
 seed_claude_json "$home_dir/.claude.json"
 seed_claude_json "$config_dir/.claude.json"
 
-# The file we seed and tell an agent to use for env exports that don't get
-# picked up automatically (~/.claude/CLAUDE.md, below, tells the agent so).
-# Never overwritten once created — everything a session appends here is the
-# session's own property, exactly like the tail of .bashrc.
-mkdir -p "$home_dir/.hackinabox"
-if [ ! -f "$home_dir/.hackinabox/env.sh" ]; then
-  printf '# Sourced by every shell in this box. Sessions may append PATH exports here.\n' \
-    >"$home_dir/.hackinabox/env.sh"
-fi
-
 # find_marker_line FILE MARKER
 # Prints the 1-based line number of MARKER's first exact-line match in FILE,
 # and returns success — or prints nothing and returns failure if FILE
@@ -169,12 +158,15 @@ bashrc_head() {
   cat <<'BASHRC'
 # ~/.bashrc — hack-in-a-box
 #
-# Sourced by interactive shells AND, via BASH_ENV, by the non-interactive
-# shells a session's tool calls run in, so that anything appended below
-# takes effect in both. Debian's stock interactive setup lives in
-# ~/.bashrc.debian and runs only when interactive — bash never sources
-# .bashrc at all for a non-interactive shell, guard or no guard, which is why
-# everything that must reach a tool shell lives below this point instead.
+# Sourced by interactive shells AND, via BASH_ENV, by freshly started
+# non-interactive shells (bash -c, bash -lc). It does NOT reach a session's
+# own already-running tool shell — that shell's PATH comes from the
+# container process environment at launch and stays fixed for the whole
+# session; see the note in ~/.claude/CLAUDE.md. Debian's stock interactive
+# setup lives in ~/.bashrc.debian and runs only when interactive — bash
+# never sources .bashrc at all for a non-interactive shell, guard or no
+# guard, which is why everything that must reach a fresh non-interactive
+# shell lives below this point instead.
 #
 # Everything above this comment is regenerated on every container start.
 # Everything from the marker line onward is preserved verbatim — it is a
@@ -188,6 +180,31 @@ esac
 # ---- installers append below this line ----
 BASHRC
 }
+
+env_sh_head() {
+  cat <<'ENVSH'
+# ~/.hackinabox/env.sh — hack-in-a-box
+#
+# Sourced by .bashrc (see .bashrc's own head): reaches interactive shells
+# and freshly started non-interactive ones (bash -c, bash -lc), not a
+# session's own already-running tool shell. Use this for setup that an
+# installer only PRINTS instead of appending to a file itself (some SDK
+# installers do this).
+#
+# Everything above this line is regenerated on every container start.
+# ---- installers append below this line ----
+ENVSH
+}
+
+# Env exports for installers that only print instructions instead of
+# appending anywhere — see env_sh_head above and the note it points to in
+# ~/.claude/CLAUDE.md. Same regenerated-head / preserved-tail treatment as
+# .bashrc and CLAUDE.md: a session's own appended exports survive, and a
+# template change in a rebuilt image still reaches an existing box.
+mkdir -p "$home_dir/.hackinabox"
+# Shares .bashrc's marker text deliberately — same literal string in both
+# generated files, and there's no reason for the two to differ.
+regenerate_with_tail "$home_dir/.hackinabox/env.sh" env_sh_head "$bashrc_marker"
 
 # prune_bashrc_backups — keeps only the most recent BASHRC_BACKUPS_KEEP
 # .bashrc.pre-repair.* files. State-3 repairs should be rare, but a box's
@@ -309,18 +326,28 @@ for permission: the container is the boundary, so nothing you do here needs appr
 The box's **shape** is fixed from outside and cannot be altered from in here:
 
 - which directories are mounted, and which are read-only
-- network reach, and which MCP servers are available
+- network reach
+- which MCP servers are declared
 - credentials
 
 If you need any of those changed, **ask the human** — do not work around it.
 
 ## Making an installed tool available later
 
-Most installers append their `PATH` setup to `~/.bashrc`, which is sourced by every shell in this
-box, so this usually just works with no extra step. If an installer only *prints* instructions
-instead of appending anything to a file — some SDK installers do this — add the exports it tells you
-to `~/.hackinabox/env.sh` yourself; it is sourced by every shell here the same way `~/.bashrc` is. Do
-not rely on `~/.bashrc.debian` — it only runs for interactive shells.
+Most installers append their `PATH` setup to `~/.bashrc`. That reaches new shells right away — a
+fresh interactive shell, or `bash -lc`/`bash -c` — but not this session's own persistent tool shell,
+which keeps the `PATH` it started with for the whole session. That's normal Linux behaviour, and true
+on the host too: a running shell doesn't pick up a `PATH` change made after it started.
+
+So right after installing something, in the same session, run it via `bash -lc '<command>'` or an
+absolute path rather than expecting it on this shell's bare `PATH`. If it needs to be on this shell's
+own `PATH` for later commands: **a box does not yet make that available automatically, not even in a
+fresh session** — that needs a capability this box doesn't have yet. Tell the human.
+
+If an installer only *prints* setup instructions instead of appending to a file — some SDK installers
+do this — add the exports it tells you to `~/.hackinabox/env.sh` yourself; it is sourced the same way
+`~/.bashrc` is, with the same caveat above. Do not rely on `~/.bashrc.debian` — it only runs for
+interactive shells.
 
 ## Your own notes
 
@@ -331,5 +358,5 @@ container start — it is not regenerated the way the section above it is.
 CLAUDEMD
 }
 
-mkdir -p "$claude_dir"
-regenerate_with_tail "$claude_dir/CLAUDE.md" claude_md_head "$claude_md_marker"
+mkdir -p "$config_dir"
+regenerate_with_tail "$config_dir/CLAUDE.md" claude_md_head "$claude_md_marker"

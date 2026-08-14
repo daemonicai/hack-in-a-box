@@ -44,6 +44,36 @@ snapshot() {
   [ -f "$HOME/.hackinabox/env.sh" ]
 }
 
+@test "a second run does not strand a line a session appended to env.sh" {
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  printf 'export PATH="/opt/mytool/bin:$PATH"\n' >>"$HOME/.hackinabox/env.sh"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  grep -qF '/opt/mytool/bin' "$HOME/.hackinabox/env.sh"
+}
+
+@test "an already-bootstrapped box's env.sh picks up a template change without losing an appended line" {
+  mkdir -p "$HOME/.hackinabox"
+  {
+    printf '# an outdated env.sh header, from before a template change\n'
+    printf '# ---- installers append below this line ----\n'
+    printf 'export PATH="/opt/mytool/bin:$PATH"\n'
+  } >"$HOME/.hackinabox/env.sh"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  ! grep -qF 'an outdated env.sh header' "$HOME/.hackinabox/env.sh"
+  grep -qF '/opt/mytool/bin' "$HOME/.hackinabox/env.sh"
+}
+
+@test "content written to env.sh before it ever had a marker is preserved as the tail, not discarded" {
+  mkdir -p "$HOME/.hackinabox"
+  printf 'a pre-existing line from before env.sh had a marker\n' >"$HOME/.hackinabox/env.sh"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  grep -qF 'a pre-existing line from before env.sh had a marker' "$HOME/.hackinabox/env.sh"
+}
+
 @test "first run splits an existing .bashrc into .bashrc.debian and a restructured .bashrc" {
   printf 'stock debian line\n' >"$HOME/.bashrc"
   run "$bootstrap"
@@ -327,6 +357,63 @@ snapshot() {
   run "$bootstrap"
   [ "$status" -eq 0 ]
   ! grep -qiF 'ssh agent' "$HOME/.claude/CLAUDE.md"
+}
+
+@test "the generated CLAUDE.md does not claim installer PATH exports just reach every shell" {
+  # Regression test for the section-3 supervisor's blocker A: 3.4 measured
+  # the tool shell's PATH as character-for-character the image's ENV PATH,
+  # with .bashrc having zero influence on it — so this text must not tell an
+  # agent that appending to .bashrc or env.sh "usually just works".
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  ! grep -qiF 'just works' "$HOME/.claude/CLAUDE.md"
+  # Normalise newlines first: the old heredoc wrapped this exact phrase
+  # across two physical lines, which a single-line `grep -F` can never
+  # match regardless of whether the underlying claim is still there.
+  ! tr '\n' ' ' <"$HOME/.claude/CLAUDE.md" | grep -qF 'sourced by every shell in this box'
+  ! grep -qF 'sourced by every shell here' "$HOME/.claude/CLAUDE.md"
+}
+
+@test "the generated CLAUDE.md correctly describes the tool shell's PATH as fixed until the next session" {
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  grep -qF 'persistent tool shell' "$HOME/.claude/CLAUDE.md"
+  grep -qF 'bash -lc' "$HOME/.claude/CLAUDE.md"
+  grep -qiF 'normal Linux behaviour' "$HOME/.claude/CLAUDE.md"
+}
+
+@test "the generated CLAUDE.md lists network reach and MCP servers as separate items, not one" {
+  # tasks.md 8.2 exists to stop network reach and MCP-server exposure being
+  # conflated; the generated contract must not fold them into one bullet.
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  ! grep -qF 'network reach, and which MCP servers' "$HOME/.claude/CLAUDE.md"
+  grep -qxF -- '- network reach' "$HOME/.claude/CLAUDE.md"
+  grep -qxF -- '- which MCP servers are declared' "$HOME/.claude/CLAUDE.md"
+}
+
+@test "the generated .bashrc head does not claim BASH_ENV reaches a session's own tool shell" {
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  ! grep -qF "a session's tool calls run in" "$HOME/.bashrc"
+  grep -qF 'freshly started' "$HOME/.bashrc"
+  grep -qF "It does NOT reach a session's" "$HOME/.bashrc"
+  grep -qF 'already-running tool shell' "$HOME/.bashrc"
+}
+
+@test "the generated env.sh header does not claim it is sourced by every shell in this box" {
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  ! grep -qF 'Sourced by every shell in this box' "$HOME/.hackinabox/env.sh"
+  grep -qF 'freshly started non-interactive' "$HOME/.hackinabox/env.sh"
+}
+
+@test "the box contract lands at CLAUDE_CONFIG_DIR, not a hardcoded ~/.claude, when the two differ" {
+  export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/customconfig"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ -f "$CLAUDE_CONFIG_DIR/CLAUDE.md" ]
+  [ ! -f "$HOME/.claude/CLAUDE.md" ]
 }
 
 @test "an updated contract head in a rebuilt image reaches an already-bootstrapped box, without losing a note written below its marker" {
