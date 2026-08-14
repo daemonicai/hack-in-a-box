@@ -60,8 +60,8 @@
 - [x] 4.2a Translate host paths to container paths explicitly — the shape file declares host paths
       for mounts, while every path handed to Claude Code (`--settings`, `--mcp-config`) is a
       container path. Never pass an unexpanded `~` across the boundary
-- [ ] 4.3 Implement `hackinabox shape <box>`, printing every resolved opening
-- [ ] 4.4 Generate `settings.json` and `mcp.json` from the resolved shape on every start, into a
+- [x] 4.3 Implement `hackinabox shape <box>`, printing every resolved opening
+- [x] 4.4 Generate `settings.json` and `mcp.json` from the resolved shape on every start, into a
       read-only mount
 - [ ] 4.5 Verify: the shape file is absent from inside a box, and a read-only mount rejects writes
 

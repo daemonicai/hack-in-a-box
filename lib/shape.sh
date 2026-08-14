@@ -175,7 +175,8 @@ hib_shape_resolve() {
   hib_shape_validate_name "$name"
 
   local shape_file
-  shape_file=$(hib_shape_file "$name")
+  shape_file=$(hib_shape_file "$name") ||
+    die "could not resolve the shape file path for box '$name'"
   [[ -f "$shape_file" ]] ||
     die "no such box '$name': expected a shape file at $shape_file"
 
@@ -226,8 +227,10 @@ hib_shape_resolve() {
   [[ -n "$project" ]] || die "shape file $shape_file does not declare 'project'"
 
   local project_host project_container
-  project_host=$(hib_shape_expand_path "project" "$project")
-  project_container=$(hib_shape_container_path "$project_host")
+  project_host=$(hib_shape_expand_path "project" "$project") ||
+    die "could not resolve the project directory for box '$name'"
+  project_container=$(hib_shape_container_path "$project_host") ||
+    die "could not resolve the project directory's container path for box '$name'"
 
   local -a mount_host=() mount_container=() missing=()
   [[ -e "$project_host" ]] || missing+=("$project_host")
@@ -235,8 +238,10 @@ hib_shape_resolve() {
   local raw mhost mcontainer
   for raw in "${readonly_mounts[@]}"; do
     [[ -n "$raw" ]] || continue
-    mhost=$(hib_shape_expand_path "a readonly_mounts entry" "$raw")
-    mcontainer=$(hib_shape_container_path "$mhost")
+    mhost=$(hib_shape_expand_path "a readonly_mounts entry" "$raw") ||
+      die "could not resolve a declared readonly_mounts entry for box '$name'"
+    mcontainer=$(hib_shape_container_path "$mhost") ||
+      die "could not resolve a declared readonly_mounts entry's container path for box '$name'"
     mount_host+=("$mhost")
     mount_container+=("$mcontainer")
     [[ -e "$mhost" ]] || missing+=("$mhost")

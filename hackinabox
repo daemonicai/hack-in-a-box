@@ -12,6 +12,8 @@ set -euo pipefail
 hackinabox_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/log.sh
 source "$hackinabox_dir/lib/log.sh"
+# shellcheck source=lib/shape.sh
+source "$hackinabox_dir/lib/shape.sh"
 
 usage() {
   cat <<'EOF'
@@ -25,6 +27,56 @@ Usage: hackinabox <box> [claude-args...]   start/attach and launch Claude Code
 EOF
 }
 
+# print_shape BOX
+# hackinabox shape's body (task 4.3). box-shape's enumerability requirement
+# — "all three opening types ... SHALL be enumerable and declared" — is met
+# by printing hib_shape_resolve's already-completed result, not by a
+# session discovering its own box from the inside. A missing declared mount
+# is part of the truth about a box and is shown here; FAILING on one is
+# 5.1's preflight job, not this command's.
+print_shape() {
+  local box=$1
+  hib_shape_resolve "$box"
+
+  printf 'Box:         %s\n' "$HIB_SHAPE_BOX"
+  printf 'Shape file:  %s\n' "$HIB_SHAPE_FILE"
+  printf '\n'
+  printf 'Writable directory:\n'
+  printf '  host:      %s\n' "$HIB_SHAPE_PROJECT_HOST"
+  printf '  container: %s\n' "$HIB_SHAPE_PROJECT_CONTAINER"
+  printf '\n'
+  printf 'Read-only mounts:\n'
+  if [[ ${#HIB_SHAPE_MOUNT_HOST[@]} -eq 0 ]]; then
+    printf '  (none declared)\n'
+  else
+    local i
+    for ((i = 0; i < ${#HIB_SHAPE_MOUNT_HOST[@]}; i++)); do
+      printf '  %s -> %s\n' "${HIB_SHAPE_MOUNT_HOST[$i]}" "${HIB_SHAPE_MOUNT_CONTAINER[$i]}"
+    done
+  fi
+  printf '\n'
+  printf 'Host MCP servers:\n'
+  if [[ ${#HIB_SHAPE_MCP_NAME[@]} -eq 0 ]]; then
+    printf '  (none declared)\n'
+  else
+    local i
+    for ((i = 0; i < ${#HIB_SHAPE_MCP_NAME[@]}; i++)); do
+      printf '  %s = %s\n' "${HIB_SHAPE_MCP_NAME[$i]}" "${HIB_SHAPE_MCP_URL[$i]}"
+    done
+  fi
+  printf '\n'
+  printf 'SSH agent forwarded: %s\n' "$HIB_SHAPE_SSH_AGENT"
+
+  if [[ ${#HIB_SHAPE_MISSING[@]} -gt 0 ]]; then
+    printf '\n'
+    printf 'Missing on host (declared but not present):\n'
+    local m
+    for m in "${HIB_SHAPE_MISSING[@]}"; do
+      printf '  %s\n' "$m"
+    done
+  fi
+}
+
 main() {
   if [[ $# -eq 0 ]]; then
     usage >&2
@@ -36,13 +88,19 @@ main() {
       usage
       exit 0
       ;;
-    shell | shape | stop | rebuild | reset | list)
+    shape)
+      [[ $# -ge 2 ]] || die "usage: hackinabox shape <box>"
+      print_shape "$2"
+      ;;
+    shell | stop | rebuild | reset | list)
+      # Box lifecycle lands in section 5; shape is the first arm with a
+      # real body (task 4.3) because block A gave it something to resolve.
       not_implemented "$1"
       ;;
     *)
       # Bare invocation: hackinabox <box> [claude-args...]. Shape resolution
-      # and box lifecycle land in sections 4-5; this is the eventual exec
-      # target.
+      # is real (lib/shape.sh); box lifecycle and the launch itself land in
+      # section 5.
       not_implemented "$1"
       ;;
   esac

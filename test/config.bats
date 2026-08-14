@@ -1,0 +1,330 @@
+#!/usr/bin/env bats
+# lib/config.sh — generated settings.json/mcp.json from a resolved shape
+# (block 4.4). Runs entirely against scratch shape files under a fake
+# $HOME; never touches the real ~/.hackinabox and never invokes docker.
+
+setup() {
+  repo_root="$(cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)"
+  scratch_home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$scratch_home/.hackinabox/boxes"
+  mkdir -p "$scratch_home/proj"
+
+  # $1 is always repo_root, $2 the box name, further args as needed. Every
+  # script sources the three lib files under test in the order hackinabox
+  # and lib/config.sh's own header assume: log, shape, config.
+  load_libs='
+    source "$1/lib/log.sh"
+    source "$1/lib/shape.sh"
+    source "$1/lib/config.sh"'
+
+  dir_script="$load_libs"'
+    hib_config_dir "$2"'
+
+  settings_path_script="$load_libs"'
+    hib_config_settings_path "$2"'
+
+  mcp_path_script="$load_libs"'
+    hib_config_mcp_path "$2"'
+
+  generate_script="$load_libs"'
+    hib_config_generate "$2"
+    printf "SETTINGS_PATH=%s\n" "$(hib_config_settings_path "$2")"
+    printf "MCP_PATH=%s\n" "$(hib_config_mcp_path "$2")"'
+
+  # A PATH with every tool lib/config.sh needs EXCEPT jq, for the
+  # missing-jq regression tests below. Built from symlinks rather than
+  # trusting a bare "PATH=/nonexistent" (which would also break mkdir,
+  # mv, mktemp... and mask exactly the failure these tests target).
+  no_jq_bin="$BATS_TEST_TMPDIR/no-jq-bin"
+  mkdir -p "$no_jq_bin"
+  for tool in mkdir chmod rm mv mktemp dirname cat printf env bash sh; do
+    real=$(command -v "$tool" || true)
+    [ -n "$real" ] && ln -sf "$real" "$no_jq_bin/$tool"
+  done
+}
+
+write_shape() {
+  local name=$1 content=$2
+  printf '%s\n' "$content" >"$scratch_home/.hackinabox/boxes/$name.sh"
+}
+
+config_dir() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $dir_script" _ "$repo_root" "$1"; }
+settings_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $settings_path_script" _ "$repo_root" "$1"; }
+mcp_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_path_script" _ "$repo_root" "$1"; }
+generate() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "$1"; }
+generate_without_jq() {
+  run env -i HOME="$scratch_home" PATH="$no_jq_bin" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "$1"
+}
+
+# --- hib_config_dir / *_path ------------------------------------------------
+
+@test "hib_config_dir sits under ~/.hackinabox/run/<box>, not boxes/" {
+  config_dir "mybox"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$scratch_home/.hackinabox/run/mybox" ]
+}
+
+@test "hib_config_dir validates the box name the same way hib_shape_file does" {
+  config_dir "../../etc"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"invalid box name"* ]]
+}
+
+@test "hib_config_settings_path is <dir>/settings.json" {
+  settings_path "mybox"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$scratch_home/.hackinabox/run/mybox/settings.json" ]
+}
+
+@test "hib_config_mcp_path is <dir>/mcp.json" {
+  mcp_path "mybox"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$scratch_home/.hackinabox/run/mybox/mcp.json" ]
+}
+
+# --- hib_config_generate: settings.json --------------------------------------
+
+@test "generate writes an empty JSON object as settings.json" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq -c . "$scratch_home/.hackinabox/run/mybox/settings.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "{}" ]
+}
+
+@test "generate produces valid JSON, verified by jq, not just non-empty output" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  run jq empty "$scratch_home/.hackinabox/run/mybox/settings.json"
+  [ "$status" -eq 0 ]
+  run jq empty "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$status" -eq 0 ]
+}
+
+# --- hib_config_generate: mcp.json -------------------------------------------
+
+@test "generate: a box declaring no host_mcp gets an empty mcpServers object" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq -c '.mcpServers' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "{}" ]
+}
+
+@test "generate: one declared host_mcp entry becomes one http mcpServers entry" {
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers.xcode.type' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$output" = "http" ]
+  run jq -r '.mcpServers.xcode.url' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$output" = "http://host.docker.internal:8765/mcp" ]
+}
+
+@test "generate: every declared host_mcp entry is present, none dropped" {
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "one=http://host.docker.internal:1111/mcp" "two=http://host.docker.internal:2222/mcp" )
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers | keys | sort | join(",")' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$output" = "one,two" ]
+}
+
+@test "generate: a name/url containing quotes and backslashes is escaped, not corrupted" {
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "weird=http://host.docker.internal:9/x?a=\"quoted\"&b=\\backslash" )
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq empty "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers.weird.url' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$output" = 'http://host.docker.internal:9/x?a="quoted"&b=\backslash' ]
+}
+
+@test "generate: the URL is carried through verbatim, this module does not rewrite host.docker.internal" {
+  # 4.4 owns the generation mechanism; 7.1 owns host.docker.internal
+  # addressing and its verification (per the DEVLOG brief). This pins that
+  # this module treats the declared URL as opaque text.
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "svc=https://not-even-a-real-scheme.example/path" )
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers.svc.url' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$output" = "https://not-even-a-real-scheme.example/path" ]
+}
+
+# --- placement, permissions, regeneration ------------------------------------
+
+@test "generate: files land under run/<box>, never under boxes/" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SETTINGS_PATH=$scratch_home/.hackinabox/run/mybox/settings.json"* ]]
+  [[ "$output" == *"MCP_PATH=$scratch_home/.hackinabox/run/mybox/mcp.json"* ]]
+  # boxes/ still holds only the human-authored declaration.
+  [ "$(find "$scratch_home/.hackinabox/boxes" -maxdepth 1 -type f | wc -l | tr -d ' ')" = "1" ]
+}
+
+@test "generate: the run directory is created private (0700), not world/group readable" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  perms=$(stat -f '%Lp' "$scratch_home/.hackinabox/run/mybox" 2>/dev/null || stat -c '%a' "$scratch_home/.hackinabox/run/mybox")
+  [ "$perms" = "700" ]
+}
+
+@test "generate: a second call regenerates rather than appends, for a shrinking shape" {
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "one=http://host.docker.internal:1111/mcp" "two=http://host.docker.internal:2222/mcp" )
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "one=http://host.docker.internal:1111/mcp" )
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers | keys | sort | join(",")' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$output" = "one" ]
+}
+
+@test "generate: two boxes get two independent config directories" {
+  write_shape "boxa" 'project="$HOME/proj"
+host_mcp=( "a=http://host.docker.internal:1/mcp" )'
+  write_shape "boxb" 'project="$HOME/proj"'
+  generate "boxa"
+  [ "$status" -eq 0 ]
+  generate "boxb"
+  [ "$status" -eq 0 ]
+  run jq -r '.mcpServers | keys | length' "$scratch_home/.hackinabox/run/boxa/mcp.json"
+  [ "$output" = "1" ]
+  run jq -r '.mcpServers | keys | length' "$scratch_home/.hackinabox/run/boxb/mcp.json"
+  [ "$output" = "0" ]
+}
+
+@test "generate: an invalid box name is rejected, no files written" {
+  run env HOME="$scratch_home" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "-rf"
+  [ "$status" -ne 0 ]
+  [ ! -e "$scratch_home/.hackinabox/run" ]
+}
+
+@test "generate: a box with no shape file dies with the same message hib_shape_resolve gives" {
+  run env HOME="$scratch_home" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "noshapefile"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no such box 'noshapefile'"* ]]
+}
+
+# --- missing jq: must fail loudly, not silently corrupt mcp.json ------------
+#
+# Regression for the reviewer's blocker: bash does not propagate a failing
+# command's exit status out of a command-substitution subshell under set -e
+# unless that subshell's OWN LAST command also fails, and `inherit_errexit`
+# is not set anywhere in this codebase. hib_config_mcp_json's internal
+# `json=$(jq ...)` used to be exactly this shape — jq failing left `json`
+# empty, but the function's own last command (`printf '%s' "$json"`) still
+# "succeeded", so the whole call chain reported exit 0 with mcp.json
+# silently overwritten by something close to empty. Reproduced directly
+# against the pre-fix code (jq's `|| die` guards removed) before writing
+# these: printed two "jq: command not found" lines, returned exit 0, and
+# overwrote a pre-existing mcp.json with corrupted content.
+
+@test "generate: a missing jq fails loudly (non-zero exit), not silently" {
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )
+'
+  generate_without_jq "mybox"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"jq failed"* ]]
+}
+
+@test "generate: a missing jq does not corrupt a pre-existing mcp.json" {
+  write_shape "mybox" '
+project="$HOME/proj"
+host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )
+'
+  # A prior successful run's output, standing in for "the box already has
+  # a good mcp.json" -- the exact file the reported bug silently destroyed.
+  mkdir -p "$scratch_home/.hackinabox/run/mybox"
+  printf '{"mcpServers":{"pre-existing":{"type":"http","url":"http://old"}}}\n' \
+    >"$scratch_home/.hackinabox/run/mybox/mcp.json"
+
+  generate_without_jq "mybox"
+  [ "$status" -ne 0 ]
+
+  run jq -r '.mcpServers."pre-existing".url' "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$status" -eq 0 ]
+  [ "$output" = "http://old" ]
+}
+
+# --- hib_config_write atomicity ----------------------------------------------
+
+@test "hib_config_write leaves no .tmp.* file behind on success" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run bash -c "shopt -s nullglob dotglob; files=(\"$scratch_home/.hackinabox/run/mybox\"/.tmp.*); echo \${#files[@]}"
+  [ "$output" = "0" ]
+}
+
+@test "hib_config_write leaves dest's original content untouched when the final rename fails" {
+  # The previous test only proves the ABSENCE of a stray temp file, which
+  # is trivially true of a non-atomic direct write too (one is never
+  # created). This one actually pins atomicity: pre-populate dest, force
+  # the rename step itself to fail (a fake `mv` ahead of the real one on
+  # PATH), and confirm dest still holds its ORIGINAL content rather than
+  # being corrupted, truncated, or replaced.
+  local target_dir="$scratch_home/.hackinabox/run/mybox"
+  local dest="$target_dir/settings.json"
+  mkdir -p "$target_dir"
+  printf 'ORIGINAL\n' >"$dest"
+
+  local fakebin="$BATS_TEST_TMPDIR/fake-mv-bin"
+  mkdir -p "$fakebin"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/mv"
+  chmod +x "$fakebin/mv"
+
+  run env HOME="$scratch_home" PATH="$fakebin:$PATH" bash -c "set -euo pipefail; $load_libs
+    hib_config_write \"\$2\" 'NEW-CONTENT'" _ "$repo_root" "$dest"
+
+  [ "$status" -ne 0 ]
+  run cat "$dest"
+  [ "$output" = "ORIGINAL" ]
+}
+
+@test "hib_config_write never touches another .tmp.* file in the same directory (no sweep)" {
+  # Regression: a stale-.tmp.* sweep added to close a cosmetic hygiene gap
+  # (accumulating leftovers from a crashed run) turned out to be able to
+  # delete a CONCURRENT, still-in-flight call's own temp file -- two
+  # terminals attached to the same long-lived box (an explicitly supported
+  # pattern) both triggering a start-time regeneration close together would
+  # race exactly like this, turning a clean rename into a raw, unnamed `mv`
+  # failure. The sweep was removed rather than repaired; pin its absence
+  # directly, standing in for "a concurrent call's temp file" with a
+  # pre-planted one.
+  write_shape "mybox" 'project="$HOME/proj"'
+  local dir="$scratch_home/.hackinabox/run/mybox"
+  mkdir -p "$dir"
+  printf 'IN-FLIGHT-FROM-ANOTHER-CALL\n' >"$dir/.tmp.simulated-concurrent"
+
+  generate "mybox"
+  [ "$status" -eq 0 ]
+
+  run cat "$dir/.tmp.simulated-concurrent"
+  [ "$status" -eq 0 ]
+  [ "$output" = "IN-FLIGHT-FROM-ANOTHER-CALL" ]
+}

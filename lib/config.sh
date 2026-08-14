@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# hack-in-a-box — generated Claude Code config, from a box's resolved shape
+# (box-shape spec, task 4.4, ADR-0004).
+#
+# ADR-0004 fixes two container paths and mounts each read-only:
+#
+#   /run/hackinabox/settings.json   -> claude --settings
+#   /run/hackinabox/mcp.json        -> claude --mcp-config --strict-mcp-config
+#
+# Both are generated on the HOST from a box's resolved shape (lib/shape.sh)
+# and regenerated on every start, so the shape file stays the single source
+# of truth and no stale copy survives inside a box. This module only
+# produces the two files on disk and reports where they are; wiring them
+# into an actual `docker run`/`docker exec` invocation (mounting them at the
+# fixed container paths above) is 5.2/5.3's job, not this file's.
+#
+# Like lib/shape.sh, callers are expected to have already sourced
+# lib/log.sh (for `die`) and lib/shape.sh (for `hib_shape_validate_name`,
+# `hib_shape_resolve` and the HIB_SHAPE_* result contract) — this file does
+# not re-source either itself, matching the convention lib/shape.sh already
+# established.
+#
+# --- Where generated files live on the host --------------------------------
+#
+# $HOME/.hackinabox/boxes/<name>.sh holds the Product Owner's human-authored
+# declaration (ADR-0003); nothing this project writes itself may share that
+# directory. Generated output goes to $HOME/.hackinabox/run/<name>/ instead
+# — named to mirror the fixed container mount point (/run/hackinabox/), so
+# the host/container correspondence is visible at a glance rather than only
+# documented. It sits under ~/.hackinabox/, so it is outside every writable
+# path a session has (ADR-0004) without needing a mount of its own: only the
+# two files inside it are ever individually bind-mounted into a box, and
+# only read-only.
+#
+# --- What settings.json contains --------------------------------------------
+#
+# Deliberately `{}`. Permission checks are disabled by a launch FLAG
+# (--dangerously-skip-permissions, ADR-0005/ADR-0006), not a settings key,
+# and nothing in the shape declaration (project, readonly_mounts, host_mcp,
+# ssh_agent) maps onto a settings.json key — mounts become docker
+# arguments, host_mcp becomes mcp.json below. There is therefore nothing
+# this generator is entitled to invent: an empty object is not a
+# placeholder for content TBD, it is the fully-determined content given
+# what the shape currently declares. The file is still generated and
+# mounted, per ADR-0004, so `--settings` always resolves to a file this
+# project controls rather than whatever the project directory or Claude
+# Code's own defaults would otherwise supply.
+#
+# --- mcp.json ----------------------------------------------------------------
+#
+# One entry per declared host_mcp pair, as a remote HTTP MCP server — the
+# only kind box-shape declares (host-mcp-bridge spec: "HTTP MCP servers on
+# the host"):
+#
+#   {"mcpServers": {"<name>": {"type": "http", "url": "<url>"}}}
+#
+# The URL is whatever the shape file declared verbatim (ADR-0003's worked
+# example already writes the full http://host.docker.internal:... form) —
+# this module does not construct or validate host.docker.internal
+# addressing itself. That translation, and verifying a declared server is
+# actually reachable through it, is task 7.1's job; this module's job is
+# only to carry the declared entries through into the file Claude Code
+# reads.
+#
+# Built with jq rather than hand-rolled string escaping: host_mcp entries
+# are free-form Product Owner text (lib/shape.sh only requires "name=url",
+# not a restricted character set), and jq is assumed present on this host —
+# already relied on by the gates to validate JSON output.
+#
+# A missing jq does NOT fail loudly on its own, and every jq call below is
+# guarded with an explicit `|| die` rather than left to bare `set -e`
+# propagation. This is not decorative: `x=$(cmd)` inside a function that is
+# itself invoked via ANOTHER command substitution runs with errexit OFF for
+# everything except that inner subshell's own last command, because bash
+# does not inherit -e into a `$(...)` subshell unless `shopt -s
+# inherit_errexit` (bash 4.4+) is set, which nothing in this codebase does.
+# A failing `jq` partway through a multi-line function body can therefore
+# be silently swallowed by whatever command happens to run last (here,
+# `printf`), and the *caller* observes a clean exit 0 with `json` quietly
+# holding empty/garbage. Confirmed directly, independent of jq, with a
+# minimal repro (nested command substitutions, no external command at
+# all — just one that returns non-zero) before trusting this explanation.
+# This is NOT the well-known `local x=$(cmd)` footgun; declaring on its own
+# line does not fix it here, because the failure is masked one level
+# further out, not by `local` swallowing the immediate status. The same
+# reasoning is why every `x=$(...)` in this file that feeds a later
+# `hib_config_write`/`printf` call is guarded with `|| die` below, not just
+# the two `jq` sites — this file's own accessors (hib_config_settings_path,
+# hib_config_mcp_path) are meant to be composed by future callers (5.x),
+# almost certainly via `$(...)`, so the guard has to hold regardless of how
+# deeply a caller ends up nesting them, not just for how this file happens
+# to call itself today.
+
+# hib_config_dir BOX
+# Host directory for BOX's generated config. Validates BOX the same way
+# hib_shape_file validates before turning a box name into a path — this is
+# a second place a box name becomes a filesystem path, so it gets the same
+# check rather than trusting an already-validated caller.
+hib_config_dir() {
+  local box=$1
+  hib_shape_validate_name "$box"
+  printf '%s\n' "$HOME/.hackinabox/run/$box"
+}
+
+# hib_config_settings_path BOX / hib_config_mcp_path BOX
+# Host paths to BOX's generated settings.json / mcp.json.
+hib_config_settings_path() {
+  local box=$1 dir
+  dir=$(hib_config_dir "$box") || die "could not resolve the config directory for box '$box'"
+  printf '%s/settings.json\n' "$dir"
+}
+
+hib_config_mcp_path() {
+  local box=$1 dir
+  dir=$(hib_config_dir "$box") || die "could not resolve the config directory for box '$box'"
+  printf '%s/mcp.json\n' "$dir"
+}
+
+# hib_config_write DEST CONTENT
+# Writes CONTENT to DEST atomically: a temp file in DEST's own directory,
+# then a rename, so nothing reading DEST (or a `docker run` racing this
+# regeneration) ever observes a partially-written file. The temp file is
+# created inside DEST's directory rather than under a system tmp dir so the
+# rename is same-filesystem and therefore atomic. Not meant to be called
+# via `$(...)` itself (it has no meaningful stdout) — keep it that way, or
+# its own `dirname`/`mktemp` substitutions below become subject to the same
+# nesting hazard documented above.
+hib_config_write() {
+  local dest=$1 content=$2
+  local dir tmp
+  dir=$(dirname -- "$dest") || die "dirname failed for '$dest'"
+  mkdir -p -- "$dir"
+  # No '--' here: BSD chmod (this file runs on the macOS host, per the
+  # Makefile's host/container split) rejects it outright ("illegal option
+  # -- -"), unlike mkdir/mv/mktemp above and below, which all accept it.
+  # Not a traversal risk regardless — $dir is always $HOME/.hackinabox/run/
+  # plus an already-validated box name, so it can never start with '-'.
+  chmod 700 "$dir"
+  # Deliberately no stale-.tmp.* sweep here: two overlapping calls (e.g.
+  # two terminals attached to the same long-lived box, both triggering a
+  # start-time regeneration) would let one call's sweep delete the other's
+  # still-in-flight temp file, turning its `mv` below into an unnamed raw
+  # failure instead of this project's own diagnostics. mktemp's names are
+  # unique, so leftovers never collide or get read back — they only
+  # accumulate, a cosmetic cost accepted on purpose. Do not re-add this.
+  tmp=$(mktemp -- "$dir/.tmp.XXXXXX") || die "mktemp failed in '$dir'"
+  printf '%s\n' "$content" >"$tmp"
+  mv -f -- "$tmp" "$dest"
+}
+
+# hib_config_mcp_json
+# Builds mcp.json's content from the HIB_SHAPE_MCP_NAME[]/HIB_SHAPE_MCP_URL[]
+# globals a prior hib_shape_resolve call left behind (lib/shape.sh) — the
+# same result-contract convention that file already establishes for its own
+# callers.
+hib_config_mcp_json() {
+  local json
+  json=$(jq -n '{"mcpServers": {}}') || die "jq failed to build the base mcp.json document"
+
+  local i
+  for ((i = 0; i < ${#HIB_SHAPE_MCP_NAME[@]}; i++)); do
+    json=$(jq --arg name "${HIB_SHAPE_MCP_NAME[$i]}" \
+      --arg url "${HIB_SHAPE_MCP_URL[$i]}" \
+      '.mcpServers[$name] = {type: "http", url: $url}' <<<"$json") ||
+      die "jq failed to add MCP server '${HIB_SHAPE_MCP_NAME[$i]}' to mcp.json"
+  done
+
+  printf '%s' "$json"
+}
+
+# hib_config_generate BOX
+# Resolves BOX's shape and (re)writes its settings.json and mcp.json on the
+# host, ready to be bind-mounted read-only at the fixed container paths
+# ADR-0004 names. Does not touch Docker — 5.2/5.3 call this before a
+# `docker run`/`docker exec` and mount what it wrote; this function's job
+# ends at "the files are on disk and correct".
+hib_config_generate() {
+  local box=$1
+  hib_shape_resolve "$box"
+
+  local settings_path mcp_path mcp_content
+  settings_path=$(hib_config_settings_path "$box") || die "could not resolve settings.json's path for box '$box'"
+  mcp_path=$(hib_config_mcp_path "$box") || die "could not resolve mcp.json's path for box '$box'"
+  mcp_content=$(hib_config_mcp_json) || die "could not build mcp.json's content for box '$box'"
+
+  hib_config_write "$settings_path" '{}'
+  hib_config_write "$mcp_path" "$mcp_content"
+}

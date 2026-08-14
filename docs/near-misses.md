@@ -15,7 +15,7 @@ archived change — which is where nobody looks.
 
 ## The shapes that recur
 
-Four distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
+Five distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
 
 1. **Scoped to nothing.** The check runs, passes, and covers almost none of the material — because
    its scope was derived from what existed when it was written. Instances 1, 7.
@@ -24,9 +24,13 @@ Four distinct mechanisms so far. Recognising the shape is faster than rediscover
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instance 5.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7.
+5. **A failure the language swallows.** The command fails, the status is discarded by the construct
+   around it, and the caller proceeds as if it succeeded. Instance 8.
 
-Two of these — 4 and 6 — were introduced *by the fix for the previous instance*. Fix rounds are not
-safer than the code they repair; they are less reviewed.
+Three fixes in this project introduced the next blocker: instances 4 and 6, plus a temp-file sweep
+added to tidy a cosmetic leftover that could delete a concurrent run's in-flight file. **Fix rounds are
+not safer than the code they repair; they are less reviewed.** Twice the correct answer turned out to
+be deleting the mechanism rather than repairing it — both times it was solving a problem nobody had.
 
 ---
 
@@ -107,6 +111,46 @@ because `make test` invokes `bats` directly and never goes through the launcher.
 **Found by:** the Product Owner, asking whether the bash-version concern applied to the Debian image.
 It did not — and the question exposed that the *test path* had the problem instead.
 **Fix:** `make test` refuses to run under an `env bash` older than 4, naming the reason.
+
+### 8. A failing command inside `$(...)` returns exit 0 under `set -e`
+
+**Section 4.** With `jq` removed from `PATH`, the config generator printed two `command not found`
+lines, **returned exit 0**, and overwrote `mcp.json` to effectively empty. The worker's own DEVLOG had
+claimed this path "fails loudly… non-zero exit under `set -e`". That claim was untested.
+
+**This is the most portable entry in this file — it is a property of the language, not a specific
+mistake.** Minimal repro:
+
+```bash
+f() { local x; x=$(nonexistent_cmd); echo "reached, x=[$x]"; }
+out=$(f)   # exit 0, despite the command-not-found
+```
+
+Bash does not propagate a failing command's status out of a command-substitution subshell under
+`set -e` unless that subshell's **own last command** also fails. `inherit_errexit` is not set.
+
+Four things that make it survive careful reading:
+
+- **It is not the well-known `local x=$(cmd)` footgun.** Declaring on a separate line does not fix it.
+- **`shellcheck -x -o all` does not flag it.**
+- **`die` is not immunity.** The first analysis held that call sites routing failure through `die` were
+  safe, because `die`'s `exit` is unconditional. True one level up, false at two: `die`'s `exit`
+  terminates the *substitution subshell*, and the caller continues. Confirmed against the shipped
+  `lib/shape.sh`: `result=$(hib_shape_resolve "badrelative"; echo "marker: $HIB_SHAPE_PROJECT_HOST")`
+  printed the diagnostic and reported exit 0.
+- **"Non-nested is immune" is also too broad.** What protects `hackinabox_dir=$(cd … && pwd)` is not
+  depth — that line has two nested substitutions — it is that `cd`'s own **direct, un-substituted**
+  exit status aborts the script. A substitution used as an *argument* is invisible to `set -e` at any
+  depth, including zero.
+
+**Found by:** the reviewer, by removing `jq` from `PATH` — an attack the brief asked for specifically
+because `jq` had just become a launcher runtime dependency. The worker then found two further
+instances by auditing for the shape rather than the symptom, and produced the `die` escalation.
+**Fix:** explicit `|| die` at every `$(...)` whose contents can fail, in `lib/config.sh` **and** in
+already-committed `lib/shape.sh`, plus regression tests that reproduce the swallow.
+**Why it mattered beyond its own block:** section 5 is entirely `docker` output captured into
+variables. Left unrecorded, this recurs there — where a silently-succeeding `docker` call means a
+launcher that reports success and attaches nothing.
 
 ---
 

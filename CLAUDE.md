@@ -99,8 +99,8 @@ Neither hook constrains you. You commit, you tick, you spawn the agents.
 **A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
 failure and watch it fire, or you have not checked it — you have only read it.
 
-This is not a general maxim; it is this project's most expensive recurring defect. Seven instances so
-far, **two of them fixes for the previous one**, and **none was ever caught by a passing test suite** —
+This is not a general maxim; it is this project's most expensive recurring defect. Eight instances so
+far, **three of them fixes for the previous one**, and **none was ever caught by a passing test suite** —
 by construction, because each *is* a passing suite that isn't measuring what it claims. They were
 caught by forcing failures, by reading across blocks, and once by the Product Owner asking a question.
 

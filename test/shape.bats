@@ -539,3 +539,34 @@ ssh_agent=yes'
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+# --- a caller composing hib_shape_resolve inside $(...) cannot swallow a die ---
+#
+# Bash disables errexit inside a command substitution for everything except
+# that subshell's own LAST executed command, unless `shopt -s
+# inherit_errexit` (bash 4.4+) is set — nothing in this codebase sets it.
+# hib_shape_resolve's own internal $(...) assignments (hib_shape_file,
+# hib_shape_expand_path, hib_shape_container_path) used to rely on bare
+# `set -e` propagation alone. That is fine when hib_shape_resolve is called
+# directly (every shipped caller today), but the moment a FUTURE caller
+# composes it inside its own `$(...)` — exactly what ADR-0004's own worked
+# examples invite for section 5's docker argument assembly — an internal
+# die's diagnostic prints, but the failure itself is silently absorbed and
+# the caller sees exit 0. Reproduced directly, against the real file,
+# before this guard existed: `hackinabox: project must be an absolute
+# path...` printed to stderr, then `OUTER: result=[post-resolve marker: ]`,
+# exit 0 — the die never stopped anything past its own inner subshell.
+
+@test "resolve: a caller composing hib_shape_resolve inside \$(...) cannot silently swallow an internal die" {
+  write_shape "badrelative" 'project="relative/not/absolute"'
+  run env HOME="$scratch_home" bash -c '
+    set -euo pipefail
+    source "$1/lib/log.sh"
+    source "$1/lib/shape.sh"
+    result=$(hib_shape_resolve "badrelative"; echo "post-resolve marker: $HIB_SHAPE_PROJECT_HOST")
+    printf "OUTER: result=[%s]\n" "$result"
+  ' _ "$repo_root"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not resolve the project directory"* ]]
+  [[ "$output" != *"post-resolve marker"* ]]
+}
