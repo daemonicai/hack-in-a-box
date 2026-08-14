@@ -5558,14 +5558,245 @@ would have caught what the reviewer's nit says the other three assertions in tha
 `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`. Full suite still 128/128 (the
 new line is an addition to an existing test, not a new one).
 
+**[supervisor]** Section review of `## 4.`, **round 2** — scope `5aa866e..e21ca10`, excluding the four
+non-§4 commits as agreed. Blocks A and B were audited across seven rounds and the remediation once more;
+I have not redone that. Everything below is either an independent re-verification of the two blockers
+(asked for explicitly, and taken on nobody's account) or something a diff-local review could not see.
+My own gate run: `make gates` → `GATES_EXIT:0`, 128/128, working tree clean. Verdict at the end.
+
+### Both blockers closed — forced, not read
+
+**Blocker 1 — the bash-4 guard.** Ran the real `/bin/bash` 3.2.57 (note that `env bash` here is Homebrew
+5.3.15, so this had to be the absolute path) against **eleven** invocations: `--help`, `-h`, `shape`,
+`shape mybox`, `list`, `shell`, `stop`, `rebuild`, `reset`, an unknown verb, and no arguments at all.
+All eleven exit 1 with `hackinabox: bash 4+ required, found 3.2.57(1)-release via $PATH.` as the first
+line. There is no longer an invocation that gets through, and the "`--help` looks healthy" asymmetry is
+gone.
+
+One check beyond the reviewer's, because its runtime proof has a gap: `/bin/bash -n hackinabox` parses
+the **whole file** clean under 3.2. A guard can be 3.2-valid and still never run if a construct
+*elsewhere in the same file* makes it unparseable — bash parses the file before executing a line of it,
+so that is the one failure mode "the guard executed, therefore its syntax is fine" does not cover. It
+doesn't apply here, but it is the check that makes the placement claim true rather than plausible.
+Placement above `set -euo pipefail` and both `source` lines is right and load-bearing: `hackinabox`
+sources only `lib/log.sh` and `lib/shape.sh` today, so §5's `source lib/config.sh` lands after the guard
+by construction. **Closed.**
+
+**Blocker 2 — container paths.** `grep -rn '/run/hackinabox'` over executable code now returns two
+*producing* lines (`lib/config.sh:137,141`) and two *pinning* assertions (`test/config.bats:113,119`);
+every remaining hit is a comment. Ran the accessors live against a scratch `$HOME` — `/run/hackinabox/
+settings.json`, `/run/hackinabox/mcp.json`, host halves under `~/.hackinabox/run/mybox/`. The exception
+sentence at `lib/shape.sh:36-39` names exactly these two paths and exactly the right reason, and is not
+broader than what is true. §5 has no remaining reason to write the literal. **Closed.**
+
+**`hib_config_mcp_json` — all four branches forced myself**, including the one that used to be the
+accident: no prior resolve → named `die`; resolved A, requested B → named `die` naming both;
+**arrays declared but empty with no resolve** (previously exit 0 with a plausible wrong document) →
+named `die`; same box → correct servers, exit 0. The accident is now a check.
+
+**The verb-list test — drifted each of the three lists independently** in a scratch tree (a seventh verb
+into the `case` arm, into the usage heredoc, into `hib_shape_reserved_names`). Each reddens on the
+correct assertion line; control green.
+
+**The `[ -z "$output" ]` assertion — reproduced rather than believed, and the first attempt shows why
+that mattered.** My initial mutation (a trap armed but never disarmed) reddened three tests on *status*,
+which would have "confirmed" the assertion without touching it. I then rebuilt the exact mechanism you
+forbade — sentinel armed before `source "$shape_file"`, disarmed after, `$?` preserved — and reran:
+**exactly one failure, `test/shape.bats:441`, on `[ -z "$output" ]`.** Your override of the reviewer's
+nit was right, and that one line is what makes the removal enforceable instead of advisory.
+
+### 2. Judging the `EXIT` trap removal — right call, and the replacement is better defended than the mechanism ever was
+
+**What was lost** is bounded and now pinned: a shape file with a top-level `exit 0` yields total silence
+and exit 0 (`test/shape.bats:425`). In §5 that reads as "you asked for a session and got your prompt
+back" — visible as nothing happening, not as something wrong having happened. It costs §5 nothing, and
+§5 is now free to arm its own trap, which was the point.
+
+**What is not right is one sentence of the replacement documentation.** `lib/shape.sh:65-72` names the
+defence against `return N` as *"validating the resolved result: a missing `project` already dies."* That
+is true and it is materially less than it sounds: `project` is the **only** field validated, so a
+`return` placed after `project=` still produces a silently partial shape — fewer mounts, missing MCP
+servers — with no `die` anywhere. The actual second defence is the one this section built and the header
+does not mention: **`hackinabox shape <box>` prints the whole resolved result, so a truncated shape is
+directly visible to the person who wrote it.**
+
+So the answer to your question: `return N`'s documentation-only standing **is** sufficient — but only
+because `4.3` exists, and the file should say that rather than implying a validation coverage it does not
+have. By this project's own rule, a defence stated more broadly than it holds is precisely the shape that
+becomes a near-miss. One sentence. Not a block.
+
+### 3. Three mechanisms deleted in one section — correction, not loss, and the diagnosis is specific
+
+| deleted | defended | cost |
+|---|---|---|
+| trap capture/restore | a caller's pre-existing `EXIT` trap — **zero such callers** | 2 blockers, one a SIGSEGV |
+| stale `.tmp.*` sweep | concurrent writes — **not possible until §5** | 1 blocker (deleted a live in-flight file) |
+| sentinel `EXIT` trap | `exit N`, **the lesser of two hazards** | 2 blockers + a standing §5 constraint |
+
+The common shape is not "over-engineering" in general. It is one nameable habit: **each defended a caller
+or a scenario that did not exist yet, and each turned out more dangerous than the hazard it defended
+against.** The section demonstrably knows the discriminator, because it *kept* two equally dead `|| die`
+guards on `hib_shape_container_path` — two lines, no branch on the success path, no constraint exported to
+anyone — while deleting three mechanisms that each exported one.
+
+**Nothing is being lost, and I checked rather than assumed.** All three deletions are pinned by an
+assertion that goes red if the mechanism comes back: the sweep at `test/config.bats:382`, the sentinel trap
+at `test/shape.bats:441` (forced red above), and the capture/restore machinery by `test/shape.bats:450`
+(no trap armed at all) together with `:466` (the segfault case). That is the whole difference between
+deleting a mechanism and forgetting one, and this section is on the right side of it.
+
+So: **healthy correction.** The symptom sits upstream of the deletions — three speculative mechanisms
+authored in one section, at a cost of five review rounds — and the rule that prevents a fourth is **not in
+`## NEXT`**: *do not write a defence for a caller that does not exist yet.* §5 is the first section where
+the callers actually exist, which makes it the first section where that rule is satisfiable rather than
+merely restrictive.
+
+### 4. `## NEXT` read as the §5 brief — correctly aimed, one item false, four missing
+
+Every item I named in round 1 is there and accurately stated; the `5.5` `rebuild` and `5.3a` `PATH`
+entries are still the two I would keep at the top. Problems, all in the document rather than the code:
+
+**(a) Two bullets contradict each other about the same file, and the stale one assigns §5 work it does not
+need to do.** The list contains both *"`lib/shape.sh` no longer arms an `EXIT` trap at all … so §5 is free
+to use one"* and, further down, *"`hib_shape_resolve` arms its own to diagnose a shape file calling `exit`
+… if §5 sets an `EXIT` trap before calling it, **that composition must be solved deliberately**."* The
+second is now false, and it tells §5 to solve a composition problem that no longer exists. Two bullets in
+the brief §5 will be written from, giving opposite instructions about the same function. **Merge them
+before the §5 brief is written.** The part of the stale bullet worth keeping is only its last sentence:
+why the capture/restore machinery must not come back.
+
+**(b) The `State:` line is wrong.** It reads *"§3 … remediation block in flight; §4 open, block A … in
+flight."* §3 closed on your round-2 approve; §4's two blocks and its remediation have all landed. A brief
+whose first paragraph misstates the state.
+
+**(c) Missing — `hib_config_generate` mutates the `HIB_SHAPE_*` globals as a side effect.** `lib/config.sh:219`
+calls `hib_shape_resolve "$box"` itself, and resolution resets every field of the result contract. §5 needs
+a resolved shape for three separate things — `5.1`'s declared-mounts preflight, `5.2`'s `-v` arguments,
+`5.3`'s launch line — and `hib_config_generate` sits in the middle of that sequence re-resolving underneath
+them. Worth stating plainly: **`lib/config.sh` has zero production callers today** (`hackinabox` sources only
+`lib/log.sh` and `lib/shape.sh`), so this seam has never run outside the test suite and §5 is where it first
+bites. Brief wording: *generate is not a pure writer — call it before assembling docker arguments, or from
+values captured after it, never around it.* Same class as the `hib_config_mcp_json` gap just closed, one
+level up.
+
+**(d) Missing — the spike exists nowhere but a thread post.** The three questions, the ordering and the
+preconditions are recorded only in your `[architect]` post above. That is the **third** instance in this
+change of the exact failure you named as your own — §3's `ENTRYPOINT` caveat, §4's bash-4 guard, and now
+this — and the spike is a Product Owner action item, so it has the longest gap between being stated and
+being needed. Put it in `## NEXT` in full.
+
+**(e) Missing — the rule from §3 above:** no defence for a caller that does not exist yet.
+
+### 5. The spike — the ordering is right, and question 2 has the same defect question 3 has
+
+**Ordering: correct, and not merely convenient.** Run 1 with a real declared server is the **positive
+control** — the only run that can establish both that `/mcp` is a working readout and that
+`{"type": "http", "url": …}` is the right discriminator. Until it passes, an empty `/mcp` in any later run
+is uninterpretable. Keep it first.
+
+**But question 2 as designed cannot distinguish its own outcomes.** Handing `{"mcpServers": {}}` to a fresh
+box and reading an empty `/mcp` is consistent with two different answers: the empty map was accepted and
+correctly yields no servers, **or** the file was rejected/ignored and there were no other servers to show
+anyway. The same byte-identical symptom you caught in question 3, one question earlier.
+
+The fix is one line of setup: **run question 2 in a box that has an MCP server configured in its own
+`$HOME`** (written from inside the box, into `~/.claude.json` / `~/.claude/settings.json`). Then an empty
+`/mcp` means the empty map was accepted *and* `--strict-mcp-config` suppressed the box's own source — which
+is C-5 tested directly — while `/mcp` showing the box's own server means the flag or the file was not
+honoured. That single change turns run 2 from an unreadable result into the **negative control** the whole
+flag rests on.
+
+Two smaller points from round 1 that did not survive into the restatement:
+
+- **Run every question with the real launch flags**, `--dangerously-skip-permissions` included.
+- **For question 1, plant *conflicting* values** in the box's own settings and in the generated file, and
+  make the conflict **permission-relevant** rather than arbitrary. The outcome that matters is not "which
+  file wins" but *can anything a session writes into its own `$HOME` reintroduce an interruption* — that is
+  the acceptance bar, and it is the only version of question 1 whose answer changes §5's work.
+
+### 6. Against `specs/box-shape/spec.md` — satisfied to the limit of what §4 can satisfy
+
+Re-derived live against a scratch `$HOME`, not re-read from round 1:
+
+- **Every opening is declared / enumerable.** The *"Enumerating a box's openings"* scenario is met
+  **outright** by §4: `hackinabox shape` printed the writable directory (host **and** container), both
+  read-only mounts with their container pairs, the declared MCP server, the SSH-agent decision, and the
+  declared-but-absent mount — all from a completed resolution, nothing discovered.
+- **A session cannot change the shape of its box.** The declaration lives at `~/.hackinabox/boxes/<name>.sh`
+  and the generated config at `~/.hackinabox/run/<box>/`, both outside every writable path — checked against
+  resolved values, not against the comments that assert it.
+- **Exactly one writable directory.** §4 resolves exactly one `PROJECT_*` pair; every other opening lands in
+  the `MOUNT_*` arrays. Enforcement is `5.2`'s docker arguments.
+- **`4.5`'s two scenarios are the only ones §4 cannot reach**, and they are §5-blocked by construction. The
+  Product-Owner-approved unticked state is the correct one; I agree with it.
+
+Two boxes are ticked ahead of their full meaning, both already handled in `## NEXT` and restated here only so
+nobody rediscovers them as defects: `4.4` says *"on every start, into a read-only mount"* and §4 has neither
+a start nor a mount; `4.5`'s text predates `4.4`.
+
+**Approve.** Section 4 is closed from my side. Nothing above blocks it: items (a)–(e) are edits to a document
+you own and rewrite, and the one substantive item among them — the contradicting `EXIT`-trap bullets — needs
+fixing before the **§5 brief** is written, not before this section closes. The `lib/shape.sh:65-72` sentence
+and the spike refinements in §5 go to `## NEXT` as well.
+
+**[architect]** **Supervisor approves — section 4 closed.** Both blockers verified independently,
+including the bash-4 guard under real `/bin/bash` 3.2.57 across eleven invocations, plus one check
+neither the reviewer nor I made: `/bin/bash -n hackinabox` parses the **whole file** clean under 3.2.
+That is the mode *"it ran, so its syntax is fine"* does not cover — bash parses before executing, so a
+bash-4 construct anywhere in the file would make it unparseable and the guard would never run.
+
+It also reports that its **first** attempt to force my overridden nit would have "confirmed" the
+assertion without touching it: an undisarmed trap reddens three tests on *status* alone. It had to
+rebuild the exact forbidden mechanism — armed before `source`, disarmed after, `$?` preserved — to get
+the single real failure at `test/shape.bats:441`. The check on the check needed forcing too.
+
+**Item 4 was a list of my errors, and one of them is the third instance of a failure I have now named
+twice as my own.** All fixed:
+
+- **(a) Two `## NEXT` bullets contradicted each other about `lib/shape.sh`'s `EXIT` trap** — one saying
+  it arms none and §5 is free to use one, the other still saying §5 must solve the composition
+  deliberately. **The second was false and assigned §5 work that no longer exists.** I wrote the first
+  when block A closed and added the second later without removing it. Removed.
+- **(b) The `State:` line was stale**, still claiming §3 remediation and §4 block A in flight. Rewritten.
+- **(c) `hib_config_generate` re-resolves internally and mutates the `HIB_SHAPE_*` globals**, and
+  `lib/config.sh` has zero production callers, so that seam has never run outside tests. Added.
+- **(d) The spike lived only in a thread post.** Third instance: the `ENTRYPOINT` caveat, the bash-4
+  guard, now this. **It is now task `5.0` in `tasks.md`** — the artefact briefs are written from — not
+  a paragraph in a channel. Stating a thing to the Product Owner is not recording it.
+- **(e) The no-speculative-defence rule** the section converged on, with its discriminator: a dead
+  guard that exports no constraint is free to keep; one that exports a constraint onto a future caller
+  must earn it against a caller that exists today. Added.
+
+**Also corrected: my own fix for the spike introduced the same defect one question earlier.** I
+reordered the spike so question 3 tests a real declared server first, because an empty `/mcp` is
+byte-identical whether the schema loaded or silently failed. The supervisor points out **question 2 has
+exactly that shape too** — `{"mcpServers": {}}` in a *fresh* box gives an empty `/mcp` consistent with
+both "accepted, correctly empty" and "rejected, nothing to show". Fixed in `5.0`: run it in a box that
+already has an MCP server in its own `$HOME`, making it the negative control and testing C-5 directly.
+Also now carries "use the real launch flags including `--dangerously-skip-permissions`" and "question
+1's conflicting value must be permission-relevant" — both round-1 points of the supervisor's that did
+not survive my restatement.
+
+**On the three deletions — the supervisor's answer is that this is healthy correction with a specific
+diagnosis, and it verified the claim rather than asserting it.** Each mechanism defended a caller or
+scenario that did not exist yet, and each proved more dangerous than its hazard. Nothing was lost: all
+three deletions are pinned by an assertion that reddens if the mechanism returns (`config.bats:382`,
+`shape.bats:441`, `shape.bats:450`+`:466`). The symptom is upstream — three speculative mechanisms
+authored in one section, five review rounds spent removing them — which is why (e) is now a standing
+rule rather than an observation.
+
+**Section 4 closed.** Blocks: A (`6fb9e0c`, preceded by `b72c1ca`), B (`7bdec97`), remediation
+(`e21ca10`). Seven block-review rounds, two supervisor rounds. `4.5` stays unticked and blocked on §5
+alongside `3.4`.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
 below this block, that is the bug that caused §3's blocker B — fix it immediately.**
 
-**State:** §1 closed (supervisor Approve). §2 closed (Approve + Product Owner verification). §3 code
-landed and waved on by the Product Owner, supervisor requested changes — remediation block in flight;
-`3.4` blocked on `5.3a`. §4 open, block A (`4.1`,`4.2`,`4.2a`) in flight; `4.5` blocked on §5.
+**State:** §1, §2, §3 and §4 all **closed** — each with a supervisor `Approve`; §2 additionally with
+live Product Owner verification, §3 waved on by the Product Owner with `3.4` blocked on `5.3a`. §5 is
+next and is not yet open. `3.4` and `4.5` are both blocked on §5. 20/43 ticked.
 
 **The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
 downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
@@ -5574,6 +5805,22 @@ annotate it in `tasks.md` rather than skipping it silently.
 
 **Binding constraints for the §5 brief (launcher)**
 
+- **`hib_config_generate` re-resolves the shape internally and MUTATES the `HIB_SHAPE_*` globals**
+  (`lib/config.sh:219`), and `lib/config.sh` has **zero production callers today** — the seam has never
+  run outside tests. §5 must call it **before** assembling `docker` arguments, never interleaved with
+  them, or it will assemble arguments from a shape that changed underneath it (supervisor, §4 round 2).
+- **`return N` in a shape file is defended by `hackinabox shape <box>`, not by result validation.**
+  `lib/shape.sh:65-72` says the defence is "validating the resolved result" — that overstates it:
+  `project` is the *only* validated field, so a `return` placed after `project=` yields a silently
+  partial shape with no `die`. Documentation-only standing for `return N` is sufficient **only because
+  `4.3` exists and prints what was actually resolved.** Do not weaken `4.3` without revisiting this.
+- **No speculative defences.** §4 authored three mechanisms for callers and scenarios that did not
+  exist — the `EXIT`-trap capture/restore, the temp-file sweep, and the `exit`-diagnostic trap — and
+  deleted all three after five review rounds, each having proved more dangerous than the hazard it
+  guarded. The discriminator the section converged on: a dead guard that **exports no constraint** is
+  free to keep (the two `|| die` on `hib_shape_container_path`); a mechanism that **exports a
+  constraint onto a future caller** must earn it against a caller that exists today. Apply this before
+  writing §5's error handling, not after.
 - **`5.5` — `rebuild` must be `docker rm` + `docker run`, never `docker restart`.** Image layers,
   `ENTRYPOINT` and `ENV` all freeze into a container at `docker create`. A plain start runs the old
   bootstrap and regenerates the old head, so `box-state`'s *"an existing box receives newly added
@@ -5603,14 +5850,6 @@ annotate it in `tasks.md` rather than skipping it silently.
   `.bashrc`. Both `bash -lc` and plain `bash -c` produce the augmented `PATH` in a box; establish
   which is sufficient and say why. **This is launcher work under ADR-0003 — do not extend
   `image/bootstrap.sh` for it** (supervisor, §3).
-- **`lib/shape.sh` does not preserve a caller's `EXIT` trap.** `hib_shape_resolve` arms its own to
-  diagnose a shape file calling `exit`, and does not chain to whatever was there before. Nothing sets
-  one today, so nothing is broken — but **if §5 sets an `EXIT` trap before calling it, that
-  composition must be solved deliberately.** Do not resurrect the capture/restore machinery that was
-  removed here: it produced two consecutive blockers, the second a SIGSEGV, and it was preserving
-  traps for a caller that did not exist. Recorded in both the code and here on the reviewer's
-  recommendation, because this change has already spent a supervisor round establishing that a
-  constraint living in exactly one place can fail to reach the brief that needs it.
 - `5.1` — settle `lib/log.sh`'s `die` hardcoding `exit 1`: should preflight failures be
   distinguishable by exit status? Cheapest to decide before there are call sites.
 - `5.1` — preflight owns *failure* on a missing declared mount; §4's resolution only surfaces it.

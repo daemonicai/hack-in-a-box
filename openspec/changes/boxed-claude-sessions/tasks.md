@@ -67,6 +67,26 @@
 
 ## 5. Launcher and box lifecycle
 
+- [ ] 5.0 **Spike, Product Owner's to run, before `5.3` ships the launch line.** Three unverified
+      assumptions about Claude Code's own flags sit under the launch path, and two of them fail
+      *indistinguishably from success*. Precedent: ADR-0004 verified `--strict-mcp-config` live
+      precisely because `claude mcp list` had been caught reporting something false.
+      **(1)** Does `--settings <path>` **replace** or **merge with** the box's own
+      `~/.claude/settings.json`? If it merges, our generated file is inert and its read-only mount is
+      dead scaffolding; if it replaces, the mount is load-bearing and nothing documents why. Use a
+      **permission-relevant** conflicting value — the question that matters is whether anything a
+      session writes into `$HOME` can reintroduce an interruption.
+      **(2)** Is `{"mcpServers": {}}` — the default for every MCP-less box — *accepted* rather than
+      rejected? Run this in a box that has an MCP server configured in its **own `$HOME`**, so it
+      doubles as the negative control and tests C-5 directly. In a fresh box an empty `/mcp` is
+      consistent with both "accepted, correctly empty" and "rejected, nothing to show".
+      **(3)** Is `{"type": "http", …}` the correct `--mcp-config` schema? Nothing records the JSON
+      ADR-0004's spike actually used. A wrong schema means the server silently does not load, and
+      under `--strict-mcp-config` that is an empty `/mcp` — **byte-identical to the flag working**.
+      Run this one **first**, with a real declared server, so "loaded" is distinguishable from
+      "empty"; it is the positive control the other two are read against.
+      Launch with the real flags, `--dangerously-skip-permissions` included. Record the outcomes in
+      ADR-0004's consequences and `docs/architecture-notes.md`, not only here
 - [ ] 5.1 Implement preflight: Docker socket reachable, declared mounts present, SSH agent holds an
       identity — each failing with a message naming the specific problem
 - [ ] 5.2 Implement create-if-absent and start-if-stopped for a box's long-lived container
