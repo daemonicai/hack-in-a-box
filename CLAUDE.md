@@ -56,19 +56,6 @@ interpret the log.
 `make image` builds the base image. It is **not** a gate — it needs a live Docker daemon — and no
 agent runs it; it is the Product Owner's, as `publish` and `clean` would be if this project had them.
 
-### Verification that doesn't verify
-
-**A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
-failure and watch it fire, or you have not checked it — you have only read it.
-
-This is not a general maxim; it is this project's most expensive recurring defect. Seven instances so
-far, **two of them fixes for the previous one**, and **none was ever caught by a passing test suite** —
-by construction, because each *is* a passing suite that isn't measuring what it claims. They were
-caught by forcing failures, by reading across blocks, and once by the Product Owner asking a question.
-
-The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
-writing a guard, a trap, a gate, or a test — the specific shapes recur.
-
 **The Makefile is yours (Architect), not the workers'.** When a block adds a test suite or a stack
 that the existing targets don't cover, *you* update the Makefile and say so in the DEVLOG. A worker
 that needs a target changed stops and reports it; it does not edit the Makefile, and it does not
@@ -82,6 +69,19 @@ scope; `test/gate-scope.bats` asserts it. If you ever narrow this to an explicit
 what you are giving up: an earlier version listed `hackinabox` and `lib/*.sh`, which scoped the gates
 to exactly the two files that existed at the time, and a broken script dropped into `image/` passed
 all five.
+
+### Verification that doesn't verify
+
+**A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
+failure and watch it fire, or you have not checked it — you have only read it.
+
+This is not a general maxim; it is this project's most expensive recurring defect. Seven instances so
+far, **two of them fixes for the previous one**, and **none was ever caught by a passing test suite** —
+by construction, because each *is* a passing suite that isn't measuring what it claims. They were
+caught by forcing failures, by reading across blocks, and once by the Product Owner asking a question.
+
+The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
+writing a guard, a trap, a gate, or a test — the specific shapes recur.
 
 ---
 
