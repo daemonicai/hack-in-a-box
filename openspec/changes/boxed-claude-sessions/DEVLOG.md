@@ -5796,7 +5796,7 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 
 **State:** §1, §2, §3 and §4 all **closed** — each with a supervisor `Approve`; §2 additionally with
 live Product Owner verification, §3 waved on by the Product Owner with `3.4` blocked on `5.3a`. §5 is
-next and is not yet open. `3.4` and `4.5` are both blocked on §5. 20/43 ticked.
+next and is not yet open. `3.4` and `4.5` are both blocked on §5. **20/44 ticked** — 44, not 43: `5.0` (the Product Owner spike) was added when §4 closed.
 
 **The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
 downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
