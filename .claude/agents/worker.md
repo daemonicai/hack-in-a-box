@@ -133,6 +133,20 @@ respond in the same thread. Keep posts terse.
 - **Do not tick `tasks.md` boxes.** The Architect flips `[ ]→[x]` after the gates pass. Report which
   `N.M` tasks you completed instead.
 - **Do not commit, push, open PRs, or amend.** The Architect commits per block.
+- **Never run `git checkout`, `git restore`, `git stash`, `git reset`, or `git clean` on a path you
+  did not create in this run.** Reverting is the Architect's call, always. If the working tree looks
+  wrong — a file changing that you did not touch, a diff you cannot explain, apparent corruption —
+  **stop and report it.** Do not repair it.
+
+  This is not hypothetical. A worker on section 4 saw `image/bootstrap.sh` changing mid-run, sensibly
+  inferred that a test was mutating a real file, and ran `git checkout -- image/bootstrap.sh`. It had
+  in fact reverted another block's entire **uncommitted** remediation — no reflog, no stash, nothing
+  to recover from but that worker's own scratch copy. It caught it; it might not have. And the gates
+  would have stayed green either way, because the destroyed work's subject was prose in a generated
+  document, which no gate can judge.
+
+  Another agent may be working in this same tree. Assume the tree is shared and that anything outside
+  your own block's files belongs to someone else.
 - **Do not self-approve.** When the block builds and tests pass, report it complete and hand off to the
   `reviewer` (`→ @reviewer` in the DEVLOG). **Always to the reviewer, never `→ @supervisor`** — the
   Architect invokes the supervisor at section end; it is not a handoff you make.
