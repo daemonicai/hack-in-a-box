@@ -129,6 +129,35 @@ Consequences, all verified rather than reasoned:
 - Because the tool shell is persistent, an in-session `export PATH=…` **does** survive to the next
   tool call. That is the cheapest mid-session remedy and it works today.
 
+### An authenticated `$HOME` cannot be cloned between boxes
+
+**Found 2026-08-15, task `5.0`.** To avoid a second interactive login, a spike box's `$HOME` volume
+was cloned from an already-authenticated box (`cp -a`, ownership preserved, source read-only). An
+interactive session in the clone worked and rewrote `~/.claude/.credentials.json`; a print-mode run
+four minutes later failed with `Failed to authenticate: OAuth session expired and could not be
+refreshed`. The source box's own credentials file was untouched throughout, so it was not a
+concurrent refresh from that side. The mechanism was not chased and is not worth chasing; the
+constraint is that **one OAuth credential in two boxes does not stay usable in both**.
+
+Two things follow. **Every box costs one interactive login** — there is no seeding trick, and the
+onboarding state that would suppress the first-run dialogs lives in `~/.claude/.claude.json`, not in
+`settings.json`, so pre-writing settings does not avoid it either. And the "shared configuration
+across boxes" idea above now has evidence rather than only a hypothesis: `.credentials.json` is not
+merely *unwise* to share, it does not work.
+
+### An OrbStack bind mount resolves by path, not by inode
+
+**Found 2026-08-15, task `5.0`.** `hib_config_write` writes a temp file and renames it, which on Linux
+would strand a single-file bind mount on the old inode. It does not here: regenerating a running
+box's `/run/hackinabox/mcp.json` was visible **inside the box immediately**, with the container
+untouched since creation. OrbStack's VirtioFS share resolves by path.
+
+So the two generated files may be mounted individually, as ADR-0004 specifies, rather than mounting
+their directory; and "no stale copy survives in a box" holds on the `docker exec` attach path too,
+not only at container start. **This is platform-specific** — a Linux inode bind mount behaves the
+opposite way — which is inside CLAUDE.md's single-Mac scope but reads like a general guarantee and is
+not one.
+
 ## Open, deliberately deferred to `opsx:propose`
 
 - The exact command surface of the launcher beyond `hackinabox <box>` — `shape`, `rebuild`, `reset`
@@ -283,14 +312,24 @@ cannot be exercised by driving a TTY from a tool harness:
   undeclared openings and latent auth interruptions. Recorded in ADR-0004; `--strict-mcp-config` is
   the mitigation and is now load-bearing for C-5. **Confirmed interactively:** launched with a
   declared config and the flag, `/mcp` reports *no servers* instead of the eight connectors.
-- **first-run onboarding/theme** selection — predicted first-run only
+- ~~**first-run onboarding/theme** selection~~ — **settled 2026-08-15 (`5.0`).** First-run only, and
+  **unavoidable**: the state that suppresses it lives in `~/.claude/.claude.json`
+  (`hasCompletedOnboarding`, `hasTrustDialogAccepted`), *not* in `settings.json`, so pre-seeding
+  settings does not help. Claude Code also **rewrites `~/.claude/settings.json` itself** — reordering
+  keys and adding its own — so that file is maintained by the application, not inert state a box
+  merely carries. Combined with the credential constraint above, every new box costs one login and
+  one onboarding pass.
 - **update notices** under F-5 — **partly settled 2026-08-13.** A box pinned to 2.1.200 ran a print-mode
   session with no notice, no interruption and no auto-update. `claude update` inside the box then
   fetched 2.1.231, and that new version survived both a restart **and** a rebuild (container
   destroyed, `$HOME` volume kept) — the ADR-0005 rule 2 claim, proved with a real version change.
-  **Still open:** whether the auto-updater fires on *interactive* start and whether it interrupts.
-  Note also that old versions accumulate under `~/.local/share/claude/versions/` in the volume, so
-  the launcher may eventually want a prune step.
+  **Advanced 2026-08-15 (`5.0`).** A box created at 2.1.232 auto-updated to 2.1.233 mid-spike across
+  a mix of interactive and print-mode runs, with **no interruption observed** and `claude doctor`
+  reporting `Auto-updates: enabled`. That is not yet a deliberate test of the *interactive start*
+  case, so `9.1` still wants one, but the failure it guards against did not occur in ordinary use.
+  **Accumulation is now measured, not suspected:** `~/.local/share/claude/versions/` held **three
+  versions totalling 907 MB after about two days**, per box, each box having its own volume. `9.4`'s
+  "if it proves necessary" is answered — it is.
 - ~~**F-6 in anger**~~ — **passed, 2026-08-13.** Terminal resize fine. `Ctrl-C` fine. `--resume`
   fine — the item §10.4.5 flagged as least likely to be free across the boundary, and the one whose
   failure would have reshaped the design. `less` pages correctly in a real terminal tab.

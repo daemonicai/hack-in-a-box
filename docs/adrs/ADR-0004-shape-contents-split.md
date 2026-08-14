@@ -109,6 +109,51 @@ project.
 - Two files define a box and they live in different places. `hackinabox shape <box>` printing the
   resolved result (ADR-0003) is what keeps that comprehensible, and is the C-5 affordance.
 
+## Verified against live sessions, 2026-08-15 (task `5.0`)
+
+The launch line above rests on three assumptions about Claude Code's own flags, two of which fail
+*indistinguishably from success*. All three were measured against 2.1.232/2.1.233 in a real box, each
+with a control proved live before the measurement. The MCP fixture's own request log — not the
+session's self-report — is the evidence for anything MCP-shaped.
+
+**`--mcp-config`'s schema is `{"type": "http", "url": …}`.** A declared server rendered in `/mcp` as
+`✔ connected · 1 tool` and the model called it. `/mcp`'s section headings are **scope labels** and are
+how a reading tells sources apart: a `--mcp-config` server appears under `Built-in MCPs (always
+available)`, a user-scope one under `User MCPs (/home/hib/.claude/.claude.json)`.
+
+**`{"mcpServers": {}}` is accepted, and `--strict-mcp-config` suppresses MCP configuration a session
+wrote into its own `$HOME`.** With `hib-home-bridge` registered via `claude mcp add --scope user` and
+*proved loading* (listed and connected with the flags off), the same box under the generated empty
+document and the flag reported no tools and no servers — **and the server's host-side fixture logged
+nothing at all**. It was never contacted, not merely hidden. `claude doctor` reported no issues,
+which is what separates *accepted* from *failed validation with strictness doing the work*. This
+extends the C-5 claim above: the flag covers not only the account's claude.ai connectors, which
+arrive with authentication, but the one route by which an agent could grant itself host reach without
+touching the project directory.
+
+**`--settings` MERGES with the box's own `~/.claude/settings.json`.** It does not replace it. The
+flag's file wins a conflicting key; keys present only in `$HOME` survive. Measured with a
+`PreToolUse` hook in each file writing a distinct marker: **both markers appeared.** Three things
+follow, and the first two bind the launcher:
+
+- **A generated `{}` is inert.** A file naming no keys changes no behaviour, so `--settings` would
+  cost a mount and buy nothing. The mount is load-bearing only for keys the generated file actually
+  names.
+- **The generated file can suppress the bypass-permissions confirmation**, and should. Proved in both
+  directions: with `skipDangerousModePermissionPrompt` absent from both files the prompt appeared;
+  with it present *only* in the mounted file and `$HOME` clean, it did not. Since a newly created box
+  has no such key in `$HOME`, this removes a first-launch interruption from every box under F-6.
+- **This section is not a settings boundary.** The `--settings` mount bounds what the *project
+  directory* can do; `$HOME` is a different writable surface — the `$HOME` volume — and settings a
+  session writes there do reach the session. Not an S-2 breach (`settings.json` cannot add mounts,
+  network or credentials, and MCP servers are separately suppressed above), but the decision's
+  wording invites the stronger reading, so it is denied explicitly here.
+
+**Untested and deliberately not inferred:** project-scope `.claude/settings.json` *inside the
+writable project directory*. If `--settings` merges with `$HOME`, project scope plausibly merges
+too — and that path **is** inside C-2, with no settings equivalent of `--strict-mcp-config`. Nothing
+here measured it, in either direction.
+
 ## Alternatives rejected
 
 **Dockerfile outside the repository too.** Tighter — the session could not touch either half. Rejected

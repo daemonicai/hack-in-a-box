@@ -63,11 +63,15 @@
 - [x] 4.3 Implement `hackinabox shape <box>`, printing every resolved opening
 - [x] 4.4 Generate `settings.json` and `mcp.json` from the resolved shape on every start, into a
       read-only mount
-- [ ] 4.5 Verify: the shape file is absent from inside a box, and a read-only mount rejects writes
+- [ ] 4.5 Verify: the shape file is absent from inside a box, and a read-only mount rejects writes —
+      **blocked on §5**, which builds the only thing that can start a box. §4 closed with a
+      supervisor `Approve` regardless: the work is done, the verification is not yet possible.
+      **Widen this text when unblocking it** — it predates `4.4`, so it does not cover the generated
+      `settings.json`/`mcp.json` mount, which is now the read-only mount most worth testing
 
 ## 5. Launcher and box lifecycle
 
-- [ ] 5.0 **Spike, Product Owner's to run, before `5.3` ships the launch line.** Three unverified
+- [x] 5.0 **Spike, Product Owner's to run, before `5.3` ships the launch line.** Three unverified
       assumptions about Claude Code's own flags sit under the launch path, and two of them fail
       *indistinguishably from success*. Precedent: ADR-0004 verified `--strict-mcp-config` live
       precisely because `claude mcp list` had been caught reporting something false.

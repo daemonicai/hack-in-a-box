@@ -5789,21 +5789,239 @@ rule rather than an observation.
 (`e21ca10`). Seven block-review rounds, two supervisor rounds. `4.5` stays unticked and blocked on §5
 alongside `3.4`.
 
+## 5. Launcher and box lifecycle
+
+**[architect]** Base: `5fc6569` — preflight, box lifecycle, the session launch line, and the
+`shell`/`stop`/`rebuild`/`reset`/`list` verbs. Opened for `5.0` (the Product Owner's spike), which
+runs before any block is briefed.
+
+**[architect]** `5.0` — spike harness, 2026-08-14. Deliberately built on the **real** seam rather
+than hand-written fixtures: shape file at `~/.hackinabox/boxes/spike50.sh`, config produced by
+`hib_config_generate spike50` sourced straight out of `lib/`, the two generated files bind-mounted
+individually read-only at ADR-0004's fixed container paths, project mounted host-path-identical per
+`hib_shape_container_path`. Container `hib-spike50` on its own volume `hib-spike50-home` from
+`hackinabox-base:latest`; `hib-verify-31` left running and untouched. MCP fixture is
+`docs/spike/mcp-fixture.py` on `127.0.0.1:18777`, and **its own stdout log is the ground truth** —
+not the session's self-report. `host.docker.internal` resolves to `0.250.250.254` from inside a box.
+
+**First production-path run of `lib/config.sh`.** `hib_config_generate` had zero non-test callers
+until this spike; it resolved the shape and wrote both files with no diagnostics. The `$(...)`
+guards and the resolve-then-generate ordering held.
+
+**[architect]** `5.0` question (3) — **`{"type": "http", "url": …}` is the correct `--mcp-config`
+schema. Verified, positive control established.** Launched with the generated config and
+`--strict-mcp-config`; `/mcp` reported, verbatim:
+
+```
+  Manage MCP servers
+  1 server
+
+    Built-in MCPs (always available)
+  ❯ hib-host-bridge · ✔ connected · 1 tool
+```
+
+One server, the declared one, connected, one tool — and **none of the eight claude.ai connectors**
+ADR-0004 recorded. That re-confirms `--strict-mcp-config` on this version (2.1.232) and gives
+questions (1) and (2) the control they are read against: "loaded" is now distinguishable from
+"empty", so a later empty `/mcp` means something. `lib/config.sh:63`'s documented shape is correct
+and needs no change.
+
+Do not over-read the `Built-in MCPs (always available)` heading the declared server was grouped
+under — it is Claude Code's own UI grouping, not a statement that our server is built in. Recorded
+verbatim precisely so nobody re-derives it later from a paraphrase.
+
+**[architect]** `5.0` finding — **a newly created box cannot avoid an interactive first launch, and
+pre-writing `~/.claude/settings.json` does not suppress it.** The Product Owner had to log in and
+re-pick the theme despite `settings.json` being seeded with `theme`/`skipDangerousModePermissionPrompt`
+before the first launch. Cause, read out of the box afterwards: onboarding state lives in
+**`~/.claude/.claude.json`** (`hasCompletedOnboarding: true`, `hasTrustDialogAccepted: true`), a
+different file from the one that was seeded. Claude Code additionally **rewrote `settings.json`
+itself** — reordered the keys and added `"tui": "default"` — so the `$HOME` settings file is not
+inert data a box merely carries; the application owns and maintains it. Two consequences to carry
+into the section: `5.2`'s create-if-absent must expect first-launch interruption as normal rather
+than as a fault, and `8.3` should say so out loud. Whether anything should seed
+`~/.claude/.claude.json` is a separate question and **not** in this change's scope — flag it, do not
+fix it here.
+
+Questions (2) and (1) still to run.
+
+**[architect]** `5.0` — first run of question (2) was **inconclusive and is not recorded as a
+result**. `/mcp` reported "No MCP servers configured" and print mode replied `NO-MCP-TOOLS`, but no
+`$HOME`-scope server had been registered, so that reading is equally consistent with "accepted,
+correctly empty" and "rejected, nothing to show" — the exact ambiguity `5.0`'s text was written to
+forbid. Claude Code's own message names the second path ("run claude doctor … it lists MCP config
+files that failed validation"), so it is not hypothetical. Re-run built with the control proved live
+*before* the measurement, driven by `~/hib-spike/spike.sh` (outside the repo: any `*.sh` in the tree
+is discovered into `SHELL_FILES` and gated).
+
+**[architect]** `5.0` question (3), refinement — **`/mcp`'s section headings are scope labels, and
+they are informative.** A `--mcp-config` server renders under `Built-in MCPs (always available)`; a
+user-scope one under `User MCPs (/home/hib/.claude/.claude.json)`, naming the file. That supersedes
+the "do not over-read the heading" caveat two posts up: the heading is exactly how a reading
+distinguishes *which* source a listed server came from, which is what makes `/mcp` usable as C-5
+evidence rather than just a count.
+
+**[architect]** `5.0` — the `$HOME`-scope control is **live**, verified before measuring. Registered
+`hib-home-bridge` (second fixture, port 18778) with `claude mcp add --scope user --transport http`
+— that argument order is accepted by 2.1.232 — and a session launched with **no** `--mcp-config` and
+**no** `--strict-mcp-config` listed it as `hib-home-bridge · ✔ connected · 1 tool` under `User MCPs`.
+So an empty `/mcp` under the flag now means something.
+
+**[architect]** `5.0` bonus — **regeneration DOES reach an already-running box, and my prediction was
+wrong.** I expected `hib_config_write`'s mktemp+`mv` to strand a file bind mount on the old inode.
+Observed instead: with the container untouched since creation, regenerating the shape from
+`hib-host-bridge` down to `{"mcpServers":{}}` was visible inside the box immediately. OrbStack's
+VirtioFS share resolves by **path**, not by inode, so the rename is followed. Two consequences:
+`5.2`/`5.3` may mount the two files individually as ADR-0004 specifies rather than mounting the
+directory, and the "no stale copy survives in a box" property holds even on the `docker exec` attach
+path, not only at container start. **Platform-specific** — a Linux inode bind mount would behave the
+opposite way — which is consistent with CLAUDE.md's single-Mac scope but must be said out loud
+wherever this is documented, because it reads like a general guarantee and is not one.
+
+**[architect]** `5.0` blocker — **an authenticated `$HOME` cannot be cloned between boxes.** To avoid
+a second interactive login, the spike cloned `hib-verify-31`'s volume into the spike box's
+(`cp -a`, `-u root`, source read-only). The interactive session at step 5 worked and rewrote
+`~/.claude/.credentials.json` (mtime 23:01Z); four minutes later the print-mode run at 23:05Z failed
+with `Failed to authenticate: OAuth session expired and could not be refreshed`. `hib-verify-31`'s
+own credentials file is untouched since 11:15Z, so it was not a concurrent refresh from that side.
+The precise mechanism is not established and is **not** worth establishing here; what is established
+is that one OAuth credential in two boxes does not stay usable in both. That is direct evidence
+against `## NEXT`'s post-v1 "shared Claude Code config across boxes" idea — credentials are not
+shareable state even if skills and plugins turn out to be — and it means **every box costs one
+interactive login**, reinforcing the earlier onboarding finding. Resolution for the spike: log in
+once in the spike box (`spike.sh login`) and re-run only the measurement (`spike.sh measure`).
+
+**[architect]** `5.0` question (2) — **`{"mcpServers": {}}` is accepted, and `--strict-mcp-config`
+suppresses a user-scope server the box configured in its own `$HOME`.** Measured with the control
+live: `hib-home-bridge` registered in `~/.claude/.claude.json` and proved loading minutes earlier
+(listed and connected under `User MCPs` with the flags off), then the same box launched with the
+generated `{"mcpServers":{}}` and `--strict-mcp-config` replied `NO-MCP-TOOLS` — and the fixture on
+18778 **logged nothing at all**. The server was not merely hidden from the listing; it was never
+contacted. Host-side silence is the evidence here, not the session's self-report.
+
+This is C-5 at its strongest point. ADR-0004 established that the flag suppresses the account's
+claude.ai connectors; this establishes that it also suppresses MCP configuration a *session itself*
+wrote into `$HOME` via `claude mcp add --scope user` — the one path by which an agent could grant
+itself host reach without touching the project directory. `lib/config.sh`'s default for an MCP-less
+box needs no change, and `7.2`'s job stays verification rather than addition.
+
+Two confirmations still outstanding on this question, both cheap: the interactive `/mcp` reading
+(expect no servers *and* no claude.ai connectors), and `claude doctor`, which is what separates
+"accepted and correctly empty" from "failed validation, silently ignored, with strictness doing all
+the work". The print-mode result cannot distinguish those two on its own.
+
+**[architect]** `5.0` question (2), closed. Interactive `/mcp` reported no servers and no claude.ai
+connectors, and `claude doctor` reported **"No installation issues found"** with no mention of an MCP
+config file failing validation — the path its own error message advertises. So the generated document
+is *accepted*, not silently rejected with `--strict-mcp-config` doing all the work. Question (2)
+needs nothing further.
+
+**[architect]** `5.0` question (1) — **`--settings` MERGES with the box's own
+`~/.claude/settings.json`. The flag's file wins on a conflicting key; keys present only in `$HOME`
+survive.** Both marker files were created (`/tmp/hib-home-hook-fired` *and*
+`/tmp/hib-mount-hook-fired`), so both files' `PreToolUse` hooks ran. `HIB_SETTINGS_SOURCE` resolved
+to `mount` (the conflicting key, flag wins) while `HIB_HOME_ONLY` came through as `yes` (home-only
+key, survives). The hook markers are the discriminator; the `printenv` values corroborate and agree.
+
+Four consequences, in order of how much they change section 5:
+
+1. **The generated `{}` is inert — it overrides nothing.** `lib/config.sh:43-55` argues an empty
+   object is "not a placeholder for content TBD, it is the fully-determined content given what the
+   shape currently declares". Under merge that reasoning does not hold: a file that names no keys
+   changes no behaviour, so `--settings` currently costs a mount and buys nothing. The mount is
+   load-bearing only for keys the file actually names. **That comment must be corrected before §5
+   builds on it**, and this is exactly the "dead scaffolding" branch `5.0`'s text anticipated.
+2. **`5.3` should generate `"skipDangerousModePermissionPrompt": true`.** Merge-with-flag-wins is
+   what makes it reliable: the key would win over `$HOME` unconditionally, and a *new* box — which
+   has no such key, per the onboarding finding above — would stop prompting on first launch. That is
+   an F-6 interruption removed by one generated key. Confirm against probe B before committing to it.
+3. **ADR-0004 must not be read as "the mount is a settings boundary".** It is a boundary against the
+   *project directory*; `$HOME` is a different writable surface (the volume), and settings a session
+   writes there do reach the session. This is not an S-2 breach — `settings.json` cannot add mounts,
+   network or credentials, and MCP servers are separately proven suppressed — and in an unrestricted
+   box arbitrary hooks are not a new capability. But the ADR's wording invites the stronger reading.
+4. **Untested, adjacent, do not assume:** project-scope `.claude/settings.json` *inside the writable
+   project directory*. If `--settings` merges with `$HOME`, project scope plausibly merges too — and
+   that one **is** inside C-2. `--strict-mcp-config` has no settings equivalent. Not measured here;
+   flagged so nobody infers it either way.
+
+**[architect]** `5.0` — free evidence for §9's open questions, read out of the spike box. `claude
+doctor` reports `Auto-updates: enabled`, `Last update attempt: success → 2.1.233 (2026-08-14)`; the
+box was created at 2.1.232 and updated itself mid-spike with **no observed interruption** to any
+session — partial evidence for `9.1`, though the interactive-start case still wants a deliberate
+look. `~/.local/share/claude/versions/` holds **three versions (2.1.231, 2.1.232, 2.1.233) totalling
+907 MB**, accumulated in about two days, and each box has its own volume. `9.4`'s prune step is
+therefore warranted rather than speculative — "if it proves necessary" is now answered.
+
+**[architect]** `5.0` probe B — **the generated settings file can suppress the bypass-permissions
+confirmation, proved in both directions.** Probe B as first designed only showed that `$HOME`'s own
+copy of `skipDangerousModePermissionPrompt` suffices; `5.3`'s fix depends on the *mounted* file's
+copy sufficing for a box whose `$HOME` lacks the key, which is a different claim, and implementing on
+the first while believing the second is this project's standard defect shape. Measured separately:
+
+| `$HOME` | mounted file | prompt? |
+|---|---|---|
+| key absent | key absent | **appears** — the control fires |
+| key absent | `"skipDangerousModePermissionPrompt": true` | **does not appear** |
+
+So `5.3` may emit the key and rely on it, and a newly created box stops paying that interruption.
+
+**[architect]** **`5.0` complete.** All three questions answered, each against a control proved live
+first; no assumption left standing on a reading that success and failure share. Recorded outside this
+DEVLOG as `5.0` requires: ADR-0004 gains a *Verified against live sessions, 2026-08-15* section, and
+`docs/architecture-notes.md` gains two durable constraints (credentials cannot be cloned between
+boxes; an OrbStack bind mount resolves by path, not inode) plus updates to the onboarding and
+auto-update observations. The spike driver is `~/hib-spike/spike.sh`, outside the repo on purpose.
+
+**One code change falls out and belongs to a worker, not to me:** `lib/config.sh:43-55` argues the
+generated `{}` is "the fully-determined content", which merge semantics disprove — the file is inert
+as written. Correcting that comment and emitting `skipDangerousModePermissionPrompt` is `5.3` block
+work, briefed below, not an Architect edit.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
 below this block, that is the bug that caused §3's blocker B — fix it immediately.**
 
 **State:** §1, §2, §3 and §4 all **closed** — each with a supervisor `Approve`; §2 additionally with
-live Product Owner verification, §3 waved on by the Product Owner with `3.4` blocked on `5.3a`. §5 is
-next and is not yet open. `3.4` and `4.5` are both blocked on §5. **20/44 ticked** — 44, not 43: `5.0` (the Product Owner spike) was added when §4 closed.
+live Product Owner verification, §3 waved on by the Product Owner with `3.4` blocked on `5.3a`. **§5
+is open** (base `5fc6569`) and **`5.0`, the Product Owner's spike, is complete** — all three
+questions answered, written up in ADR-0004 and `docs/architecture-notes.md`. No block has been
+briefed yet. `3.4` and `4.5` remain blocked on §5. **21/44 ticked** — 44, not 43: `5.0` was added
+when §4 closed.
 
 **The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
 downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
 `4.5` are both blocked on §5. Assume every remaining verify task is, until proven otherwise, and
 annotate it in `tasks.md` rather than skipping it silently.
 
-**Binding constraints for the §5 brief (launcher)**
+**Binding constraints for the §5 brief (launcher) — from `5.0`, measured 2026-08-15**
+
+- **`--settings` MERGES with the box's `~/.claude/settings.json`; the flag's file wins a conflicting
+  key and `$HOME`-only keys survive.** Therefore the generated `{}` is **inert** — it names no keys,
+  so it changes nothing, and `--settings` currently costs a mount and buys nothing.
+  `lib/config.sh:43-55` argues the opposite and **must be corrected in the block that touches it**.
+- **`5.3` must emit `"skipDangerousModePermissionPrompt": true` into the generated settings.json.**
+  Proved both directions: absent from both files the bypass confirmation appears; present only in the
+  mounted file, with `$HOME` clean, it does not. One key removes a first-launch interruption from
+  every box, and merge-with-flag-wins is what makes it reliable.
+- **`{"mcpServers": {}}` is accepted, and `--strict-mcp-config` suppresses a server a session
+  registered in its own `$HOME` via `claude mcp add --scope user`** — the host-side fixture logged
+  nothing at all, so it was never contacted. `7.2` stays *verification*, not addition, and
+  `lib/config.sh`'s MCP-less default needs no change.
+- **Mount the two generated files individually, as ADR-0004 says — do not "fix" it to a directory
+  mount.** OrbStack's VirtioFS share resolves by path, so `hib_config_write`'s mktemp+`mv` reaches an
+  already-running box. Platform-specific; a Linux inode bind mount would not.
+- **Every box costs one interactive login and one onboarding pass, and `5.2` must not treat that as a
+  fault.** Onboarding state lives in `~/.claude/.claude.json`, not `settings.json`, so it cannot be
+  pre-seeded; credentials cannot be cloned from another box (they stop refreshing). `8.3` should say
+  so plainly rather than leaving a first-run user thinking the box is broken.
+- **`9.4`'s prune is warranted, not speculative** — 3 versions / 907 MB per box after two days.
+- **Untested and not to be assumed either way:** project-scope `.claude/settings.json` *inside the
+  writable project directory*. If `--settings` merges with `$HOME`, project scope plausibly merges
+  too, and that path **is** inside C-2 with no settings equivalent of `--strict-mcp-config`.
+
+**Binding constraints for the §5 brief (launcher) — carried from §4**
 
 - **`hib_config_generate` re-resolves the shape internally and MUTATES the `HIB_SHAPE_*` globals**
   (`lib/config.sh:219`), and `lib/config.sh` has **zero production callers today** — the seam has never
