@@ -3,3 +3,6 @@
 .claude/settings.local.json
 
 .DS_Store
+
+# Tripwire state — per-run HEAD and tick counts, not history.
+.claude/.dmons-tripwire/

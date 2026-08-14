@@ -1,4 +1,4 @@
-# dmons-scaffold: 0.4.0
+# dmons-scaffold: 0.5.0
 # hack-in-a-box — gate targets.
 #
 # Every gate prints its own exit code as `LABEL_EXIT:<n>` and exits with it, so a
@@ -21,8 +21,8 @@
 # directly. Anything shell-shaped is gated the moment it appears; nothing has to
 # remember to widen this line.
 #
-# Two exclusions, both holding frozen material that is reference rather than
-# source, and excluding them is what lets discovery be broad everywhere else:
+# Three exclusions, each holding material this project does not own, and
+# excluding them is what lets discovery be broad everywhere else:
 #   docs/                      — preserved spike material.
 #                                docs/spike/bootstrap-prototype.sh does not
 #                                satisfy `shfmt -i 2 -ci`.
@@ -30,6 +30,13 @@
 #                                same reason; the two must agree, or an example
 #                                script in an archived proposal would redden the
 #                                gates over immutable history.
+#   .claude/                   — vendored by `dmons:update-scaffold`, which says
+#                                in terms: "Do not edit either script … anything
+#                                you adapt is a hole." dmons-guard.sh trips
+#                                SC2221/SC2222 on a redundant glob. Editing it to
+#                                please our linter would fork a file the next
+#                                migration overwrites, so the exclusion is the
+#                                honest move — not a workaround.
 #
 # DISCOVERY IS BY EXTENSION, so the convention is load-bearing: shell files are
 # named *.sh, tests *.bats. An extensionless `image/bootstrap` is rejected by
@@ -55,6 +62,7 @@ SHELL_FILES := $(strip $(wildcard hackinabox) \
   $(shell find . -name '*.sh' \
     -not -path './docs/*' \
     -not -path './.git/*' \
+    -not -path './.claude/*' \
     -not -path './openspec/changes/archive/*' | sed 's|^\./||' | sort))
 
 BATS_FILES := $(strip $(shell find test -name '*.bats' 2>/dev/null | sort))

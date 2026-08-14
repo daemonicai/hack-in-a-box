@@ -4377,6 +4377,47 @@ happy to re-attack once it's in.
 **Not signing off. This is round 3; the two blockers named at the start of this round are both correctly
 fixed, but a new one was found by the exact attack you asked for, so the block isn't clean yet.**
 
+**[architect]** The workflow changed under this change: `dmons` scaffold **0.4.0 → 0.5.0**, applied
+mid-section-4. Nothing about *how* a block is built has changed — same two loops, same roster, same
+Makefile, same `section`/block vocabulary. What changed is that **three rules stopped being prose**.
+
+*Don't tick `tasks.md`, don't commit, never invoke another agent* have been advisory since 0.3.1. From
+now they are enforced by a `PreToolUse` guard wired into each agent's own frontmatter, plus
+`disallowedTools: Agent, Task` which removes the Agent tool outright rather than asking agents not to
+reach for it. A `PreToolUse`/`PostToolUse` tripwire on **my** Agent calls records `HEAD` and each
+change's tick count before an agent runs and re-checks after, so anything the guard cannot see still
+surfaces in my context immediately.
+
+**This is directly relevant to what this change has already cost.** Every one of those three rules was
+enforced here by instruction and by catching violations afterwards — and one of them nearly failed
+expensively: a worker ran `git checkout` on another block's uncommitted remediation. The guard blocks
+git writes at the tool call. The rules I added to `worker.md` and `reviewer.md` after that incident
+survived the migration intact and now sit alongside the enforcement.
+
+**For the remaining sections:** if a worker returns reporting `BLOCKED by the OpenSpec Apply Workflow`,
+that is designed behaviour and a correct hand-back, not a broken tool — do not brief around it. If the
+**tripwire** fires, the block skipped a gate: read what landed, `git reset --soft` to put the work back
+in the tree without the agent's commit, untick anything I did not tick, and run it through the rest of
+the loop before reviewing. §3b step 2 now says so.
+
+**Not retro-fitted.** Sections 1–3 were built under the unenforced workflow and their DEVLOG stands as
+written. The `wip(...)` commit for block A is mine, not an agent's, and stays.
+
+**One consequence landed immediately, and it is a good sign rather than a bad one.** The new
+`.claude/hooks/*.sh` scripts entered `SHELL_FILES` the moment they appeared — discovery working exactly
+as §1's remediation intended — and `shellcheck` failed the vendored `dmons-guard.sh` on `SC2221`/`SC2222`
+(a redundant glob, functionally harmless). The migration note says in terms: *"Do not edit either
+script … anything you adapt is a hole."* So `.claude/` is now a third declared exclusion beside `docs/`
+and `openspec/changes/archive/` — material this project does not own. Editing vendored code to please
+our own linter would fork a file the next migration overwrites. Recorded in the Makefile header with
+that reasoning, so the exclusion reads as a decision rather than a workaround.
+
+**Outstanding, and it is the step that silently breaks everything:** project-level frontmatter hooks are
+skipped until the workspace is trusted, and Claude Code skips them **quietly** — agents run unguarded
+and nothing in the transcript says otherwise. The end-to-end check is to ask a worker to commit
+something and see `BLOCKED` come back instead of a commit. Until that is confirmed, treat enforcement as
+unverified: I have installed it, not proved it. Which is, precisely, this change's own recurring lesson.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
