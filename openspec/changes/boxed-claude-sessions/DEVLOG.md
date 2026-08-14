@@ -2816,3 +2816,33 @@ the last item on a long list rather than as the load-bearing check. Had it been 
 Note for whoever implements `5.3a`: the Product Owner's evidence shows **both** `bash -lc` and plain
 `bash -c` produce the augmented `PATH` (the latter because `bash -c` is non-interactive, so
 `BASH_ENV` fires). The simpler form may well be sufficient — establish which, and say why.
+
+**[architect]** Product Owner call on the `3.4` finding, and it reframes it — correctly, and better
+than my own reading.
+
+**The mid-session limitation is host-parity, not a gap.** On the host, installing something new
+generally requires a new shell or a `source .bashrc` before it resolves; Claude Code's tool shell is
+no different there. So a box behaving the same way is **exactly F-6** — *"feels the same as running
+`claude` on the host"* — rather than a container regression. With `--resume` verified working, the
+recovery is exit-and-come-back, which costs seconds.
+
+This is the same shape as the `! less` result in `docs/architecture-notes.md`: an apparent failure
+that turned out to be identical host behaviour, and therefore evidence *for* F-6 rather than against
+it. I had it filed as an unmet requirement; the requirement is parity, not perfection. **Status
+changed from "accepted limitation" to "correct behaviour", and it needs no mitigation** — `3.3`'s
+in-box `CLAUDE.md` does not need a line about it after all, beyond what it already says about
+`env.sh`.
+
+What remains genuinely broken is narrower and still worth fixing: **a fresh session could not resolve
+a tool installed in a previous one.** That is `box-image`'s *"the tool survives leaving and re-entering
+the box"* scenario, it is not host-parity, and `5.3a` fixes it.
+
+**Decisions:**
+
+- **Section 3 is waved on by the Product Owner** (§3c's explicit escape hatch). Sections 4 and 5
+  proceed; `5.3a` carries the fix.
+- **`3.4` stays unticked, blocked on `5.3a`** — annotated as such in `tasks.md` so a cold reader does
+  not mistake it for forgotten. It gets verified, live, once `5.3a` lands.
+- **The section 3 supervisor runs now anyway**, on `e1d103f..HEAD`. Its lens is cross-block drift and
+  spec satisfaction in `3.1–3.3`'s code, which is independent of `3.4`'s live verification. Waving
+  the section on is not a reason to skip the audit of what was built.

@@ -44,7 +44,12 @@
       `apt-get install`
 - [ ] 3.4 Verify: an existing box receives a bootstrap addition on next start, repeated starts make
       no further changes, and a box left half-restructured by an interrupted start is repaired
-      rather than skipped
+      rather than skipped — **partially verified 2026-08-13**: repeated-start idempotency, the
+      interrupted-start repair, a real `nvm` install surviving a restart, interactive-shell
+      behaviour and exit-status hygiene all confirmed live. **Blocked on `5.3a`** for the remaining
+      part: a fresh session could not resolve a tool installed in a previous one, because Claude
+      Code's tool shell takes its `PATH` from the container process environment rather than
+      `.bashrc`. Section waved on by the Product Owner; re-verify once `5.3a` lands
 
 ## 4. Shape declaration
 
