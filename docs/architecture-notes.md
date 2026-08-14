@@ -88,6 +88,47 @@ Notes for whoever picks this up:
   touches the `box-shape` capability and cuts against a recorded ADR-0005 rejection, so it needs its
   own proposal and its own ADR rather than being folded into a change already in flight.
 
+## Durable constraints discovered during implementation
+
+*These outlive the change that found them. `tasks.md` and a change's `DEVLOG.md` both move into
+`openspec/changes/archive/` when the change ships, so a constraint recorded only there survives only
+inside an archived change — which is where nobody looks. Anything that binds future work lands here.*
+
+### `rebuild` must recreate the container, never restart it
+
+**Found 2026-08-13, sections 2 and 3.** Image layers, `ENTRYPOINT` **and** `ENV` all freeze into a
+container at `docker create`. A plain `docker start` therefore runs the **old** start-time bootstrap
+and regenerates the **old** file heads, and `ENV` changes never arrive at all — the bootstrap cannot
+repair `ENV`, because it arrives through the process environment rather than through a file.
+
+So `hackinabox rebuild` must be `docker rm` + `docker run`. If it ever reaches for `docker restart`,
+`box-state`'s *"an existing box receives newly added setup"* silently reverts to unmet, with nothing
+in the gates to catch it.
+
+Found twice independently — as `2b` in section 2's review and again as the `ENTRYPOINT` caveat in
+section 3's — and promoted late both times, which is why it is written here rather than left in a
+thread.
+
+### Claude Code's tool shell does not read `.bashrc` for `PATH`
+
+**Measured 2026-08-13, section 3 task `3.4`.** Claude Code's Bash tool is a persistent shell seeded
+from a snapshot in `~/.claude/shell-snapshots/`. Its `PATH` is the container process environment
+verbatim — character-for-character the image's `ENV PATH`. A child `bash -c` *does* get the augmented
+`PATH`, because it is non-interactive and so honours `BASH_ENV`; the tool shell is not a child bash.
+
+Consequences, all verified rather than reasoned:
+
+- `.bashrc` **does** reach the tool shell — the `nvm` *function* resolves there. It is `PATH`
+  specifically that does not survive, because the snapshot supplies functions while `docker exec`
+  supplies `PATH`. "`.bashrc` has no effect on the tool shell" is the wrong lesson and is false.
+- Needing a new shell after an install is normal host behaviour, so the mid-session case is
+  **host-parity**, not a defect (Product Owner, 2026-08-13), and `--resume` makes the recovery cheap.
+- The genuinely broken case is a *later* session not resolving an earlier session's install. The
+  launcher resolving the box's real shell `PATH` at launch and passing it into the session's process
+  environment is the fix (task `5.3a` of `boxed-claude-sessions`).
+- Because the tool shell is persistent, an in-session `export PATH=…` **does** survive to the next
+  tool call. That is the cheapest mid-session remedy and it works today.
+
 ## Open, deliberately deferred to `opsx:propose`
 
 - The exact command surface of the launcher beyond `hackinabox <box>` — `shape`, `rebuild`, `reset`

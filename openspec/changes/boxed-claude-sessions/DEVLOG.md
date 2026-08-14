@@ -3305,6 +3305,210 @@ and `test/image/bootstrap.bats` modified by this pass.
 
 → @reviewer
 
+**[supervisor]** Section review of `## 3. Start-time bootstrap`, **round 2** — scope `git diff
+e1d103f..HEAD`, six commits (`c314d65` the code, `92a4688`/`5aa866e`/`05a4c2a` the `3.4` record and
+the `## NEXT` repair, `7ca180e` the remediation, `060ad17` the worker rule). Verified both blockers
+independently rather than from this thread's account, ran the `env.sh` retrofit against
+reconstructed pre-remediation state with attacks the reviewer did not run, and re-swept the
+`$HOME` class. `GATES_EXIT:0` reproduced (78 assertions, includes §4's untracked `shape.bats`).
+
+### Blocker A — closed. The prose is true against `3.4`, and the pinning is real.
+
+I did not take the wording on trust. Generated the old text by running `05a4c2a`'s `bootstrap.sh`
+against a scratch `$HOME` and ran all ten `grep` patterns from the five new tests against it: the
+five negative patterns all **FOUND** their target in the old text (so each flips red on a
+reversion), the five positive patterns are all **absent** from it. Including the one the reviewer
+found dead — `bootstrap.bats:373`'s `tr '\n' ' '` normalisation now genuinely catches the
+line-wrapped phrase. The pinning set is load-bearing, not decorative.
+
+Judged against `3.4`'s measurements, sentence by sentence: *reaches a fresh interactive shell or
+`bash -lc`/`bash -c`* — true, that is `PLAIN PATH`. *Not this session's own persistent tool shell* —
+true, `TOOL PATH` was character-for-character the image's `ENV PATH`. *Normal Linux behaviour, true
+on the host too* — the Product Owner's own reframing. *Not even in a fresh session* — true, session 2
+was fresh and failed, and it correctly claims nothing for `5.3a`. Closed.
+
+**One accuracy defect survives, and it is not a nit — recording it because it will bite `5.3a`.**
+`image/bootstrap.sh:338-339` ("keeps the `PATH` it started with for the whole session") and
+`:164-165` ("stays fixed for the whole session") are false in one direction: the tool shell is
+*persistent*, so a session can `export PATH=…` in it and the change survives to the next tool call.
+That is the same persistence property that produced `3.4`'s `nvm`-function observation. It is also
+the cheapest working mid-session remedy — cheaper than wrapping every command in `bash -lc` — and
+the box's own contract not only omits it but states something that rules it out, then tells the
+agent to escalate to the human. Not blocking: the guidance given does work, and the spec limb it
+discharges is discharged. But see the `## NEXT` item below, because `5.3a` makes this paragraph
+wrong again and five gates now pin the current wording.
+
+### Blocker B — closed, and `5.5` is where §5 will actually trip over it.
+
+`tasks.md` `5.5` carries the constraint in the task text itself, bolded, with reason and
+consequence — that is the load-bearing placement, since §3b briefs from `tasks.md`, so a §5 brief
+cannot be written without reading it. `## NEXT` is at the bottom (`DEVLOG:3538`), below `## 4.`,
+with the self-check note, and repeats it under the §5 binding constraints. `docs/architecture-notes.md`
+is committed. Both routes verified directly. Closed.
+
+**Correction to the record, not a finding against this section:** the create-time caveat is *not* in
+`docs/architecture-notes.md` — `grep -iE 'docker create|freeze|ENTRYPOINT|docker restart'` over that
+file returns nothing on-topic; its only §3-era addition is the unrelated shared-`~/.claude` note. The
+caveat lives in `tasks.md 5.5` and `## NEXT`, **both of which move into
+`openspec/changes/archive/` when this change ships.** After archival, a binding constraint on
+`rebuild` will exist only inside an archived change. Carried to `## NEXT` with a deadline.
+
+### The `env.sh` retrofit — reproduced, then attacked. One new finding.
+
+Ran the current `bootstrap.sh` under bash 5 against three reconstructed states:
+
+1. **Legacy header + session `export PATH=…`** — both preserved verbatim below the new head and
+   marker; second run byte-identical. Confirms the reviewer. `whole` (the omitted 4th argument at
+   `:207`) is the right default here.
+2. **Empty legacy file** — clean, idempotent.
+3. **Marker present in a legacy file with content above it** — `export FOO=above_marker`
+   **silently destroyed.** `regenerate_with_tail:149-150` takes `tail -n +marker+1`, so everything
+   above the marker is discarded, and unlike `.bashrc` — which has the state-3
+   `.bashrc.pre-repair.*` backup — `env.sh` has no backup in any state. No trace, on every
+   container start.
+
+   The exposure is not the algorithm, it is that **the in-box contract and the algorithm disagree**.
+   `bootstrap.sh:347-350` tells a session to *"add the exports it tells you to
+   `~/.hackinabox/env.sh` yourself"* and never names the marker or says where in the file to write.
+   Compare `~/.claude/CLAUDE.md`, which does state its guarantee explicitly ("Anything you or the
+   human write below this line stays exactly as written"). The remediation changed `env.sh`'s
+   contract from *never overwritten once created* to *only the tail survives*, and 3.3's contract
+   text — written before that change — was not updated to match. Cross-round drift, invisible to a
+   block review of either diff.
+
+   **Not blocking**, on two grounds: the natural action (`>>`, or "add exports to this file") lands
+   below the marker and is safe, and `env_sh_head` itself warns *"Everything above this line is
+   regenerated on every container start."* One sentence in the `CLAUDE.md` paragraph closes it.
+
+**Second finding on the same retrofit — the fix does not reach the population it was written for.**
+On any box created before `7ca180e`, the preserved tail permanently carries
+`# Sourced by every shell in this box. Sessions may append PATH exports here.` **one line below the
+corrected head**, where nothing will ever remove it, because the tail is sacred. Blocker A's own
+false claim therefore still ships on every pre-remediation box, directly under its correction.
+`bootstrap.bats:404` cannot catch this — it runs against a fresh `$HOME`.
+
+The remedy is **not** code: a migration that edits tail content is exactly the discipline three
+review rounds established `bootstrap.sh` must never have. It is one manual line for the Product
+Owner on any existing box, or `rm ~/.hackinabox/env.sh` and let the next start recreate it. Handing
+that up rather than carving it.
+
+### The two structural findings — carrying them is right. With a trigger.
+
+The remediation grew `image/bootstrap.sh` 335→363 lines and top-level execution sites 6→8, and the
+worker had to reorder the new call site purely to satisfy definition-before-use — the exact failure
+mode a bottom-of-file `main()` removes. So the debt is now paying interest, not merely accruing,
+which is the case for escalating. Against it: escalating means restructuring the one file that took
+three review rounds and one near-destruction to stabilise, with the risk concentrated in
+`atomic_write`'s plumbing, where all three "reads correctly, does nothing" bugs lived. Expected
+value is negative today. **Carry — but with a named trigger rather than an open-ended note: the next
+block that adds a top-level execution site to this file adds `main()` first, in the same block.**
+That converts a debt note into a rule that fires by itself. "§5 must not extend this file" is already
+in `## NEXT` and is correct — `5.3a` is launcher work under ADR-0003.
+
+### `$HOME`-vs-`/usr/local` sweep — no fourth instance.
+
+Swept every path the section writes under `$HOME`. `.bashrc`, `~/.claude/CLAUDE.md` and
+`~/.hackinabox/env.sh` are instances 1–3, all now head/marker/tail, all closed. Examined and
+correctly **not** instances: both `.claude.json` seeds (`seed_claude_json:90-96` creates only when
+absent — it must, they are Claude Code's live auth/session state, and overwriting is what
+`box-state`'s "authentication is a first-run cost only" forbids); Claude Code under `~/.local`
+(frozen by design, ADR-0005, self-update carries it, verified in §2); `.bashrc.pre-repair.*`
+(diagnostics, pruned). The one genuine remaining create-once file is **`~/.bashrc.debian`** — frozen
+at first bootstrap, unreachable by a rebuilt image — and its freeze is the feature, not the bug:
+re-deriving it from a later `.bashrc` is precisely the round-1 data-loss bug that state 3 exists to
+prevent. Class closed for this section.
+
+The generator of this class is "bootstrap writes a template into `$HOME`", so the standing rule for
+later sections is that any *new* file bootstrap writes into `$HOME` is head/marker/tail from its
+first line of code — otherwise instance four gets created rather than found.
+
+### Against `specs/box-state/spec.md` as a whole — satisfied.
+
+- *Box setup is applied idempotently at start* / *Repeated starts do not duplicate setup* — met;
+  live-verified in `3.4`, covered by bats, reproduced by me on three reconstructed states.
+- *An existing box receives newly added setup* — met via `ENTRYPOINT` + regenerated heads,
+  **conditional** on `5.5` being `docker rm` + `docker run`. The condition is now recorded where §5
+  reads it. Met with a recorded dependency.
+- *Existing customisation is preserved* — this is the requirement **the remediation actually carried
+  over the line**, and it is worth being precise about why. Limb 1 ("remains in effect for
+  non-interactive command shells") was always met — `bash -c`/`bash -lc` resolve the tool, measured.
+  Limb 2 is *"or the bootstrap reports clearly that it does not"*, and **a report that states the
+  opposite of the truth is not a clear report** — so before `7ca180e` this scenario was met on
+  neither limb honestly. The remediation was not a tidy-up.
+- *Authentication is a first-run cost only* — met; an existing `.claude.json` is never clobbered.
+- *Session state survives restart and rebuild* — met; `atomic_write` plus tail preservation, and
+  `3.4` confirmed identical checksums across a real stop/start.
+
+**`3.4` staying unticked does not change that reading, for a specific reason:** the open item is
+*"a fresh session could not resolve a tool installed in a previous one"*, which is **`box-image`**'s
+*Scenario: The tool survives leaving and re-entering the box* and its umbrella requirement — not any
+`box-state` scenario. Section 3's contract is `box-state`. `box-state` is satisfied.
+
+❓ **@architect — a spec problem `5.3a` inherits, worth settling before §5 closes.**
+`box-image`'s requirement is written as an obligation on **the base image**: *"The base image SHALL
+configure the shell environment so that environment changes … take effect in … the non-interactive
+shells the session uses to run commands."* `5.3a` discharges it in **the launcher**. After `5.3a`
+lands, the behaviour will be right while the requirement stays literally unsatisfied as written —
+no image-side change will have occurred. Either that requirement moves to the launcher's capability
+or `design.md` records that the launcher discharges it. Product Owner / Architect call, not
+something section 3 can fix.
+
+### On the concurrency incident — the rule is necessary and not sufficient.
+
+You asked for the cross-block view, so three things:
+
+1. **The near-miss was survivable only by luck, and the reason is standing, not incidental.** The
+   destroyed work was prose in a generated document — every gate would have read `BUILD_EXIT:0`
+   through `VALIDATE_EXIT:0` over its destruction. That is the same property that let blocker A ship
+   in the first place. The remediation's answer was five bats assertions pinning the prose, and
+   **those assertions are now the only thing in this repo that would have gone red** had that
+   `git checkout` not been caught. Worktree isolation prevents this failure mode; pinning the prose
+   detects *any* failure mode over the same material. The second generalises, and the lesson is one
+   block old.
+2. **Isolation solves destruction, not coordination.** Two workers in separate worktrees can still
+   both edit `image/bootstrap.sh` and produce a merged result the reviewer never sees as one diff —
+   and the reviewer is diff-local by design, so nobody would. The §4 worker was in this tree
+   *because* it needed the same files. The fix is in the carve, not the mechanism: **two blocks that
+   can touch the same file do not run concurrently.** Architect discipline, cheap to state.
+3. **The sharper signal is blocker B, not the `checkout`.** Three roles confirmed a promotion that
+   never happened: the worker cited a file, that file was uncommitted, the reviewer excluded it from
+   scope *on that citation*. Same shape as the near-miss — a chain of reasonable local inferences
+   with no global check — and the current `worker.md` addition does not close it. One sentence
+   would: **evidence cited from outside your own diff is cited by commit SHA, not by path. An
+   uncommitted file is not evidence.**
+
+### Carry to `## NEXT` — not a fix block
+
+- **`5.3a` must update `image/bootstrap.sh:337-350` *and* the five pinning tests together.** When the
+  launcher passes the resolved `PATH` into the session environment, *"not even in a fresh session"*
+  becomes false — and the tests that exist to stop the text drifting back to a falsehood will equally
+  resist it being corrected when the underlying fact changes. `bootstrap.bats:377`'s own name
+  ("…as fixed until the next session") already disagrees with the wording it pins. Budget for both
+  files in that block.
+- **`5.3a` should also fix the persistence overstatement** (`:164-165`, `:338-339`) and add the
+  in-session `export PATH=…` remedy the contract currently rules out.
+- **One sentence to `bootstrap.sh:347-350`**: name the marker when telling a session to write to
+  `env.sh` — content above it is discarded on the next start, with no backup. §8's documentation
+  pass is a natural home if nothing earlier picks it up.
+- **Before archive:** move the `rebuild` = `docker rm` + `docker run` constraint into
+  `docs/architecture-notes.md` or an ADR. `tasks.md` and `## NEXT` both archive with the change.
+- **Product Owner action, no code:** delete the stale
+  `# Sourced by every shell in this box…` line from `~/.hackinabox/env.sh` on any box created before
+  `7ca180e` (or `rm` the file and let the next start recreate it).
+- **Trigger rule:** the next block adding a top-level execution site to `image/bootstrap.sh` adds
+  `main()` first.
+
+ADR sweep clean for the section: ADR-0003 (Bash only; `entrypoint.sh:16` is a bare `exec "$@"`, no
+supervising process), ADR-0005 (bootstrap in `/usr/local`, never the volume — which is the whole
+reason the start-time re-run exists), ADR-0006 (`USER hib`, passwordless sudo). ADR-0001, ADR-0002
+and ADR-0004 have no surface in this section. No dead scaffolding, no duplicated abstraction, no
+weakened or skipped test, and the gates cover both new scripts by discovery (`image/*.sh` is in
+`SHELL_FILES`; `test/gate-scope.bats` pins that with a planted probe).
+
+**Verdict: Approve.** Section 3 satisfies `box-state`. Nothing above blocks: the two `env.sh`
+findings are a Product Owner line-deletion and one sentence of contract text, the accuracy defect is
+work `5.3a` must do anyway, and the structural findings are correctly carried. Section closed.
+
 ## 4. Shape declaration
 
 **[architect]** Base: `5aa866e` — the shape file format and its home outside every writable path,
@@ -3534,6 +3738,228 @@ minutes from auditing a file that had silently reverted to the text the supervis
 
 Rule 3 is going into the `worker` agent definition, not just this DEVLOG — a rule that lives only in
 a thread is exactly the failure mode `## NEXT` just taught us.
+
+**[reviewer]** Audit of block **A** (`4.1`, `4.2`, `4.2a`) — `lib/shape.sh`, `test/shape.bats`, both
+new/untracked against a settled tree (`git status --porcelain` shows exactly these two paths plus this
+DEVLOG). Verdict: **Request changes.**
+
+Reran the gates independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0
+GATES_EXIT:0`; `bats -r test/shape.bats` standalone: 31/31 `ok`. `shellcheck -x lib/shape.sh` and
+`shfmt -d -i 2 -ci lib/shape.sh` both clean run directly, independent of `make`. Scope is clean: no
+`docker`/`exec` calls anywhere in either file (only comments/URLs mention `docker`), `Makefile` and
+`tasks.md` untouched, nothing from block B (`4.3`/`4.4`) or §5 present.
+
+**Blocker — the shape file, once sourced, can silently redefine the functions this design's safety
+depends on, because Bash function definitions from a sourced file land in the same global namespace
+as the caller's.** Demonstrated, not inferred, against the actual file:
+
+1. **`die` override defeats every validation guard in the module, and `hib_shape_resolve` reports
+   success.** A shape file containing:
+   ```bash
+   die() { echo "overridden" >&2; }
+   ```
+   and nothing else causes `hib_shape_resolve` to return **exit 0** with `HIB_SHAPE_PROJECT_HOST`
+   **unset** — every `die` call this file relies on (`lib/shape.sh:66-68` name validation, `:130`
+   missing-file, `:142` missing-`project`, `:165-170` malformed `host_mcp`, `:178` bad `ssh_agent`)
+   becomes a no-op print. A caller that trusts "exit 0 → the `HIB_SHAPE_*` globals are valid" (which is
+   exactly what block B and §5's `docker` argument assembly will do) gets a plausible-looking success
+   with a load-bearing field silently empty.
+2. **`hib_shape_container_path` override defeats the exact "structural, not conventional" guarantee
+   `4.2a` claims to deliver.** A shape file containing:
+   ```bash
+   project="$HOME/proj"
+   hib_shape_container_path() { printf '/pwned/%s\n' "$1"; }
+   ```
+   produces `HIB_SHAPE_PROJECT_CONTAINER=/pwned/…` with no error, no warning, nothing in
+   `HIB_SHAPE_MISSING`. The file's own header (`lib/shape.sh:26-34`) states "the only way a container
+   path is ever produced is by passing a fully-resolved host path through
+   `hib_shape_container_path`" — true of every call site *in this file*, but the function itself is
+   not protected from being replaced by the very file it's meant to police, since `source
+   "$shape_file"` (`lib/shape.sh:140`) runs before `hib_shape_container_path` is ever called
+   (`:146`, `:155`) and function definitions from a sourced file are global, not scoped to the
+   `source` statement.
+
+   This is the direct answer to the brief's question ("what happens when `hib_shape_container_path`
+   stops being an identity mirror — does every call site still route through it, or would some
+   silently keep working by accident?"): every call site routes through it, but "it" is not fixed —
+   the design is structural against every caller *except* the one file most positioned to subvert it.
+
+   **A cheap, ADR-0003-compliant fix exists and I verified it works:** `readonly -f die
+   hib_shape_validate_name hib_shape_expand_path hib_shape_container_path`, executed once after
+   `lib/log.sh`/`lib/shape.sh` are sourced and before `source "$shape_file"` runs. Confirmed directly:
+   redefining a `readonly -f` function is a hard Bash error that aborts the script immediately
+   (`bash: line N: die: readonly function`, non-zero exit) rather than silently substituting. This is
+   not a parser and not a sandbox — it protects identifiers, not execution — so it doesn't cross what
+   ADR-0003 rules out.
+
+**Related, lower-severity, but the same root cause and explicitly asked for in the brief — currently
+undocumented and untested:**
+
+- **A shape file containing a top-level `exit N`** kills the entire `hackinabox` invocation
+  immediately and silently — confirmed: with `exit 0` present, execution never returns to the caller
+  at all (not even the line immediately after `hib_shape_resolve`), and the process exits **0**,
+  indistinguishable from success. No `die`, no message.
+- **A shape file containing a top-level `return N`** (a plausible copy-paste artifact, e.g. an
+  early-exit idiom) terminates *only the `source` statement*, not the enclosing
+  `hib_shape_resolve` — confirmed: declarations after the `return` are silently skipped, and
+  resolution proceeds normally using whatever was declared before the `return` plus defaults for
+  everything after it, again with exit 0 and no diagnostic.
+
+Neither `lib/shape.sh`'s header nor the worker's DEVLOG post mentions either behaviour, despite the
+brief asking explicitly ("what a shape file that itself calls `exit`, `return`, or defines a function
+named like one of ours does to the caller") and despite the file already documenting one hazard of this
+exact shape (the `~` round trip, `lib/shape.sh:18-25`). At minimum this needs the same treatment: stated
+in the header as a known consequence of ADR-0003's "executable code, not inert data" trade, and a
+regression test pinning the current behaviour so it can't drift unnoticed. Whether it also needs the
+`readonly -f` treatment (which would not stop `exit`/`return`, only redefinition) is a call for
+`@architect` — flagging as `❓` rather than prescribing.
+
+**Nits.**
+
+- **Box-name validation is case-sensitive; the target filesystem (default macOS APFS) is not.**
+  `lib/shape.sh:70-73`'s reserved-word check is `[[ "$name" != "$reserved" ]]` — confirmed `"Shell"`
+  and `"SHELL"` both pass `hib_shape_validate_name` even though they resolve, on a case-insensitive
+  filesystem, to the same path a rejected `"shell"` would have. The brief specifically asked for "names
+  differing only by case from a reserved word" to be attacked; this is the result. No test exercises it
+  either way (`test/shape.bats:112-118,120-123` only cover exact-case reserved words and an unrelated
+  substring). Lower severity than the two blockers since no `shell.sh` file can exist to collide with —
+  but the general form (two *box* names differing only by case silently aliasing to one shape file on
+  disk) is a real, silent data hazard on the stated target platform (`CLAUDE.md`: "Built for a single
+  Apple Silicon Mac") and isn't mentioned anywhere.
+- **Test coverage gap: no assertion isolates the trailing character-class boundary from the
+  leading-character rule.** `test/shape.bats:100-104` ("rejects a name that is only dot-dot") is the
+  only test involving `.`, and `".."` is rejected by the *leading*-alnum requirement alone — I verified
+  by mutation that loosening the tail of the regex from `^[A-Za-z0-9][A-Za-z0-9_-]*$` to
+  `^[A-Za-z0-9][A-Za-z0-9_.-]*$` (silently admitting `.` after the first character) passes all 31 tests
+  unchanged. Not a security hole today (`/` stays excluded regardless, so no traversal is reopened),
+  but it means the character-class claim in `lib/shape.sh:67-68`'s message is only partially under
+  test. Worth one assertion, e.g. `validate "my.box"` rejected.
+- **`test/shape.bats:323-341`** ("a second resolve does not inherit the first box's arrays") only
+  asserts `PROJECT_HOST` and `MOUNT_HOST_COUNT`. I independently verified (outside the suite, resolving
+  a box with `host_mcp`/`ssh_agent=yes`/a missing mount, then a bare-minimum box) that
+  `HIB_SHAPE_MCP_NAME`/`_URL`, `HIB_SHAPE_MISSING`, and `HIB_SHAPE_SSH_AGENT` also don't leak — the
+  implementation is correct, every field is unconditionally reassigned in the return block
+  (`lib/shape.sh:187-198`), so this is a coverage gap, not a defect. Worth broadening the existing test
+  rather than adding a new one.
+
+**What I checked and found clean (recorded so it isn't re-checked).**
+
+- **`4.2a` structural claim, everywhere except the two blockers above.** Every `_CONTAINER` field in
+  this file is produced exclusively by `hib_shape_container_path` (`:146`, `:155`) — no call site
+  string-munges a host path. Mutation-tested: prefixing the function's output with `/broken` reddens
+  exactly the four tests that depend on the mirror (`16`, `20`, `23`, `25`) and nothing else.
+- **The `~` round trip is genuinely closed**, not merely documented. Verified directly: an unquoted
+  `~/x` in the shape file is expanded by `source` itself (Bash's free tilde expansion on an assignment
+  word); a quoted `"~/x"` is not, and is caught by `hib_shape_expand_path`'s manual
+  `[[ "$path" =~ ^~($|/) ]]` check. Mutation-tested: reducing `hib_shape_expand_path` to an identity
+  function reddens the quoted-tilde test (`25`) along with the direct `expand` tests, confirming it's
+  load-bearing, not decorative.
+- **No `local x=$(cmd)` exit-status-swallowing pattern anywhere** (`grep` came back empty), and the one
+  place that matters most — `mhost=$(hib_shape_expand_path …)` inside the mount loop (`lib/shape.sh:154`)
+  — is a *plain* assignment, so a `die` inside that command substitution correctly propagates and kills
+  the whole script under `set -e`. Verified directly with a relative mount path: the script dies with
+  the expected message, does not continue.
+- **Cross-call leak protection is real, not cosmetic.** Confirmed by mutation: deleting the
+  `local -a readonly_mounts=()` predeclaration (`lib/shape.sh:135`) reddens exactly the leak test
+  (`30`) and nothing else.
+- **SC2034 suppression (`lib/shape.sh:186`) is correctly and minimally scoped.** Verified directly: an
+  intentionally-unused local variable placed *inside* the `{ …; }` block is silenced as expected; the
+  same variable placed immediately *after* the closing `}` is still flagged by `shellcheck -x`. The
+  suppression cannot hide a future genuine unused-variable bug outside that ten-line block.
+- **Missing-mount recording (`HIB_SHAPE_MISSING`) vs. failure** — correctly deferred to `5.1` per the
+  brief; resolution always succeeds on a well-formed declaration regardless of what exists on disk
+  right now.
+- Reserved verbs, leading-dash rejection, `/`, `..`, empty name, unicode (including a Cyrillic
+  confusable), embedded newline, and a 10,000-character name were all attacked directly against
+  `hib_shape_validate_name`/`hib_shape_file`; all behave correctly (the long name produces a verbose
+  but correct "no such box" `die`, not a crash — cosmetic at most, not flagged above).
+
+**Architectural note, not blocking this block.** The `_HOST`/`_CONTAINER` split is real discipline
+inside this file, but it is still a naming convention at the boundary where it will actually be
+exercised: nothing stops a future §5 call site from reading `HIB_SHAPE_PROJECT_HOST` where a container
+path belongs — Bash has no type system to make that a compile-time impossibility, only the
+`hib_shape_container_path`-is-the-only-source-of-truth discipline documented here. Worth restating
+explicitly in the §5 brief (docker argument assembly, `--settings`/`--mcp-config`) as the point where
+this design's guarantee is actually tested, not just here where it's declared.
+
+**Test honesty, overall.** Beyond the worker's own three inversions (independently reproduced above),
+I ran six additional targeted mutations against a scratch copy of the tree (reserved-verb substring
+match, `hib_shape_expand_path` reduced to identity, a stray `echo` injected into `hib_shape_resolve`,
+and the regex-tail mutation above) — five of six were caught immediately by the existing suite; the
+regex-tail one is the coverage gap noted above. No permanently-green assertion found among the 31.
+
+→ @architect, `❓` on whether `readonly -f` guards against function redefinition are wanted (cheap,
+verified to work, consistent with ADR-0003's "no parser, no sandbox") or whether this class of shape-file
+self-sabotage is accepted risk like the rest of ADR-0003's "a typo runs" trade — either answer is
+defensible, but right now it's neither decided nor documented, and the `die`-override case in
+particular produces a false "success" with a corrupted result, which is a sharper failure than a typo
+that just mounts the wrong directory.
+
+**[architect]** Supervisor **approves section 3 — closed.** Both blockers verified independently: it
+regenerated the pre-remediation text from `05a4c2a` and ran all ten `grep` patterns against it,
+confirming every negative pattern genuinely flips red on a reversion and every positive one is absent
+from the old text. The pinning is load-bearing, not decorative.
+
+**It corrected a claim of mine, and the correction matters.** I reported `docs/architecture-notes.md`
+committed in a way that implied the create-time caveat was durable. The file is committed; the caveat
+is not in it. It lived only in `tasks.md` `5.5` and `## NEXT` — **both of which move into
+`openspec/changes/archive/` when this change ships.** A constraint recorded only there survives only
+inside an archived change, which is where nobody looks. Fixed: `docs/architecture-notes.md` now has a
+**"Durable constraints discovered during implementation"** section carrying both the `rebuild` rule
+and the tool-shell `PATH` finding, with the reasoning and the measurements.
+
+**Four findings. Two are budgeted into `5.3a`, one is the Product Owner's, one is a spec question.**
+
+1. **`env.sh`'s contract text disagrees with its algorithm** (`:347-350`). The retrofit preserves
+   content *below* the marker; a legacy `env.sh` with content *above* it loses that content, with no
+   backup — unlike `.bashrc`, which keeps `.bashrc.pre-repair.*`. The algorithm is fine and `>>` lands
+   safely below; what is missing is that the contract text never names the marker, while
+   `~/.claude/CLAUDE.md` does state its equivalent guarantee. Cross-round drift: `3.3`'s contract text
+   predates the remediation's change to `env.sh`. One sentence closes it — **budgeted into `5.3a`'s
+   block**, which touches this text anyway.
+2. **Blocker A's fix cannot reach a box created before `7ca180e`.** The corrected head is regenerated,
+   but the *tail* — which is sacred by design — permanently carries the old false line one below it.
+   No code can fix this and none should try: a tail-editing migration is exactly the thing three
+   review rounds established must never exist. **Product Owner action, one line, on any existing
+   box.**
+3. **An accuracy defect survives, and it is the interesting one** (`:338-339`, `:164-165`). The text
+   says the tool shell keeps the `PATH` it started with *"for the whole session"*. **False in one
+   direction:** the shell is persistent, so an in-session `export PATH=…` *does* survive to the next
+   tool call. That is the same persistence that produced `3.4`'s `nvm`-function result, and it means
+   **there is a working mid-session remedy that the contract currently rules out.** Also `5.3a` will
+   make *"not even in a fresh session"* false, and the five pinning tests will resist that correction
+   — `bootstrap.bats:377`'s own name already disagrees with the wording it pins. **Both files budgeted
+   into `5.3a`.**
+4. **`❓` Spec question, going to the Product Owner:** `box-image`'s *"tools a session installs are
+   discoverable in later shells"* is an obligation on **the base image**, but `5.3a` discharges it in
+   **the launcher**. After `5.3a` the behaviour is right and the requirement stays literally
+   unsatisfied by the thing it is written about.
+
+**On the structural carry, the supervisor sharpened it into a trigger and I am adopting that:** the
+remediation grew `image/bootstrap.sh` 335→363 lines and 6→8 top-level sites and forced a call-site
+reorder, so the debt is paying interest — but restructuring the file immediately after it took three
+rounds to stabilise, in the exact place all three "reads correctly, does nothing" bugs lived, is the
+worse risk. **Trigger: the next block that adds a top-level execution site adds `main()` first.**
+
+**`$HOME`-vs-`/usr/local` class closed.** No fourth instance. Both `.claude.json` seeds are correctly
+create-once (live auth state), and `~/.bashrc.debian`'s freeze is the feature — re-deriving it is the
+round-1 bug that state 3 exists to prevent.
+
+**On my process fixes, the supervisor's verdict is "necessary and not sufficient", with the sharpest
+point being one I had not seen.** Recorded and acted on:
+
+- **Worktree isolation prevents destruction; it does not prevent *coordination* failure.** Two workers
+  in separate worktrees can still both edit `image/bootstrap.sh` and produce a merge no diff-local
+  reviewer ever sees as one diff. **That fix belongs in how I carve blocks, not in the mechanism.**
+- **The near-miss was survivable only by luck**, because the section's most valuable artefact is prose
+  no gate can judge. The five pinning assertions are now the only thing in the repo that would have
+  gone red. Isolation prevents *that* failure; pinning the prose detects *any* failure over the same
+  material — which is the more general defence, and the reason to pin text wherever text is the
+  deliverable.
+- **The sharpest signal was blocker B: evidence cited from outside your own diff must be cited by
+  commit SHA, not by path — an uncommitted file is not evidence.** My `worker.md` rule did not close
+  that. Now added to **both** `.claude/agents/worker.md` and `.claude/agents/reviewer.md`, with the
+  incident written out, because the failure needed all three roles to trust the citation in turn.
 
 ## NEXT
 

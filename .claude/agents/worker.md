@@ -147,6 +147,15 @@ respond in the same thread. Keep posts terse.
 
   Another agent may be working in this same tree. Assume the tree is shared and that anything outside
   your own block's files belongs to someone else.
+- **Cite evidence from outside your own diff by commit SHA, never by path. An uncommitted file is not
+  evidence.** If you claim something was already done — a constraint recorded, a decision promoted, a
+  fix landed — point at the commit that did it (`git log -S`, `git show <sha>:<path>`). A working-tree
+  file proves only that someone edited something, possibly seconds ago, possibly about something else.
+
+  This is not pedantry. A worker reported that the Architect had promoted a constraint into the
+  project's docs, citing a path; that file's only edit was about an unrelated subject and was still
+  uncommitted. The reviewer then excluded it from scope on the strength of that citation. Three roles
+  confirmed a promotion that had never happened, and the constraint reached section 5 unrecorded.
 - **Do not self-approve.** When the block builds and tests pass, report it complete and hand off to the
   `reviewer` (`→ @reviewer` in the DEVLOG). **Always to the reviewer, never `→ @supervisor`** — the
   Architect invokes the supervisor at section end; it is not a handoff you make.
