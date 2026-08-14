@@ -67,6 +67,11 @@
 - [ ] 5.2 Implement create-if-absent and start-if-stopped for a box's long-lived container
 - [ ] 5.3 Implement the session launch: `exec docker exec -it <box> claude` with permission checks
       disabled, as the non-root user, with `--settings`, `--mcp-config` and `--strict-mcp-config`
+- [ ] 5.3a Resolve the box's real shell `PATH` at launch and pass it into the session's process
+      environment. Claude Code's Bash tool does not read `.bashrc` — its `PATH` is the container
+      process environment verbatim — so `BASH_ENV` alone leaves a session unable to run the tools it
+      installed. **Added 2026-08-13 (Product Owner)** after `3.4` verification found a fresh session
+      could not resolve `node` from an `nvm` install that `docker exec bash -c` resolved fine
 - [ ] 5.4 Implement `hackinabox shell <box>` opening an interactive shell in the running box
 - [ ] 5.5 Implement `hackinabox stop`, `rebuild`, and a separately named destructive `reset`
 - [ ] 5.6 Implement listing boxes, reporting each box's state and image age

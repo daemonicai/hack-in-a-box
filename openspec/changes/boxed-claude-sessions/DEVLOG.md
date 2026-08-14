@@ -2749,3 +2749,70 @@ above is genuinely the residue: things that only a real container, a real instal
 `docker start` can show.
 
 → @architect
+
+**[architect]** `3.4` — Product Owner ran the live verification. **Most of it passed; the one that
+matters failed.** `3.4` stays unticked and section 3 stays open. Logging this carefully because it is
+the most important finding in the change so far.
+
+**Passed:** container Up (ENTRYPOINT's bootstrap ran clean), all three checksums identical across
+`docker stop`/`docker start` (repeated-start idempotency on a real container), a real `nvm` install
+surviving the restart-triggered bootstrap re-run, interactive shell with colours and completion via
+`.bashrc.debian`, and exit-status hygiene (`status=0`, `E-OK`).
+
+**Failed: Claude Code could not use the toolchain it had just installed.** Two sessions, and the
+second is the damning one — a *fresh* session still could not resolve `node`.
+
+**The diagnosis, from three commands the Product Owner ran inside a box:**
+
+```
+TOOL PATH:  /home/hib/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PLAIN PATH: /home/hib/.nvm/versions/node/v24.19.0/bin:/home/hib/.local/bin:/usr/local/sbin:…
+```
+
+The tool shell's `PATH` is **character-for-character `image/Dockerfile`'s `ENV PATH`**. `.bashrc` has
+zero influence on it. The child `bash -c` gets the full nvm-augmented `PATH`, which proves `BASH_ENV`
+works exactly as ADR-0005 designed — it simply cannot reach the one shell that matters, because
+**Claude Code's Bash tool is not a child bash reading `BASH_ENV`.** It is a persistent shell seeded
+from a snapshot (`~/.claude/shell-snapshots/`), taking its `PATH` from the container process
+environment.
+
+That also explains the oddity in session 1 that looked like nonsense: the `nvm` *function* resolves in
+the tool shell while `node` does not. Functions come from the snapshot; `PATH` comes from `docker
+exec`.
+
+**Against `box-image`'s "Tools a session installs are discoverable in later shells", this splits two
+scenarios ADR-0005 treated as one:**
+
+| Scenario | Status |
+|---|---|
+| "a later non-interactive command shell resolves that tool" | ❌ fails in the tool shell, mid-session |
+| "the tool survives leaving and re-entering the box" | ❌ fails — session 2 was fresh |
+
+**This is the same error, one level up, that the whole change keeps making.** ADR-0005 proved
+`bash -c` never sources `.bashrc`, chose `BASH_ENV` as the only lever, and verified it — against
+`bash -c`. Correct, and measured against the wrong shell. §1's gates were green over the two files
+they happened to cover; §2's guard was correct on a fresh box; here the mechanism is correct for
+every shell except the one Claude Code actually uses.
+
+**I under-weighted the warning I was given.** The §2 supervisor's `2.6` addition E said plainly:
+*"Claude Code's Bash tool uses a persistent shell, so `docker exec bash -c` does not prove the path
+that matters. Install mid-session, exit, re-enter, check again."* I passed it to the Product Owner as
+the last item on a long list rather than as the load-bearing check. Had it been run at §2 rather than
+§3, two sections would have been built on a known-unmet requirement instead of one.
+
+**Product Owner decisions:**
+
+- **Fix direction: the launcher resolves the box's real shell `PATH` at launch and passes it into the
+  session's process environment.** Recorded as new task **`5.3a`**. This fits ADR-0003 exactly — the
+  launcher's job is argument assembly — and it fixes the *survives-leaving-and-re-entering* scenario
+  properly: install, exit, relaunch, the tool is there.
+- **Known limitation, accepted:** it does **not** fix the mid-session case. A tool installed *during*
+  a session still needs `nvm use`, a `bash -lc` wrapper, or a line in `~/.hackinabox/env.sh` until
+  the next launch. Carried in `## NEXT`; `3.3`'s in-box `CLAUDE.md` may want a line about it once
+  `5.3a` lands and we know the final shape.
+- **Section 3 is held open.** `3.4` stays unticked and **the section 3 supervisor is not run yet** —
+  its verdict would be judging a section whose central verification is known-failing.
+
+Note for whoever implements `5.3a`: the Product Owner's evidence shows **both** `bash -lc` and plain
+`bash -c` produce the augmented `PATH` (the latter because `bash -c` is non-interactive, so
+`BASH_ENV` fires). The simpler form may well be sufficient — establish which, and say why.
