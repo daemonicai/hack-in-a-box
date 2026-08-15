@@ -6830,19 +6830,42 @@ box*, which is blocked on `5.4`'s `shell` in block C.
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
 below this block, that is the bug that caused §3's blocker B — fix it immediately.**
 
-**State:** §1–§4 **closed**, each with a supervisor `Approve`. **§5 is open** (base `5fc6569`).
-`5.0` (spike) complete; **block A** `5.1`/`5.2` committed `782ce58`; **block B** `5.3`/`5.3a`
-committed `ca5eed5`; **remediation** (config directory mount, near-miss #9) reviewed and awaiting
-commit. **Block C** (`5.4`–`5.6`) is briefed in this DEVLOG but **not started** — the Product Owner
-stopped it to verify A+B in anger first, which is what found near-miss #9. **25/44 ticked.**
+**State (2026-08-15, end of session):** §1–§4 **closed**, each with a supervisor `Approve`. **§5 is
+open** (base `5fc6569`) and has **not** had its supervisor review — it is not due until block C lands.
+**27/44 ticked**, working tree clean, branch `change/boxed-claude-sessions`.
 
-**Verification standing:** `4.5` **passes** (run twice — once against the file-mount build, again
-after the directory-mount fix, since it asserts on exactly that mount). `3.4`'s negative control
-passes and reproduces the 2026-08-13 failure; its final leg was blocked by near-miss #9 and needs
-re-running. `5.7` is unrun, and its "two terminals share one box" clause is blocked on block C's
-`shell`. `9.3` is decided (`shell` starts a stopped box, never creates one) and ticks with block C.
-Driver scripts live outside the repo at `~/hib-spike/` — `spike.sh` (5.0) and `verify.sh` (3.4, 4.5,
-5.7); they are deliberately not in the tree, since every `*.sh` in it is gated.
+| | |
+|---|---|
+| `5.0` spike | `385c3a0` |
+| block A `5.1`/`5.2` | `782ce58` |
+| block B `5.3`/`5.3a` | `ca5eed5` |
+| remediation (config directory mount, near-miss #9) | `116cabe` |
+| supervisor remit — now audits the Architect's briefs | `a59d72f` |
+| Product Owner verification of `3.4`, `4.5` | `6497f5f` |
+
+**THE RESUME POINT IS BLOCK C** (`5.4` `shell`, `5.5` `stop`/`rebuild`/`reset`, `5.6` `list`). Its
+brief is already written in this DEVLOG, above, and carries the Product Owner's `9.3` decision. It was
+briefed and then **stopped before writing any code** — deliberately, so A+B could be verified against
+a real box first, which is what found near-miss #9. Re-brief it as written; nothing about it is stale.
+
+**Then, in order:** `5.7`'s two remaining legs → §5 supervisor review → §6.
+
+**Verification standing.** `3.4` and `4.5` **pass and are ticked** (`6497f5f` records exactly what each
+covers, including where `3.4`'s evidence is stronger in persistence and weaker in literalness than its
+text). `5.7` is **partially** verified and annotated in `tasks.md`: later-run attach (3s) and
+exit-code propagation confirmed; **outstanding** are first-run create-and-attach (`verify.sh first`)
+and *two terminals share one box*, the latter blocked on `5.4`. `9.3` is decided (`shell` starts a
+stopped box, never creates one) and **ticks with block C** — it is not ticked yet.
+
+**Driver scripts live outside the repo at `~/hib-spike/`** — `spike.sh` (`5.0`) and `verify.sh`
+(`3.4`, `4.5`, `5.7`), both Product-Owner-run. Deliberately not in the tree, since every `*.sh` in it
+is gated. A verification box `hackinabox-spike50` and its volume are live, cloned from the `5.0` spike
+box so no re-login is needed; `~/.hackinabox/boxes/spike50.sh` is its shape.
+
+**Standing environment constraint:** subagents run sandboxed and **cannot reach the Docker socket**.
+Any measurement needing a real container must be made by the Architect (main thread) or the Product
+Owner, never delegated — and the stubbed test suite cannot, by construction, catch anything involving
+inodes, TTYs or timing. That is how near-miss #9 survived two reviews and a green suite.
 
 **The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
 downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
