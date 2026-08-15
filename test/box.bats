@@ -233,14 +233,27 @@ hib_box_ensure_image "myproj"' DOCKER_STUB_BUILD_EXIT=1
 
 # --- hib_box_create: docker run argument assembly ----------------------------
 
-@test "create mounts the \$HOME volume, the project (read-write), and the generated config (read-only)" {
+# The generated config is mounted as ONE read-only DIRECTORY at
+# /run/hackinabox, not as two individual file mounts. This pins that
+# decision, not the underlying behaviour it exists for: docker is stubbed
+# here (as everywhere in this suite), and a stub has no inodes, so this
+# test cannot reproduce -- and does not claim to reproduce -- the actual
+# race a single-file bind mount loses to hib_config_write's mktemp+mv
+# rename (docs/near-misses.md #9, "A single-FILE bind mount does not
+# survive `mktemp`+`mv`" in docs/architecture-notes.md). That race was
+# only ever observed against a real box. What this test guards is that
+# nobody "simplifies" hib_box_create back to per-file mounts, which is
+# exactly the regression that shipped once already.
+@test "create mounts the \$HOME volume, the project (read-write), and the generated config directory (read-only)" {
   mark_image "hackinabox-base:latest"
   write_shape "myproj" 'project="$HOME/proj"'
   run_box_script 'hib_config_generate "myproj"
 hib_shape_resolve "myproj"
 hib_box_create "myproj"'
   [ "$status" -eq 0 ]
-  log_has "run -d --name hackinabox-myproj -v hackinabox-myproj-home:/home/hib -v $scratch_home/proj:$scratch_home/proj -v $scratch_home/.hackinabox/run/myproj/settings.json:/run/hackinabox/settings.json:ro -v $scratch_home/.hackinabox/run/myproj/mcp.json:/run/hackinabox/mcp.json:ro hackinabox-base:latest"
+  log_has "run -d --name hackinabox-myproj -v hackinabox-myproj-home:/home/hib -v $scratch_home/proj:$scratch_home/proj -v $scratch_home/.hackinabox/run/myproj:/run/hackinabox:ro hackinabox-base:latest"
+  ! log_has "settings.json:/run/hackinabox/settings.json"
+  ! log_has "mcp.json:/run/hackinabox/mcp.json"
 }
 
 @test "create mounts every declared readonly_mounts entry, read-only, at its own host path" {

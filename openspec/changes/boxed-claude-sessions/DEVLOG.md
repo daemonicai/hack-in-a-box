@@ -6541,17 +6541,267 @@ VALIDATE_EXIT:0 GATES_EXIT:0`, still 182 bats tests, all green.
 
 → @architect
 
+**[architect]** Block C brief — **`5.4` `shell`, `5.5` `stop`/`rebuild`/`reset`, `5.6` `list`.** The
+remaining verbs. Blocks A and B are committed (`782ce58`, `ca5eed5`); consume what they built rather
+than re-deriving it.
+
+**Tasks**: `5.4`, `5.5`, `5.6`. This block also closes **`9.3`** (decided below) — I will tick that
+one; do not touch `tasks.md`. **`5.7` is the Product Owner's** and stays unticked.
+
+**Spec requirements**
+
+- `session-launcher` *An interactive shell can be opened in a running box* — "an interactive shell
+  opens in the same container **AND it resolves the same tools and environment the session sees**."
+  That second clause is the load-bearing one and it is now testable, because `5.3a` established what
+  the session resolves.
+- `session-launcher` *Box lifecycle is explicit* — rebuilding recreates the container from the
+  project's image definition **and the box's persisted state survives**; destroying persisted state
+  "SHALL only happen through an explicit, separately named command".
+- `box-state` *Session state survives restart and rebuild* — after a stop/start **and** after a
+  container destroy-and-recreate, "conversation history, session state and package caches are
+  intact". Also *State is not shared between boxes*.
+
+**Binding decisions**
+
+- **`9.3` is decided (Product Owner, 2026-08-15): `shell` starts a stopped box but NEVER creates
+  one.** If the box's container does not exist, refuse with a message naming the box and pointing at
+  `hackinabox <box>`. Rationale, so nobody re-opens it: asking for a shell must not trigger a
+  multi-minute image build as a side effect, while a box that merely happens to be stopped should not
+  cost a second command. So `shell` shares the *start* path, not the *create* path.
+- **`shell` uses plain interactive `bash` — NOT `bash -l`, and not `bash -lc`.** `docs/architecture-notes.md`
+  proposed `-l` and I have corrected it there. `5.3a` measured why: the login path makes
+  `/etc/profile` **reset** `PATH` for a non-root user rather than augment it, dropping
+  `/usr/local/sbin`, `/usr/sbin`, `/sbin` and duplicating entries. Using `-l` would make the human's
+  tab resolve a **different** `PATH` from the session's — defeating the exact spec clause `5.4`
+  exists to satisfy. Interactive `bash` reads `.bashrc` and matches. **Write a source-pin test for
+  this**, the way block B pinned `bash -c` over `bash -lc`; it is the same hazard in a second place,
+  and the next person to "tidy" it will reach for `-l` because that is what the shell idiom looks
+  like.
+- **`rebuild` is `docker rm` + the create path, never `docker restart`.** Image layers, `ENTRYPOINT`
+  and `ENV` all freeze into a container at `docker create`. It must also **rebuild the image** — that
+  is the whole point of ADR-0004's "an agent proposes a tool change by editing the Dockerfile and the
+  human applies it by rebuilding", and `5.2` deliberately only built the create-time path. Reuse
+  block A's create path; do not fork a second one. **It must not remove the `$HOME` volume** — that
+  is what makes `box-state`'s "persisted state survives a rebuild" true.
+- **`reset` destroys the `$HOME` volume, and only that.** It must remove the container first (a
+  volume in use cannot be removed). **It must never touch the project directory** — that is the
+  Product Owner's actual repository, mounted, not owned by us. Deleting it would be unrecoverable and
+  is the single worst thing this codebase could do.
+- **`reset` asks for confirmation before destroying**, printing what will be destroyed (box name,
+  volume name) first. Pre-justified against §4's "no speculative defences" so it is not re-litigated:
+  the caller exists today, the loss is irreversible and includes credentials and conversation
+  history, and the mechanism exports no constraint onto any future caller. **Do not add a `--yes`
+  bypass** — no caller needs one yet, and that *would* be speculative.
+- **Preflight selectively.** Only the Docker-reachable check is universal. Do **not** run the mount
+  or SSH-agent checks for `stop`/`rebuild`/`reset`/`list` — a box you are stopping does not care
+  whether a declared mount is present, and failing there would be wrong.
+- **`list` takes no box argument.** Known boxes are the shape files in `~/.hackinabox/boxes/*.sh`.
+  Report each box's container state and image age. It must not fail on a box that has a shape file
+  but no container yet — that is a normal state, not an error, and it is what `list` is *for*.
+- **Every verb validates its box name** through `hib_shape_validate_name` (§4). Do not re-implement.
+- **`lib/log.sh`'s `not_implemented` reaches zero callers when this block lands.** `## NEXT` has been
+  carrying it as a known death date. Remove it and its tests in this block, rather than leaving dead
+  code behind the section that killed it.
+- **Where the code goes**: the lifecycle verbs extend `lib/box.sh`; `shell` goes in `lib/session.sh`
+  with the same argv-array-then-`exec` split block B used, for the same reason — `exec` is
+  untestable in-process, and `shell` is an attach, not a lifecycle operation.
+- **Near-miss #8** at every `$(...)` around `docker`. `list` is the densest concentration of docker
+  queries in the codebase so far; a swallowed failure there means a listing that quietly reports a
+  box as absent or stopped when it is neither.
+
+**Force every guard.** `shell` refusing on a missing box; `rebuild` preserving the volume; `reset`
+removing the volume and *not* the project; the `bash` source-pin. Break each and watch it redden.
+Blocks A and B both had findings where a test passed while pinned to the wrong thing.
+
+**Tests.** Stub `docker`; no live daemon. New files are discovered by `SHELL_FILES` and `bats -r
+test/`, so **no Makefile change** — stop and report if you think otherwise.
+
+**Done-gates.** All five, exit lines read and quoted. Post `**[worker]**` progress under `## 5.`
+against block C, then `→ @reviewer`.
+
+**[architect]** **Correction — my `5.0` bonus finding was wrong, and it shipped as an instruction.**
+Found by the Product Owner running `verify.sh path` against a real box for `3.4`: the launcher failed
+with `Error: Settings file not found: /run/hackinabox/settings.json (deleted)`.
+
+`hackinabox <box>` calls `hib_box_ensure_running`, which regenerates the config through
+`hib_config_write` (`mktemp` + `mv`, so a new inode), and then attaches immediately. A **single-file**
+bind mount does not reliably survive that rename: the container's entry becomes a dangling
+`-????????? ?` and every open returns `ENOENT` until VirtioFS re-resolves. The session opens the file
+inside that window and Claude Code refuses to start.
+
+Repeated eight times, regenerate-then-immediately-read:
+
+| Mount shape | Failures |
+|---|---|
+| two single-file bind mounts (**what is committed**) | **4 / 8** |
+| one read-only **directory** mount at `/run/hackinabox` | **0 / 8** |
+
+**What I got wrong.** During `5.0` I ran that experiment **once**, saw fresh content, and concluded
+"OrbStack's VirtioFS resolves by path, so the files may be mounted individually". That single reading
+had simply landed after the window closed. It became a durable constraint in
+`docs/architecture-notes.md`, a finding in this DEVLOG, and — worst — an explicit prohibition in
+block A's brief: *"do not 'improve' this to a directory mount."* So the block was steered away from
+the correct design by an instruction that sounded like evidence, and neither reviewer could catch it:
+they audit the diff against the brief, and the brief was the defect. Every test stubs `docker`, and no
+stub has inodes.
+
+Recorded as **near-miss #9**, and `CLAUDE.md`'s rule has been amended: forcing a failure once is
+necessary and not always sufficient — for an intermittent property, repeat until you have a *number*,
+and treat a recorded measurement as more dangerous than wrong code, because code gets reviewed while
+a measurement gets cited. `docs/architecture-notes.md` now carries the corrected constraint.
+
+**[architect]** Remediation block brief — **fix the config mount.** No new `N.M` numbers and nothing
+to tick; §5's boxes for the affected tasks are already ticked and the defect is mine, not a missed
+requirement. Blocks A and B are committed (`782ce58`, `ca5eed5`).
+
+- **Mount the generated config directory read-only at `/run/hackinabox`**, in place of the two
+  single-file mounts, in `lib/box.sh`. The host side is `hib_config_dir BOX` — which
+  `lib/config.sh:35-41` already describes as "named to mirror the fixed container mount point".
+- **Add a `hib_config_container_dir` accessor** to `lib/config.sh` returning `/run/hackinabox`, and
+  compose the two existing container-path accessors from it, so ADR-0004's constant lives in one
+  place rather than three. The two file paths Claude Code is given **do not change** — only how they
+  get there.
+- **Do NOT make `hib_config_write` write in place.** That would fix the mount by losing the atomic
+  rename, which exists so a concurrent reader never sees a half-written file. Directory mount keeps
+  both properties. This is the trade to preserve, not to reverse.
+- **Correct `lib/config.sh`'s header**, which states "only the two files inside it are ever
+  individually bind-mounted into a box, and only read-only". That is now false in its first half.
+  Note in the same comment that the directory's stray `.tmp.*` files (the sweep `4.4` deliberately
+  removed) therefore become visible inside the box, read-only — harmless, our own content, already
+  derivable from the two files, but it should be a recorded consequence rather than a surprise.
+- **Tests.** Pin the directory mount the way block B pinned `bash -c`. **State plainly in the test
+  file that the suite cannot reproduce the underlying race** — `docker` is stubbed and a stub has no
+  inodes — so the test pins the *decision*, not the behaviour, and nobody later reads a green suite
+  as proof the race is covered. That sentence is the point of the test as much as the assertion is.
+- Force it: break the mount shape and watch the pin redden.
+
+`4.5` was verified green against the file-mount build and I will re-run it after this lands, since it
+asserts on exactly the mount that is changing.
+
+**[worker]** Remediation landed. `lib/box.sh`'s `hib_box_create` now mounts `hib_config_dir BOX`
+read-only at `/run/hackinabox` (one `-v`), replacing the two single-file mounts. `lib/config.sh` gets
+`hib_config_container_dir` returning the `/run/hackinabox` literal; `hib_config_settings_container_path`
+and `hib_config_mcp_container_path` now compose from it instead of each repeating the string — the two
+paths Claude Code is given (`--settings`, `--mcp-config`) are byte-identical to before, only how
+`hib_box_create` reaches them changed. `hib_config_write`'s atomic `mktemp`+`mv` is untouched.
+
+Corrected `lib/config.sh`'s header: the "only the two files inside it are ever individually
+bind-mounted" claim is now false and rewritten to describe the directory mount, with the stray
+`.tmp.*`-visibility consequence recorded explicitly (read-only, harmless, our own content — but no
+longer a surprise for the next reader). `lib/box.sh`'s `hib_box_create` docstring now says outright not
+to "simplify" this back to per-file mounts, citing near-miss #9.
+
+Tests: `test/config.bats` gets a direct pin for `hib_config_container_dir` plus the two composed
+accessors; `test/box.bats`'s `hib_box_create` mount test now pins the single directory `-v` and asserts
+neither individual file path appears in the `docker run` line. Its comment states plainly that `docker`
+is stubbed, a stub has no inodes, and the test therefore pins the *decision* (mount the directory) not
+the *behaviour* (the race itself), which only a real box ever demonstrated.
+
+Forced it before restoring: reverted `hib_box_create` to the two-file-mount shape, ran
+`bats test/box.bats -f "generated config directory"` alone, watched it fail on the missing directory
+`-v` (`not ok 1 ... failed`), then restored the fix and confirmed the file diffed clean against the
+committed-then-edited version. No test-suite edit was needed to make it redden — the existing pin was
+enough once it named the directory shape.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. `4.5`
+(`test/hackinabox.bats`) re-run green in the same `make gates` pass — it only substring-matches
+`"run -d --name hackinabox-mybox"`, so the mount-shape change didn't touch it.
+
+No `N.M` boxes ticked (all already ticked; this is a defect fix, not a missed requirement). Files
+touched: `lib/config.sh`, `lib/box.sh`, `test/config.bats`, `test/box.bats`.
+
+→ @reviewer
+
+**[reviewer]** Remediation review — the config-mount fix, `782ce58..HEAD` scope narrowed to the four
+named files plus `CLAUDE.md`/`docs/*`.
+
+**Verdict: Approve, with one finding that must be fixed before this is done** — see the last item
+below. It is exactly the failure mode this remediation exists to close, and it is currently still
+live.
+
+Ran `make gates` on the real tree: `183 tests, GATES_EXIT:0` (182 → 183, the one new
+`hib_config_container_dir` pin).
+
+1. **Mount change, correct and complete.** `lib/box.sh:176-186` — `hib_box_create` now issues one
+   `-v "$config_host:$config_container:ro"` from `hib_config_dir`/`hib_config_container_dir`; `grep
+   -n "settings_container\|mcp_container\|hib_config_settings_path\|hib_config_mcp_path"
+   lib/box.sh` returns nothing — no leftover single-file mount code anywhere in the file. The two
+   paths hib_session_argv still passes to `--settings`/`--mcp-config` are unchanged: I traced
+   `hib_config_settings_container_path`/`hib_config_mcp_container_path` (`lib/config.sh:156-166`) and
+   they compose to the byte-identical strings they returned before (`/run/hackinabox/settings.json`,
+   `/run/hackinabox/mcp.json`) — only the mount mechanism changed, not what Claude Code is told.
+2. **`hib_config_write` untouched.** `lib/config.sh:187-208` — still `mktemp` into the same
+   directory, `printf` into the temp file, `mv -f --` to the real name. Atomic rename intact; no
+   in-place-write regression.
+3. **`hib_config_container_dir` owns the literal.** `grep -rn '/run/hackinabox' lib/` returns seven
+   hits; six are comments (including the two illustrative lines in the header docstring) and exactly
+   one is executable code — `lib/config.sh:158`, inside `hib_config_container_dir` itself. Both file
+   accessors compose from it (`:161-166`) rather than repeating the string. One place, confirmed by
+   grep, not by argument.
+4. **Test comment tells the truth.** `test/box.bats:236-247`'s comment states plainly: "docker is
+   stubbed here (as everywhere in this suite), and a stub has no inodes, so this test cannot
+   reproduce — and does not claim to reproduce — the actual race... That race was only ever observed
+   against a real box." Accurate, and it says the harder thing (what the suite *can't* prove) rather
+   than only what it can. The assertion itself is also stricter than asked: alongside the positive
+   directory-mount match it asserts the absence of both old single-file mount substrings
+   (`test/box.bats:258-259`), catching a partial reversion too.
+5. **`lib/config.sh`'s header, corrected accurately.** `:39-53` — the false "only the two files
+   inside it are ever individually bind-mounted" claim is replaced with the directory-mount
+   description, cites near-miss #9 and the architecture-notes entry by name, and records the stray
+   `.tmp.*`-visibility consequence explicitly as "harmless — it is this project's own content,
+   already fully derivable from the two real files." Matches the brief's ask exactly, doesn't
+   overclaim.
+6. **Forced the new pin myself**, in a scratch copy, two ways: (a) reverted `hib_box_create` to the
+   exact two-single-file-mount shape that shipped the defect — `test/box.bats`'s directory-mount test
+   reddened on the missing `-v ...:/run/hackinabox:ro` line, then passed clean once restored; (b)
+   changed `hib_config_container_dir`'s literal to a wrong path — all three of `test/config.bats`'s
+   container-path tests reddened (the direct pin *and* both composed accessors), confirming the
+   "one place" property is load-bearing, not just true by inspection.
+
+**Docs — checked each against what was actually measured, not against plausibility.**
+`docs/near-misses.md` entry 9 and `docs/architecture-notes.md`'s corrected section both hedge
+correctly ("does not *reliably* survive", "4/8", "0/8") rather than overclaiming either direction;
+`CLAUDE.md`'s two added citations ("once by the Product Owner asking a question", "once... running
+the tool for real") match entries 7 and 9's own `Found by:` lines verbatim. No misstatement found in
+any of the three.
+
+**The one open finding.** `openspec/changes/boxed-claude-sessions/DEVLOG.md:6746` — the pinned
+`## NEXT` section's "Binding constraints for the §5 brief" still reads: *"Mount the two generated
+files individually, as ADR-0004 says — do not 'fix' it to a directory mount... OrbStack's VirtioFS
+share resolves by path."* That is the exact false claim this remediation exists to retract, still
+sitting in the one document whose job is to carry forward what's currently true. `## NEXT` is
+supposed to be rewritten each time, never left stale (`CLAUDE.md`'s DEVLOG convention) — this line
+predates the correction and nothing since has touched it. It's inert now (§5's blocks are past the
+point where a brief would cite it), but leaving a corrected-and-retracted measurement sitting in the
+project's own "here's what's currently true" section is precisely the propagation risk entry 9 is
+about — worth removing rather than than trusting nobody skims that far down.
+
+*(Aside, not a finding: the worker's `4.5` note above — "`4.5` (`test/hackinabox.bats`) re-run green
+in the same `make gates` pass" — conflates task `4.5`, a human real-box verification, with an
+unrelated automated substring-matching test that happens to also touch box creation. Doesn't matter
+here because you separately verified the real `4.5` against a live box (0/12, 0/6, stated above), but
+naming an automated test as if it discharges a human-verification task is the same shape of
+citation-without-checking this whole remediation is about — flagging so it doesn't read as settled
+next time someone searches the DEVLOG for "4.5".)*
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
 below this block, that is the bug that caused §3's blocker B — fix it immediately.**
 
-**State:** §1, §2, §3 and §4 all **closed** — each with a supervisor `Approve`; §2 additionally with
-live Product Owner verification, §3 waved on by the Product Owner with `3.4` blocked on `5.3a`. **§5
-is open** (base `5fc6569`) and **`5.0`, the Product Owner's spike, is complete** — all three
-questions answered, written up in ADR-0004 and `docs/architecture-notes.md`. No block has been
-briefed yet. `3.4` and `4.5` remain blocked on §5. **21/44 ticked** — 44, not 43: `5.0` was added
-when §4 closed.
+**State:** §1–§4 **closed**, each with a supervisor `Approve`. **§5 is open** (base `5fc6569`).
+`5.0` (spike) complete; **block A** `5.1`/`5.2` committed `782ce58`; **block B** `5.3`/`5.3a`
+committed `ca5eed5`; **remediation** (config directory mount, near-miss #9) reviewed and awaiting
+commit. **Block C** (`5.4`–`5.6`) is briefed in this DEVLOG but **not started** — the Product Owner
+stopped it to verify A+B in anger first, which is what found near-miss #9. **25/44 ticked.**
+
+**Verification standing:** `4.5` **passes** (run twice — once against the file-mount build, again
+after the directory-mount fix, since it asserts on exactly that mount). `3.4`'s negative control
+passes and reproduces the 2026-08-13 failure; its final leg was blocked by near-miss #9 and needs
+re-running. `5.7` is unrun, and its "two terminals share one box" clause is blocked on block C's
+`shell`. `9.3` is decided (`shell` starts a stopped box, never creates one) and ticks with block C.
+Driver scripts live outside the repo at `~/hib-spike/` — `spike.sh` (5.0) and `verify.sh` (3.4, 4.5,
+5.7); they are deliberately not in the tree, since every `*.sh` in it is gated.
 
 **The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
 downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
@@ -6572,9 +6822,13 @@ annotate it in `tasks.md` rather than skipping it silently.
   registered in its own `$HOME` via `claude mcp add --scope user`** — the host-side fixture logged
   nothing at all, so it was never contacted. `7.2` stays *verification*, not addition, and
   `lib/config.sh`'s MCP-less default needs no change.
-- **Mount the two generated files individually, as ADR-0004 says — do not "fix" it to a directory
-  mount.** OrbStack's VirtioFS share resolves by path, so `hib_config_write`'s mktemp+`mv` reaches an
-  already-running box. Platform-specific; a Linux inode bind mount would not.
+- **Mount the generated config DIRECTORY read-only at `/run/hackinabox`. Never the two files
+  individually.** A single-file bind mount does not reliably survive `hib_config_write`'s
+  `mktemp`+`mv`: measured **4/8 broken** against **0/8** for the directory mount, and the launcher
+  failed for the Product Owner with `Settings file not found: … (deleted)`. **This bullet previously
+  said the exact opposite**, on the strength of one lucky reading during `5.0`; that claim is
+  retracted and is near-miss #9. Keep `hib_config_write`'s atomic rename — the directory mount fixes
+  the mount *and* keeps it; an in-place write would trade this bug for a half-written file.
 - **Every box costs one interactive login and one onboarding pass, and `5.2` must not treat that as a
   fault.** Onboarding state lives in `~/.claude/.claude.json`, not `settings.json`, so it cannot be
   pre-seeded; credentials cannot be cloned from another box (they stop refreshing). `8.3` should say

@@ -26,6 +26,9 @@ setup() {
   mcp_path_script="$load_libs"'
     hib_config_mcp_path "$2"'
 
+  container_dir_script="$load_libs"'
+    hib_config_container_dir'
+
   settings_container_path_script="$load_libs"'
     hib_config_settings_container_path'
 
@@ -64,6 +67,7 @@ write_shape() {
 config_dir() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $dir_script" _ "$repo_root" "$1"; }
 settings_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $settings_path_script" _ "$repo_root" "$1"; }
 mcp_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_path_script" _ "$repo_root" "$1"; }
+container_dir() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $container_dir_script" _ "$repo_root"; }
 settings_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $settings_container_path_script" _ "$repo_root"; }
 mcp_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_container_path_script" _ "$repo_root"; }
 mcp_json() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_json_script" _ "$repo_root" "$1" "$2"; }
@@ -98,22 +102,30 @@ generate_without_jq() {
   [ "$output" = "$scratch_home/.hackinabox/run/mybox/mcp.json" ]
 }
 
-# --- container paths: ADR-0004's two fixed literals, owned in code ---------
+# --- container paths: ADR-0004's fixed literals, owned in code -------------
 #
 # grep -rn '/run/hackinabox' used to return three hits, all of them
 # comments -- nothing in executable code produced either path, so section
 # 5 had no way to build its mount arguments except by writing the literal
 # lib/shape.sh's invariant forbids. These pin the literals directly, and
 # that they do NOT vary with the box (unlike every host-path accessor
-# above).
+# above). hib_config_container_dir is the ONE place the mount point itself
+# is written; the two file accessors compose from it rather than repeating
+# it (remediation, section 5 — see docs/near-misses.md #9).
 
-@test "hib_config_settings_container_path is the ADR-0004 constant" {
+@test "hib_config_container_dir is the ADR-0004 mount point constant" {
+  container_dir
+  [ "$status" -eq 0 ]
+  [ "$output" = "/run/hackinabox" ]
+}
+
+@test "hib_config_settings_container_path is <container_dir>/settings.json" {
   settings_container_path
   [ "$status" -eq 0 ]
   [ "$output" = "/run/hackinabox/settings.json" ]
 }
 
-@test "hib_config_mcp_container_path is the ADR-0004 constant" {
+@test "hib_config_mcp_container_path is <container_dir>/mcp.json" {
   mcp_container_path
   [ "$status" -eq 0 ]
   [ "$output" = "/run/hackinabox/mcp.json" ]

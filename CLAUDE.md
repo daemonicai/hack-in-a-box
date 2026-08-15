@@ -99,10 +99,17 @@ Neither hook constrains you. You commit, you tick, you spawn the agents.
 **A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
 failure and watch it fire, or you have not checked it — you have only read it.
 
-This is not a general maxim; it is this project's most expensive recurring defect. Eight instances so
+This is not a general maxim; it is this project's most expensive recurring defect. Nine instances so
 far, **three of them fixes for the previous one**, and **none was ever caught by a passing test suite** —
 by construction, because each *is* a passing suite that isn't measuring what it claims. They were
-caught by forcing failures, by reading across blocks, and once by the Product Owner asking a question.
+caught by forcing failures, by reading across blocks, once by the Product Owner asking a question, and
+once by the Product Owner running the tool for real.
+
+**Forcing the failure once is necessary and not always sufficient.** Entry 9 is the Architect
+observing an *intermittent* property a single time and recording the lucky reading as a rule — which
+then propagated into a block brief as a prohibition, steering the work away from the correct design.
+For anything timing-dependent, repeat until you have a *number*; and treat a recorded measurement as
+more dangerous than wrong code, because code gets reviewed while a measurement gets cited.
 
 The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
 writing a guard, a trap, a gate, or a test — the specific shapes recur.

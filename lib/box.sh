@@ -154,6 +154,12 @@ hib_box_ensure_image() {
 # hib_config_generate, so HIB_SHAPE_* and the generated settings/mcp files
 # on disk agree — see the ordering note at the top of this file.
 #
+# The generated config is mounted as ONE read-only directory
+# (hib_config_dir -> hib_config_container_dir), not as two individual
+# file mounts — a single-file bind mount does not reliably survive
+# hib_config_write's atomic mktemp+mv rename (docs/near-misses.md #9). Do
+# not "simplify" this back to per-file mounts.
+#
 # An array, not a string, per this project's Bash conventions: every
 # element is exactly one `docker run` argument, so a path or URL containing
 # a space is never re-split.
@@ -168,19 +174,16 @@ hib_box_create() {
   home_container=$(hib_box_home_container) || die "could not resolve the container's \$HOME mount point"
   image=$(hib_box_ensure_image "$box") || die "could not resolve the image for box '$box'"
 
-  local settings_host mcp_host settings_container mcp_container
-  settings_host=$(hib_config_settings_path "$box") || die "could not resolve settings.json's host path for box '$box'"
-  mcp_host=$(hib_config_mcp_path "$box") || die "could not resolve mcp.json's host path for box '$box'"
-  settings_container=$(hib_config_settings_container_path) || die "could not resolve settings.json's container path"
-  mcp_container=$(hib_config_mcp_container_path) || die "could not resolve mcp.json's container path"
+  local config_host config_container
+  config_host=$(hib_config_dir "$box") || die "could not resolve the generated config directory for box '$box'"
+  config_container=$(hib_config_container_dir) || die "could not resolve the container config directory"
 
   local -a args=(
     run -d
     --name "$name"
     -v "$volume:$home_container"
     -v "$HIB_SHAPE_PROJECT_HOST:$HIB_SHAPE_PROJECT_CONTAINER"
-    -v "$settings_host:$settings_container:ro"
-    -v "$mcp_host:$mcp_container:ro"
+    -v "$config_host:$config_container:ro"
   )
 
   local i

@@ -32,17 +32,28 @@ Notes for `design.md`:
 - **ADR-0006 is what makes this possible.** A long-lived container accepts any number of concurrent
   `docker exec` attachments to the same box. Under the rejected ephemeral model the second tab would
   have been a *different* container with a different `/usr` — the feature would not have existed.
-- Mechanically it is the same shape as the main path: `exec docker exec -it <box> bash -l`. The
-  interactive shell reads `.bashrc`, which sources `~/.hackinabox/env.sh` (ADR-0005), so the human's
-  tab and the session's tool shells resolve identical `PATH`s. That property is worth an explicit
-  test — a human debugging a "works in my tab, not for Claude" difference is exactly the friction
-  this project exists to remove.
+- Mechanically it is the same shape as the main path: `exec docker exec -it <box> bash`. The
+  interactive shell reads `.bashrc`, so the human's tab and the session's tool shells resolve
+  identical `PATH`s. That property is worth an explicit test — a human debugging a "works in my tab,
+  not for Claude" difference is exactly the friction this project exists to remove.
+
+  **Corrected 2026-08-15 (`5.3a`'s measurement).** This note originally proposed `bash -l` and cited
+  `~/.hackinabox/env.sh`. Both were wrong, and the first would have defeated the very property the
+  paragraph asks for. `-l` runs the login path, where `/etc/profile` **resets** `PATH` for a non-root
+  user rather than augmenting it: measured live, it duplicates entries *and drops* `/usr/local/sbin`,
+  `/usr/sbin` and `/sbin`, so the human's tab would resolve a **different** `PATH` from the session's.
+  Plain interactive `bash` reads `.bashrc` directly and matches. The `env.sh` reference is superseded
+  by ADR-0005, which points `BASH_ENV` at `~/.bashrc` because that is where third-party installers
+  append. See "The 5.0 launch-flag spike" and `lib/session.sh`.
 - **It is contents access, not shape access.** The shell lands inside a box whose mounts, network
   and MCP config were fixed at creation time from outside, so S-2 is untouched. With ADR-0006's
   `sudo`, the human can do anything a session can — which is the point.
-- Open: whether it should refuse to open a shell on a box that is not running, or start it (probably
-  start it — F-1 argues one command should just work), and whether `hackinabox <box>` and
-  `hackinabox shell <box>` should share the create-if-absent path.
+- ~~Open: whether it should refuse to open a shell on a box that is not running, or start it, and
+  whether the two commands share the create-if-absent path.~~ **Decided 2026-08-15 by the Product
+  Owner (`9.3`): `shell` starts a stopped box but never creates one.** It refuses with a named
+  message when no box exists, pointing at `hackinabox <box>`. The reasoning is that asking for a
+  shell should never trigger a multi-minute image build as a side effect, while a box that merely
+  happens to be stopped should not cost a second command.
 
 ### Shared Claude Code configuration across boxes — skills, plugins, global `CLAUDE.md`
 
@@ -145,18 +156,35 @@ onboarding state that would suppress the first-run dialogs lives in `~/.claude/.
 across boxes" idea above now has evidence rather than only a hypothesis: `.credentials.json` is not
 merely *unwise* to share, it does not work.
 
-### An OrbStack bind mount resolves by path, not by inode
+### A single-FILE bind mount does not survive `mktemp`+`mv`. Mount the directory
 
-**Found 2026-08-15, task `5.0`.** `hib_config_write` writes a temp file and renames it, which on Linux
-would strand a single-file bind mount on the old inode. It does not here: regenerating a running
-box's `/run/hackinabox/mcp.json` was visible **inside the box immediately**, with the container
-untouched since creation. OrbStack's VirtioFS share resolves by path.
+**Found 2026-08-15 by the Product Owner running the launcher for real (`3.4` verification); corrected
+from a wrong conclusion recorded the same day.**
 
-So the two generated files may be mounted individually, as ADR-0004 specifies, rather than mounting
-their directory; and "no stale copy survives in a box" holds on the `docker exec` attach path too,
-not only at container start. **This is platform-specific** — a Linux inode bind mount behaves the
-opposite way — which is inside CLAUDE.md's single-Mac scope but reads like a general guarantee and is
-not one.
+`hib_config_write` writes a temp file and renames it. A single-file bind mount of the result does not
+reliably survive that: the container's entry becomes a dangling `-????????? ?` and every open returns
+`ENOENT`, until VirtioFS re-resolves some time later. Because `hackinabox <box>` regenerates the
+config and then *immediately* attaches, the session frequently opens the file inside that window and
+Claude Code exits with `Settings file not found: /run/hackinabox/settings.json (deleted)`.
+
+Measured, 8 trials of regenerate-then-immediately-read:
+
+| Mount shape | Failures |
+|---|---|
+| two single-file bind mounts | **4 / 8** |
+| one read-only **directory** mount at `/run/hackinabox` | **0 / 8** |
+
+**Mount the directory.** It keeps `hib_config_write`'s atomic rename — which exists so no reader ever
+sees a half-written file — while letting each `open()` resolve the name afresh. Writing in place
+instead would fix the mount and lose the atomicity, which is the wrong trade.
+
+**The correction matters more than the finding.** An earlier version of this section claimed the
+opposite — "OrbStack's VirtioFS share resolves by path", so the two files "may be mounted
+individually" — on the strength of **one** observation during `5.0`: a single regenerate-then-read
+that happened to land after the window closed. That single reading became a durable constraint here
+*and* an explicit instruction to section 5's worker not to use a directory mount. A property that is
+intermittent cannot be established by observing it once; it needs repetition, and the repetition is
+what turned 4/8 into a number instead of an impression. Entry 9 in `docs/near-misses.md`.
 
 ## Open, deliberately deferred to `opsx:propose`
 

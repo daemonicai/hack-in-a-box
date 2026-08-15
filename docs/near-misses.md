@@ -154,6 +154,44 @@ launcher that reports success and attaches nothing.
 
 ---
 
+### 9. One observation of an intermittent property, recorded as a rule
+
+**Section 5, and the Architect's own error.** During the `5.0` spike I regenerated a running box's
+mounted config once, read it back once, saw fresh content, and concluded that "OrbStack's VirtioFS
+share resolves by path, not by inode". That went into `docs/architecture-notes.md` as a durable
+constraint, into the DEVLOG as a finding, and into block A's brief as an explicit instruction:
+*"Mount the two generated files individually — do **not** 'improve' this to a directory mount."*
+
+It is false. A single-file bind mount frequently does **not** survive `hib_config_write`'s
+`mktemp`+`mv`: the container's entry becomes a dangling `-????????? ?` and opens return `ENOENT`
+until VirtioFS re-resolves. Repeating the experiment eight times: **4/8 broken** with file mounts,
+**0/8** with a directory mount. My single reading had landed after the window closed.
+
+The cost was a launcher that failed roughly half the time it attached to an existing box — Claude
+Code exiting with `Settings file not found: … (deleted)` — shipped through two block reviews and a
+green suite, because every test stubs `docker` and no stub models an inode.
+
+Three things make this one distinct from the eight above:
+
+- **The check wasn't skipped — it was performed, once.** Entries 1–8 are mostly guards nobody forced.
+  Here the failure *was* forced and observed; the error was generalising a single sample of an
+  **intermittent** property. "Force the failure and watch it fire" is necessary and was not
+  sufficient: for anything timing-dependent, once is an anecdote and the repetition is what converts
+  it into a number.
+- **A wrong finding propagates further than wrong code.** Code gets reviewed; a recorded measurement
+  gets *cited*. This one was quoted into a brief as a prohibition, so the block was steered away from
+  the correct design by an instruction that sounded like evidence. The reviewer had no way to catch
+  it — it audits the diff against the brief, and the brief was the defect.
+- **No amount of the existing test discipline would have found it.** The suite must not need a live
+  daemon, so `docker` is stubbed, so inodes do not exist in it. This class needs a real box.
+
+**Found by:** the Product Owner, running `verify.sh path` against a real box for task `3.4` — the
+first time the committed launcher was pointed at an existing container by a human rather than a test.
+**Fix:** mount the directory read-only at `/run/hackinabox`, keeping the atomic rename; correct the
+architecture note, this file, and the block A instruction that repeated the error.
+
+---
+
 ## What actually catches these
 
 Ranked by what has worked here, not by what sounds rigorous:

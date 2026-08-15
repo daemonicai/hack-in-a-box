@@ -2,18 +2,21 @@
 # hack-in-a-box — generated Claude Code config, from a box's resolved shape
 # (box-shape spec, task 4.4, ADR-0004).
 #
-# ADR-0004 fixes two container paths and mounts each read-only:
+# ADR-0004 fixes two container paths, both reached through one read-only
+# directory mount at /run/hackinabox (corrected 2026-08-15 — see "A
+# single-FILE bind mount does not survive `mktemp`+`mv`" below):
 #
 #   /run/hackinabox/settings.json   -> claude --settings
 #   /run/hackinabox/mcp.json        -> claude --mcp-config --strict-mcp-config
 #
-# Those two literals live in exactly one place: hib_config_settings_container_path
-# and hib_config_mcp_container_path, below. lib/shape.sh's invariant — "the
-# only way a container path is produced is hib_shape_container_path" — carries
-# an explicit exception for these two, because they are ADR-0004 constants,
-# not a mirror of a host path the way every other opening's container path
-# is. Callers (section 5) must call these accessors rather than writing the
-# literal.
+# The mount point itself lives in exactly one place, hib_config_container_dir,
+# below; hib_config_settings_container_path and hib_config_mcp_container_path
+# compose the two file paths from it rather than repeating the literal.
+# lib/shape.sh's invariant — "the only way a container path is produced is
+# hib_shape_container_path" — carries an explicit exception for these three,
+# because they are ADR-0004 constants, not a mirror of a host path the way
+# every other opening's container path is. Callers (section 5) must call
+# these accessors rather than writing the literal.
 #
 # Both are generated on the HOST from a box's resolved shape (lib/shape.sh)
 # and regenerated on every start, so the shape file stays the single source
@@ -36,9 +39,19 @@
 # — named to mirror the fixed container mount point (/run/hackinabox/), so
 # the host/container correspondence is visible at a glance rather than only
 # documented. It sits under ~/.hackinabox/, so it is outside every writable
-# path a session has (ADR-0004) without needing a mount of its own: only the
-# two files inside it are ever individually bind-mounted into a box, and
-# only read-only.
+# path a session has (ADR-0004).
+#
+# The directory itself — not the two files individually — is what gets
+# bind-mounted into a box, read-only, at hib_config_container_dir. A prior
+# version of this comment said only the two files were ever individually
+# mounted; that was wrong (docs/near-misses.md #9, "A single-FILE bind mount
+# does not survive `mktemp`+`mv`" in docs/architecture-notes.md) and cost a
+# launcher that intermittently failed to start. One consequence of the
+# directory mount, worth recording rather than rediscovering as a surprise:
+# hib_config_write's stray `.tmp.*` leftovers (deliberately left unswept —
+# see that function below) become visible inside the box too, read-only.
+# Harmless — it is this project's own content, already fully derivable from
+# the two real files — but it is now part of what a box can see.
 #
 # --- What settings.json contains --------------------------------------------
 #
@@ -133,21 +146,33 @@ hib_config_mcp_path() {
   printf '%s/mcp.json\n' "$dir"
 }
 
+# hib_config_container_dir
+# The fixed container-side mount point ADR-0004 names for a box's whole
+# generated config directory — the single literal every other accessor in
+# this section composes from, rather than each repeating "/run/hackinabox"
+# on its own. Unlike every other container path in this project
+# (lib/shape.sh's hib_shape_container_path), this is NOT the mirror of a
+# host path — it is a constant regardless of which box or where its
+# generated files live on the host.
+hib_config_container_dir() {
+  printf '%s\n' "/run/hackinabox"
+}
+
 # hib_config_settings_container_path / hib_config_mcp_container_path
-# The fixed container-side paths ADR-0004 names for the generated config,
-# mounted read-only at start. Unlike every other container path in this
-# project (lib/shape.sh's hib_shape_container_path), these are NOT the
-# mirror of a host path — they are constants regardless of which box or
-# where its generated files live on the host. Kept as functions, not bare
-# literals at each call site, so ADR-0004's two paths are owned in exactly
-# one place; a caller composes these with the host paths above rather than
+# The fixed container-side paths ADR-0004 names for settings.json/mcp.json,
+# composed from hib_config_container_dir rather than repeating the mount
+# point literal. A caller pairs these with the host paths above rather than
 # writing "/run/hackinabox/..." itself.
 hib_config_settings_container_path() {
-  printf '%s\n' "/run/hackinabox/settings.json"
+  local dir
+  dir=$(hib_config_container_dir) || die "could not resolve the container config directory"
+  printf '%s/settings.json\n' "$dir"
 }
 
 hib_config_mcp_container_path() {
-  printf '%s\n' "/run/hackinabox/mcp.json"
+  local dir
+  dir=$(hib_config_container_dir) || die "could not resolve the container config directory"
+  printf '%s/mcp.json\n' "$dir"
 }
 
 # hib_config_write DEST CONTENT
