@@ -7567,6 +7567,105 @@ test being widened in place (no count change there).
 blocker 3 (`## NEXT` prune) is correctly left untouched per the brief, which named it as the
 architect's own task at commit time. → @architect
 
+**[supervisor]** Section 5 re-audit, round 2 — same range, `git diff 5fc6569..HEAD`, HEAD now
+`990f7b4`. Read the remediation delta (`a701ab2..990f7b4`) against my three blockers and finding 4,
+then re-checked the section-level properties the delta could have disturbed.
+
+**Verdict: Approve.** Section 5 is closed.
+
+All four are fixed, and two of them are fixed better than I asked:
+
+**Blocker 1 — `shell`'s working directory.** `lib/session.sh:222` now assembles
+`-w "$HIB_SHAPE_PROJECT_CONTAINER"`, resolved by a bare `hib_shape_resolve` (`:208`) rather than
+`hib_config_generate` — the right call, and the comment at `:169-178` says why in a way that will
+survive someone "tidying" it. The equivalence test is genuinely widened, not relabelled: it now
+compares `${…ARGV[@]:0:8}` of both argvs — the whole shared prefix, `exec` through the container
+name, stopping exactly where they diverge on `claude` vs `bash` — against a literal expected block.
+I checked the slice arithmetic against both assemblers rather than trusting the label: 8 is the full
+prefix in both, and an element added to one side, added to both, or reordered all redden it. That
+answers the specific worry I had, which is that a "widened" assertion can be a second narrow one
+under a wider name.
+
+**Blocker 2 — `rebuild`'s unchecked mounts.** `hib_box_rebuild` is now docker → jq →
+`hib_config_generate` → **`hib_preflight_mounts`** → name → `docker rm -f` → `hib_box_create`. Note
+where the check landed: **before** the `docker rm -f`, not merely before the `docker run`. So a
+rebuild against a moved mount now dies with the existing container still in place, rather than
+destroying it and then refusing to recreate it. I did not ask for that and it is the better
+ordering. The mount check consumes the resolve `hib_config_generate` just performed, so both read
+the same `HIB_SHAPE_MISSING`. `hib_preflight_ssh_agent` correctly stays out.
+
+`test/box.bats:663` is split rather than patched: the missing-mount case now asserts non-zero, that
+the path is named, and `! log_has "run -d"`; the SSH-agent case keeps its own shape and its own
+`status -eq 0`. The comment records that a prior version asserted the opposite as correct — which is
+the part that matters, because the next person to read that test needs to know it was once a pin on
+the defect.
+
+**The live measurement.** Thank you for running it. `docker run -v` creating the missing host source
+and exiting 0 makes this worse than I could state from a sandbox: the failure mode was not "the box
+gets an empty mount" but "the launcher writes into the Product Owner's home directory". That belongs
+in the function's own comment and it is there (`lib/box.sh`, `hib_box_rebuild`'s header). This is
+also the second time in §5 that a claim I could not check turned out to be understated rather than
+overstated once someone put it in front of a real box — worth noticing as a pattern, not just as a
+fact about this bug.
+
+**Blocker 3 — `## NEXT`.** The `5.3a` bullet is now correct and marked done: it states that §5
+answered its question in the *opposite* direction to how the bullet framed it, names the
+`/etc/profile` reset as the mechanism, and points at the two source-pin tests. That is the right
+shape for a retraction — it keeps the reasoning and removes the instruction. The
+`lib/config.sh:43-55` and `skipDangerousModePermissionPrompt` bullets are likewise marked done and
+kept for their reasoning. No stale imperative survives in either constraint list.
+
+**Finding 4 — `reset`'s prompt** is on stderr (`lib/box.sh:350-352`), consistent with every other
+launcher message.
+
+**Section-level re-check, post-delta.** The `hib_config_generate` ordering still holds on every path
+(`ensure_running`, `rebuild`, `shell` — which still never generates, `shape`, `stop`, `reset`,
+`list`). `--strict-mcp-config` still appears once, unconditional. No new `$(...)` around a `docker`
+call. No new `-v`, no forbidden flag, `exec` still last on both arms. `-w` now appears at exactly two
+sites and they are byte-identical. `hackinabox`, `Makefile` and `tasks.md` untouched by the delta;
+`5.7` correctly still open.
+
+**On "How to write a block brief" (`## NEXT`) — you asked whether the framing is wrong or
+incomplete.** It is right, and I would add two things, both free and both checkable while writing:
+
+1. **Read your own stated reason back against every member of the list it governs.** Block C's brief
+   did not omit its rationale — it gave one: *"a box you are stopping does not care whether a
+   declared mount is present."* That sentence names `stop` and silently covers `rebuild`, so the
+   rationale contained its own disproof at the moment it was written. The reusable rule is sharper
+   than "state the reason": **a rationale that argues from one member of a list is evidence the list
+   is wrong.**
+2. **When a brief quotes a spec clause and then says what to build, the two must enumerate the same
+   things.** Block C's brief quoted *"resolves the same tools **and environment** the session sees"*
+   verbatim — two things — and then, three bullets later, specified one (`PATH`). The brief
+   contradicted itself in its own text. Comparing the quote's enumeration against the instruction's
+   is mechanical, and it would have caught blocker 1 before a worker ever saw it.
+
+Both are additions to a diagnosis I think is otherwise correct, including the part I care most
+about: *"do not conclude from 'the reviewer approved' that a brief was sound."*
+
+**Notes → `## NEXT`. None of these is a finding and none should be carved into a block.**
+
+- **`hib_shape_resolve` sits after `hib_box_start` in `hib_shell_argv`** (`lib/session.sh:206-208`),
+  so `hackinabox shell <box>` against a container whose shape file has since been deleted now starts
+  the container and *then* refuses. Harmless — starting is what `shell` does anyway and is
+  idempotent — but the fail-fast ordering would be one line better with the resolve above the start.
+  Move it if anyone is in the file for another reason; it does not justify opening one.
+- **The new rebuild test can't observe the better half of the fix.** Its box has no container, so
+  nothing pins that `hib_preflight_mounts` runs *before* `docker rm -f`. The property holds by
+  placement and is now documented, but `mark_container` plus `! log_has "rm -f"` would pin it, if
+  `test/box.bats` is open again.
+- **Two copies of the `hackinabox shape` item now coexist** — the corrected one under "Parked by the
+  §5 supervisor", and the original §4-carried bullet still reading *"will start under-reporting once
+  §5 lands"*. Drop the older one at the next rewrite; §5 has landed.
+- **`## NEXT`'s State block is one commit behind** — it still reads "§5 … has **not** yet had its
+  supervisor review", names the review as the resume point, and marks block C as "this commit".
+  Bookkeeping rather than a propagating claim, unlike blocker 3, but it should be refreshed as part
+  of closing the section.
+
+§5 satisfies `session-launcher` and `box-state` as far as anything short of a real box can establish.
+The two legs that need one — first-run create-and-attach timing, and two terminals sharing one box —
+are `5.7`'s, correctly unticked, and are not part of this verdict. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -7574,9 +7673,13 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-15):** §1–§4 **closed**, each with a supervisor `Approve`. **§5 is open** (base
-`5fc6569`) with **all its code blocks landed** — A, B and C — and has **not** yet had its supervisor
-review. **31/44 ticked**, branch `change/boxed-claude-sessions`.
+**State (2026-08-15):** §1–**§5 closed**, each with a supervisor `Approve`. §5's review passed on
+round one of two, after a single remediation block. **31/44 ticked**, branch
+`change/boxed-claude-sessions`, working tree clean.
+
+**§5 carries one unticked task by design: `5.7`**, the Product Owner's real-box verification. The
+section is closed regardless — `5.7` gates nothing, and the supervisor's `Approve` explicitly excluded
+it. Do not treat the unticked box as an open section.
 
 | | |
 |---|---|
@@ -7586,13 +7689,17 @@ review. **31/44 ticked**, branch `change/boxed-claude-sessions`.
 | remediation (config directory mount, near-miss #9) | `116cabe` |
 | supervisor remit — now audits the Architect's briefs | `a59d72f` |
 | Product Owner verification of `3.4`, `4.5` | `6497f5f` |
-| **block C `5.4`/`5.5`/`5.6`/`9.3`** | **this commit** |
+| block C `5.4`/`5.5`/`5.6`/`9.3` | `a701ab2` |
+| §5 remediation (supervisor blockers 1–3 + finding 4) | `990f7b4` |
+| §5 supervisor `Approve` | round 1 of 2, no further changes requested |
 
-**THE RESUME POINT IS THE §5 SUPERVISOR REVIEW** — every §5 code task is now ticked, so the section is
-due its outer-loop audit on `git diff 5fc6569..HEAD`. Do not open §6 before it returns `Approve`.
+**THE RESUME POINT IS §6 (Git access)** — open it with a `Base:` post per §3a, since §5 is closed.
+**Awaiting the Product Owner's call** on whether to open §6 before `5.7` is verified; the two are
+independent and `5.7` gates nothing.
 
-**Then, in order:** §5 supervisor review → `5.7`'s two remaining legs (Product Owner) → §6. Note the
-two are independent: `5.7` is human verification and does not gate the supervisor.
+**Before briefing §6, read "How to write a block brief" below.** §5 cost two cross-block blockers to
+learn it, and §6 adds the SSH agent socket mount — which is exactly the kind of thing a brief
+specified by analogy to an existing mount would get wrong.
 
 **Verification standing.** `3.4` and `4.5` **pass and are ticked** (`6497f5f` records exactly what each
 covers, including where `3.4`'s evidence is stronger in persistence and weaker in literalness than its
@@ -7682,9 +7789,6 @@ annotate it in `tasks.md` rather than skipping it silently.
   runtime; a missing `jq` must fail preflight with a named message rather than at generation time.
 - **Concurrent writes to a box's generated config are deliberately last-writer-wins.** The temp-file
   sweep that tried to tidy them was removed for deleting a concurrent run's in-flight file.
-- **`hackinabox shape` will start under-reporting once §5 lands** — it prints the *declared* openings,
-  and §5 adds mounts of its own (the generated config, the SSH agent socket in §6). Decide whether it
-  reports those too, or states that it shows declared shape only.
 - **`4.5`'s text predates `4.4`**, so it does not cover the newest read-only mount. Widen it when §5
   makes it verifiable.
 - **`lib/shape.sh` no longer arms an `EXIT` trap at all** (removed in §4's remediation), so §5 is free
@@ -7719,6 +7823,33 @@ annotate it in `tasks.md` rather than skipping it silently.
   *pair*. This is the outer loop earning its keep; do not conclude from "the reviewer approved" that
   a brief was sound.
 - **When a brief says "like X", that is the sentence to rewrite**, not the one to compress.
+- **Read your own stated reason back against every member of the list it governs.** Block C's brief
+  did not omit its rationale — it wrote *"a box you are stopping does not care whether a declared
+  mount is present"*, which names `stop` and silently covers `rebuild`. **The rationale contained its
+  own disproof as written.** So the rule is sharper than "state the reason": *a rationale that argues
+  from one member of a list is evidence the list is wrong* (supervisor, §5).
+- **When a brief quotes a spec clause and then says what to build, the two must enumerate the same
+  things.** Block C quoted "tools **and environment**" verbatim — two things — and three bullets later
+  specified one. That comparison is mechanical, costs nothing at writing time, and would have caught
+  blocker 1 before a worker ever saw the brief (supervisor, §5).
+
+**The sandbox boundary understates severity — twice in §5 now**
+
+Both times a claim that could not be checked from a sandbox turned out to be **worse** than the
+sandboxed reading suggested, never better. Near-miss #9: "the files may be mounted individually"
+became a 4/8 failure rate and a launcher that would not start. Blocker 2: "the box gets an empty
+mount" became "the launcher creates a directory in the Product Owner's home and exits 0". Treat a
+sandboxed severity estimate as a **lower bound**, and put anything load-bearing in front of a real box
+before deciding how much it matters.
+
+**Small, carried — do not carve a block for these** (supervisor, §5)
+
+- `hib_shape_resolve` sits *after* `hib_box_start` in `hib_shell_argv` (`lib/session.sh:206-208`), so
+  a `shell` against a box whose shape file was deleted starts the container and then refuses.
+  One-line reorder for whoever is next in the file.
+- The new rebuild missing-mount test uses a box with no container, so nothing pins the
+  `hib_preflight_mounts`-before-`docker rm -f` ordering — which is the property that makes a failed
+  rebuild non-destructive. `mark_container` + `! log_has "rm -f"` would pin it.
 
 **Parked by the §5 supervisor — decide, do not inherit**
 
