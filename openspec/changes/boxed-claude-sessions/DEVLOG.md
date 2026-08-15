@@ -7694,8 +7694,16 @@ it. Do not treat the unticked box as an open section.
 | §5 supervisor `Approve` | round 1 of 2, no further changes requested |
 
 **THE RESUME POINT IS §6 (Git access)** — open it with a `Base:` post per §3a, since §5 is closed.
-**Awaiting the Product Owner's call** on whether to open §6 before `5.7` is verified; the two are
-independent and `5.7` gates nothing.
+**Stopped here deliberately by the Product Owner (2026-08-15)** at a clean point: tree clean, nothing
+in flight, no agent mid-block.
+
+**Two things to settle BEFORE briefing §6**, both below in full:
+1. **`hackinabox shape` must report effective mounts** — decided by the Product Owner, and it turns
+   out to be a *conformance gap against §4's approved spec*, not new scope. Needs one question
+   answered (§4 remediation, fold into §6, or new task) before anyone writes code.
+2. **`5.7` is still unverified** — the Product Owner's two real-box legs, including the only check
+   that exercises `shell`'s `-w` fix against a live box. Run
+   `~/hib-spike/verify.sh lifecycle` + `verify.sh shell` in two tabs, and `verify.sh first`.
 
 **Before briefing §6, read "How to write a block brief" below.** §5 cost two cross-block blockers to
 learn it, and §6 adds the SSH agent socket mount — which is exactly the kind of thing a brief
@@ -7853,7 +7861,27 @@ before deciding how much it matters.
 
 **Parked by the §5 supervisor — decide, do not inherit**
 
-- **`hackinabox shape` under-reports, and this is now its third section carrying it** — it prints the
+- ✅ **DECIDED (Product Owner, 2026-08-15): `hackinabox shape` SHALL report EFFECTIVE mounts** — every
+  mount the box actually receives, including the generated config directory at `/run/hackinabox` and
+  §6's SSH agent socket, not only the ones the shape file declares.
+
+  **And this is not new scope — it is a conformance gap against an already-approved requirement.**
+  `box-shape`'s *Enumerating a box's openings* scenario reads: *"it prints the resolved writable
+  directory, **every read-only mount**, and every exposed MCP server"*, and `4.3`'s task text is
+  *"printing **every resolved opening**"*. The generated config directory **is** a read-only mount the
+  box receives. So `shape` has been under-delivering against §4's own spec since `4.4` added that
+  mount — through a §4 supervisor `Approve` and three sections of the symptom being noted as an open
+  question, without anyone connecting the symptom to the spec sentence that already forbids it.
+
+  **Next session must put ONE question to the Product Owner before acting:** this is a §4 conformance
+  fix, but §4 is closed and §6 is about to add another undeclared mount. Options are (a) a §4
+  remediation block now, (b) fold it into §6 so both new mounts land reported, or (c) a new task. My
+  recommendation is **(b)** — §6 is the section that adds the SSH socket, and fixing `shape` there
+  means the two undeclared mounts are closed by the same change rather than one being fixed while the
+  other is being introduced. Do not start until that is settled.
+
+  Superseded note, kept for the trail: *`hackinabox shape` under-reports, and this is now its third
+  section carrying it* — it prints the
   *declared* openings while the launcher adds mounts of its own (the generated config directory, and
   the SSH agent socket in §6). It is currently **decided by default rather than decided**. Put it to
   the Product Owner: does `shape` report effective mounts, or state plainly that it shows declared
