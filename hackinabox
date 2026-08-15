@@ -33,6 +33,12 @@ hackinabox_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$hackinabox_dir/lib/log.sh"
 # shellcheck source=lib/shape.sh
 source "$hackinabox_dir/lib/shape.sh"
+# shellcheck source=lib/config.sh
+source "$hackinabox_dir/lib/config.sh"
+# shellcheck source=lib/preflight.sh
+source "$hackinabox_dir/lib/preflight.sh"
+# shellcheck source=lib/box.sh
+source "$hackinabox_dir/lib/box.sh"
 
 usage() {
   cat <<'EOF'
@@ -117,9 +123,10 @@ main() {
       not_implemented "$1"
       ;;
     *)
-      # Bare invocation: hackinabox <box> [claude-args...]. Shape resolution
-      # is real (lib/shape.sh); box lifecycle and the launch itself land in
-      # section 5.
+      # Bare invocation: hackinabox <box> [claude-args...]. Block A (5.1,
+      # 5.2) gets the container created-if-absent/started-if-stopped;
+      # attaching the session itself is 5.3, still not_implemented.
+      hib_box_ensure_running "$1"
       not_implemented "$1"
       ;;
   esac

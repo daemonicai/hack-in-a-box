@@ -5978,6 +5978,281 @@ generated `{}` is "the fully-determined content", which merge semantics disprove
 as written. Correcting that comment and emitting `skipDangerousModePermissionPrompt` is `5.3` block
 work, briefed below, not an Architect edit.
 
+**[architect]** Block A brief — **`5.1` preflight + `5.2` create-if-absent / start-if-stopped.** No
+launch line in this block: nothing here attaches a session. That is block B.
+
+**Tasks**
+
+- `5.1` Implement preflight: Docker socket reachable, declared mounts present, SSH agent holds an
+  identity — each failing with a message naming the specific problem.
+- `5.2` Implement create-if-absent and start-if-stopped for a box's long-lived container.
+
+**Spec requirements this block must satisfy** (`specs/session-launcher/spec.md`,
+`specs/box-state/spec.md`, `specs/session-git-access/spec.md`)
+
+- *The launcher fails fast and readably* — "SHALL detect unusable preconditions **before attaching a
+  session** and SHALL exit with a message naming the specific problem, rather than hanging or failing
+  later." Scenario *Container runtime unavailable*: "exits with a message saying the container runtime
+  is not running **and it does not hang**". Scenario *A declared mount is missing*: "exits with a
+  message **naming that path** — and **no container is created or started**". That last clause is an
+  ordering requirement on this block, not a nicety.
+- *One command starts work on a project* — first run "creates the container from the project's image,
+  starts it" and MAY take minutes; every subsequent run "starts the container if stopped and attaches
+  to it **without rebuilding or re-downloading anything**", ready in seconds.
+- *An unusable git credential is reported before a session starts* — "the declared credential
+  mechanism is present but holds **no usable identity**" must be reported before attaching. Check
+  this only when the resolved shape declares `ssh_agent=yes`. `ssh-add -l` distinguishes the three
+  states by exit status; treat "cannot connect to the agent" and "connected but empty" as different
+  messages, because they have different fixes.
+- *State is not shared between boxes* — one named volume per box, at `$HOME` inside the container
+  (ADR-0005). Two boxes must not be able to read or write each other's state.
+
+**Binding decisions**
+
+- **Naming is owned in exactly one place**, following `lib/config.sh`'s precedent for the ADR-0004
+  container paths: container `hackinabox-<box>`, `$HOME` volume `hackinabox-<box>-home`, image
+  `hackinabox-<box>:latest`. Accessor functions, not literals at call sites. Box names are already
+  validated by `hib_shape_validate_name` (§4) — consume it, do not re-implement it.
+- **The launcher builds the per-project image** (Product Owner, 2026-08-15, resolving a gap in the
+  specs): `<project>/Dockerfile` is built and tagged `hackinabox-<box>:latest` when the project has a
+  Dockerfile, and `hackinabox-base:latest` is used directly when it does not. That is what makes
+  ADR-0004's "the human applies it by rebuilding" true. **Building at *rebuild* is `5.5`; this block
+  needs only the create-time path.**
+- **`die` keeps `exit 1`.** Settling the question `## NEXT` parked: do **not** introduce an
+  exit-status taxonomy for preflight failures. Nothing consumes exit codes today, so a taxonomy is a
+  mechanism exporting a constraint onto a caller that does not exist — the §4 lesson, and the
+  discriminator that section converged on. (`5.7`'s "exit codes propagate" is about the *session's*
+  status crossing `exec docker exec`, which is block B's concern, not this.)
+- **Ordering, and it is load-bearing.** `hib_config_generate` re-resolves the shape internally and
+  **mutates the `HIB_SHAPE_*` globals** (`lib/config.sh:219`). So: resolve and run preflight first;
+  then call `hib_config_generate`; then assemble `docker` arguments from the globals **as they stand
+  after that call**. Never interleave generation with argument assembly.
+- **Mount the two generated files individually**, at the paths
+  `hib_config_settings_container_path` / `hib_config_mcp_container_path` return, `:ro`. Do **not**
+  "improve" this to a directory mount — `5.0` measured that OrbStack's VirtioFS share resolves by
+  path, so `hib_config_write`'s mktemp+`mv` already reaches a running box.
+- **Mount the project at its own host path**, via `HIB_SHAPE_PROJECT_CONTAINER`. Never build a
+  container path by string-munging a host one (§4's 4.2a invariant).
+- **Preflight owns *failure* on a missing declared mount.** §4 only records them in
+  `HIB_SHAPE_MISSING`; turning that into an exit is this task's job.
+- **`jq` is a preflight check**, not only an `8.3` doc line — `lib/config.sh` depends on it at
+  runtime, and a missing `jq` must fail preflight with a named message rather than mid-generation.
+- **Near-miss #8 binds this block hard.** It is almost entirely `docker` output captured into
+  variables, and `$(...)` swallows a failing command's status under `set -e`. `die` is not immunity:
+  its `exit` kills the substitution subshell, not the parent. **Every `$(...)` whose contents can
+  fail needs `|| die`.** Read `docs/near-misses.md` entry 8 before writing any of it.
+- **No speculative defences.** A dead guard that exports no constraint is free to keep; a mechanism
+  that exports a constraint onto a future caller must earn it against a caller that exists **today**.
+  §4 spent five review rounds deleting three that did not.
+
+**Where the code goes.** `lib/preflight.sh` (`5.1`) and `lib/box.sh` (`5.2`), with `hackinabox`'s
+bare-box `case` arm calling them. `lib/log.sh`'s `not_implemented` loses callers as §5 lands; it is
+not this block's job to remove it, but do not add new callers.
+
+**Tests.** New `bats` suites under `test/`. Both the gates' `SHELL_FILES` scope and `bats -r test/`
+are *discovered*, so new files are picked up with **no Makefile change** — if you believe one is
+needed, stop and report rather than editing it. **`make test` must not require a live Docker
+daemon**: `make image` is deliberately not a gate for exactly that reason, so stub `docker` on `PATH`
+in the suite rather than driving the real one. A spike box (`hib-spike50`) is running for manual
+checks; no test may depend on it.
+
+**Done-gates.** `make build` → `BUILD_EXIT:0`, `make test` → `TEST_EXIT:0` (new **and** existing),
+`make format` → `FORMAT_EXIT:0`, `make lint` → `LINT_EXIT:0`, `make validate` → `VALIDATE_EXIT:0`.
+Read the exit lines; never conclude a gate passed from its output. Post progress and findings here as
+you go, then `→ @reviewer`.
+
+**[worker]** Block A (`5.1`, `5.2`) implemented — `lib/preflight.sh`, `lib/box.sh`, and `hackinabox`'s
+bare-box `case` arm now calls `hib_box_ensure_running`.
+
+- `5.1`: `hib_preflight BOX` runs four checks in order — docker reachable (`docker info`), `jq` on
+  PATH, every declared host path present (`HIB_SHAPE_MISSING`), and (only when `ssh_agent=yes`) the
+  HOST's own `ssh-add -l` holds an identity, with the spec's two distinct messages for "cannot
+  connect" (exit 2) vs "connected but empty" (exit 1). It resolves the shape itself — the single call
+  a caller uses for "resolve and run preflight first".
+- `5.2`: `hib_box_ensure_running BOX` in `lib/box.sh` runs `hib_preflight` → `hib_config_generate` →
+  assembles `docker run`/`docker start` args from `HIB_SHAPE_*` **as they stand after generate**,
+  never interleaved. Naming (`hackinabox-<box>`, `hackinabox-<box>-home`, `hackinabox-<box>:latest`)
+  is each in exactly one accessor, following `lib/config.sh`'s precedent, and validated via
+  `hib_shape_validate_name` rather than re-implemented. `docker start` on an already-running
+  container succeeds and does nothing, so that alone is "start-if-stopped" — no separate
+  running-check was added.
+- Mounts: `$HOME` volume, project (rw, own host path via `HIB_SHAPE_PROJECT_CONTAINER`), the two
+  generated config files (ro, at `hib_config_*_container_path`), every `readonly_mounts` entry (ro),
+  and the SSH agent socket + `SSH_AUTH_SOCK` **only** when `ssh_agent=yes` — tested both ways.
+  `--network host` never appears; nothing else does either.
+- **Decision, flagged for review**: `hib_box_ensure_image` checks `docker image inspect --
+  hackinabox-base:latest` exists before using it directly (no-Dockerfile path) and dies naming
+  `make image` if not, rather than letting `docker run` attempt a registry pull under a name this
+  project doesn't own. Not in the brief's enumerated three preflight checks; I judged it in-scope for
+  "create-if-absent" itself (you need an image to create *from*) rather than a speculative addition,
+  but it's exactly the kind of thing §4 spent five rounds deleting, so calling it out rather than
+  assuming it survives review.
+- `docs/near-misses.md` #8, forced two levels deep, not just read: `DOCKER_STUB_BUILD_EXIT=1` through
+  `hib_box_ensure_running` (not `hib_box_ensure_image` directly) still dies naming the box and the
+  Dockerfile, and neither `docker run` nor `docker start` ever appears in the stub's call log —
+  "true one level up, false at two" checked, not assumed.
+- New suites: `test/preflight.bats` (21 tests), `test/box.bats` (22 tests) — stub `docker`/`ssh-add`
+  on `PATH`, no live daemon, per the brief. Both discovered by `bats -r test/` with no Makefile
+  change.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
+**[reviewer]** Block A (`5.1`, `5.2`) audited against the brief and `385c3a0`.
+
+**Verdict: Approve with nits.**
+
+Verification performed, not just read:
+- Ran `make build`/`test`/`format`/`lint`/`validate`/`gates` directly — all confirmed `*_EXIT:0`,
+  matching the worker's report.
+- **Near-miss #8 claim independently forced, not trusted.** Copied the tree to scratch and removed the
+  `image=$(hib_box_ensure_image "$box") || die ...` guard at `lib/box.sh:170` — test 22 (`a docker
+  build failure propagates through hib_box_create and hib_box_ensure_running...`) still passed,
+  because that guard is redundant with plain `set -e` at that call site (`hib_box_create` isn't itself
+  nested in a `$(...)`). Removed instead the *innermost* guard — `lib/box.sh:139-140`'s `docker
+  build ... || die "docker build failed..."` — and both test 9 and test 22 failed as expected. So the
+  propagation test is a genuine positive control on the guard that actually matters (the innermost,
+  unconditional `||`), even though the outer wrapper it's framed around turns out to be
+  defense-in-depth rather than load-bearing. Worth saying so explicitly in the file's own comment
+  rather than leaving the "two levels deep" framing implying every layer is necessary for propagation.
+- **`make test` isolation confirmed empirically, not by reading the stub.** `docker info` fails on this
+  host right now (no daemon reachable) — yet `make test` reports `TEST_EXIT:0` with every
+  `box.bats`/`preflight.bats` test green, which is only possible because the stub on `PATH` is
+  genuinely intercepting every `docker`/`ssh-add` call, not falling through to the real binaries.
+- Ordering (`hib_preflight` → `hib_config_generate` → assemble args from post-generate globals) traced
+  through `lib/box.sh:219-227` — confirmed no interleaving; `hib_box_create` is called only after
+  `hib_config_generate` returns, and reads `HIB_SHAPE_*` fresh.
+- Host/container path handling: every mount's container side traced to an accessor
+  (`hib_shape_container_path`'s prior resolution via `HIB_SHAPE_PROJECT_CONTAINER`/
+  `HIB_SHAPE_MOUNT_CONTAINER`, or `lib/config.sh`'s two ADR-0004 constants, or `lib/box.sh`'s own
+  fixed constants for `$HOME`/SSH socket) — no string-munging of a host path found anywhere in
+  `lib/box.sh`.
+- ADR-0002 SSH socket constants (`lib/box.sh:96-102`) match ADR-0002's verified values verbatim. No
+  `--network host`, no OrbStack-specific subcommands, no `-u root` — Docker CLI only, confirmed by
+  inspection of every `docker` invocation in the file.
+
+**Verdict on the flagged `hib_box_ensure_image` local-image check (`lib/box.sh:131-149`): keep it.**
+This isn't a mechanism exported onto a future caller — it's a precondition of *this* task's own scope
+("create-if-absent" needs an image to create from), it fires before any `docker run`/`docker build`
+for a name this project doesn't own, and it produces exactly the kind of named, actionable failure the
+launcher-fails-fast requirement asks for. Not the same shape as the three mechanisms §4 spent five
+rounds deleting.
+
+Nits (non-blocking):
+- `lib/preflight.sh:32-34` — the comment is self-contradictory as written: "The one place this file
+  DOES use `$(...)` (...) does not arise, by design." Read literally it claims a `$(...)` site exists
+  and doesn't exist in the same sentence. Confirmed by `grep` that the file has zero actual `$(...)`
+  sites — the sentence should just say that plainly rather than doubling back on itself.
+- `test/box.bats:306-317` (`ensure_running on a missing declared mount creates and starts nothing`) —
+  the comment claims "docker info (the reachability check) does run" but the test asserts no such
+  thing (no `log_has "info"` check). Either assert it or drop the claim from the comment.
+- Test coverage gap: the end-to-end "no container is created or started" ordering guarantee is
+  exercised at the `hib_box_ensure_running` level for only 2 of the possible failure points (missing
+  mount, docker unreachable) plus the docker-build-failure case from the near-miss test. The
+  jq-missing and ssh-agent-failure preflight paths, and — notably, since it's the flagged mechanism —
+  the missing-base-image path, have no `ensure_running`-level assertion that `run -d`/`start --` never
+  appear in the docker log. The guarantee holds structurally (single early `hib_preflight` call,
+  `set -e` at the top level) and I traced it by hand for all of them, but a worker touching this file
+  later has no regression test for those three specific paths the way `5.2`'s two most novel failure
+  modes already have.
+
+No architectural notes beyond what's already in the brief.
+
+**[worker]** Block A (`5.1`, `5.2`) fix round — all four findings addressed.
+
+1. `lib/preflight.sh:32-34` — rewritten to say plainly that this file uses zero `$(...)`
+   substitutions at all, rather than the self-contradictory "the one place this file DOES use
+   `$(...)` ... does not arise" phrasing.
+2. `test/box.bats:306-317` (`ensure_running on a missing declared mount ...`) — added the missing
+   `log_has "info"` assertion so the comment's claim ("docker info does run") is now actually
+   checked, not just asserted in prose.
+3. Test-coverage gap — added three new `hib_box_ensure_running`-level tests: jq missing, an
+   unreachable host SSH agent, and the missing-base-image path, each asserting `run -d`/`start --`
+   never appear in the docker log. The jq case needed a real filtered `$PATH` (a `path_without_jq`
+   helper that strips any PATH directory resolving an executable `jq`) rather than a hand-picked
+   empty one — my first attempt set `PATH="$stub_bin"` alone, which broke the stub `docker` script
+   itself (its `#!/usr/bin/env bash` shebang couldn't resolve `bash` under a PATH that thin) and
+   produced a false "docker unreachable" failure instead of exercising the jq check. Forced and
+   caught by actually running the new test, not assumed from reading it. All six failure points
+   `hib_box_ensure_running` can hit now have an `ensure_running`-level "creates and starts nothing"
+   assertion: missing mount, docker unreachable, jq missing, ssh-agent unreachable, missing base
+   image, and docker-build failure.
+4. `docs/near-misses.md` #8 test — corrected the comment and renamed the test
+   (`a docker build failure (the innermost near-miss #8 guard) propagates through hib_box_create and
+   hib_box_ensure_running`) to say what the reviewer's forcing actually found: the guard this test
+   pins is `hib_box_ensure_image`'s own `docker build ... || die` (`lib/box.sh:139-140`), not
+   `hib_box_create`'s `image=$(hib_box_ensure_image "$box") || die ...` (`lib/box.sh:170`), which is
+   redundant with plain `set -e` at that call site. **Decision: keep the redundant outer `|| die`.**
+   It costs nothing, keeps every `$(...)` site in the file following the same convention (making the
+   file easy to audit by pattern rather than by case-by-case reasoning about which sites are
+   load-bearing), and is exactly the "dead guard that exports no constraint" §4's discriminator says
+   is free to keep — the defect would have been *documenting* it as load-bearing when it isn't, which
+   the comment no longer does.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
+**[reviewer]** Block A (`5.1`, `5.2`) re-audit — delta since last pass only.
+
+**Verdict: Approve.**
+
+1. **Finding 3, forced, not re-read.** In scratch, changed `lib/preflight.sh`'s ssh-agent case
+   arm so status `2` ("cannot connect") falls through instead of dying, then ran
+   `hib_box_ensure_running` directly (not through bats) against a stub with `ssh_agent=yes` and an
+   unreachable agent: it returned exit 0 and **actually issued** `docker run -d --name
+   hackinabox-myproj ...` — a real container. Re-ran `test/box.bats` with the same regression: test
+   23 (`ensure_running with an unreachable host SSH agent creates and starts nothing`) reddened,
+   failing on the missing-message assertion before ever reaching the `! log_has "run -d"` line — but
+   the manual run proves that line would have failed too, had it gotten there. The guard is real and
+   the test catches its absence. All six failure points now have a verified `ensure_running`-level
+   ordering test.
+2. **Finding 4.** `test/box.bats:385-404`'s comment now says exactly what I found last round:
+   `lib/box.sh:170`'s outer `|| die` is defense-in-depth (plain `set -e` already propagates there
+   since `hib_box_create` isn't itself nested in a `$(...)`), and `lib/box.sh:139-140`'s inner
+   `docker build ... || die` is what the test actually pins. Test name updated to match
+   (`"...the innermost near-miss #8 guard)..."`). Accurate, not aspirational.
+3. **Finding 2.** `test/box.bats:331`'s `log_has "info"` now backs the comment at line 330 that
+   claims it. Matches.
+4. **Finding 1.** `lib/preflight.sh:32-34` now states plainly that the file uses zero `$(...)`
+   substitutions, no self-contradiction. Confirmed by `grep '\$(' lib/preflight.sh` — no matches
+   outside comments.
+
+**PATH-restriction hazard sweep (the open item, not one of the four findings).** `grep -n PATH
+test/box.bats test/preflight.bats` finds exactly two sites that narrow `$PATH` rather than prefixing
+it: the pre-existing `test/preflight.bats:113` (`jq check dies naming jq when it is absent from
+PATH`, hand-symlinks `bash`/`cat`/`env` into an otherwise-empty dir — that chain never touches the
+stub `docker`, so it can't hit the shebang-resolution failure) and the new `path_without_jq()` at
+`test/box.bats:112-120`, used only by the jq-missing `ensure_running` test.
+
+Forced the exact adversarial case the last round's fix narrowly missed: built a scratch dir with `jq`
+and `bash` symlinked **into the same directory** and prepended it to a real `$PATH` (simulating a
+single Homebrew bindir providing both — a completely normal, arguably encouraged, setup given this
+project's own bash-4 guard tells the Product Owner to `brew install bash`). `path_without_jq()`
+correctly strips that whole directory, and the test still passed — because macOS ships `/bin/bash`
+unconditionally and `/bin` never has `jq`, so a fallback interpreter always survives the filter, and
+`hib_preflight`'s check order (docker → jq → shape resolve) means the jq die fires before anything
+requiring bash 4 syntax is reached. Not a live bug on this project's one target platform (CLAUDE.md).
+It is a directory-granularity filter standing in for a binary-granularity guarantee, though, and
+`test/box.bats:111`'s comment ("Everything else on PATH ... survives") states that as unconditional
+when it's actually conditional on `/bin/bash` existing — true here by platform guarantee, not by
+anything the filter itself proves. Nit, not a blocker: the comment could say *why* it survives (the
+same near-miss #7 guarantee `hackinabox` already leans on) rather than asserting it as self-evident.
+
+Gates re-run: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**[worker]** Block A — last nit fixed. `test/box.bats:111`'s comment no longer claims `bash`
+survives `path_without_jq()` unconditionally; it now says survival is conditional on macOS (this
+project's sole target platform) always shipping `/bin/bash` on `PATH`, and names that as the same
+platform guarantee near-miss #7's bash-version guard (`Makefile`'s `BASH_MAJOR` check) already leans
+on — neither verifies a specific path, both trust the platform to put a real bash somewhere findable.
+No code change, no new test.
+
+Gates re-run: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
