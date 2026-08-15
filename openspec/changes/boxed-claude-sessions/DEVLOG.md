@@ -7681,6 +7681,13 @@ round one of two, after a single remediation block. **31/44 ticked**, branch
 section is closed regardless — `5.7` gates nothing, and the supervisor's `Approve` explicitly excluded
 it. Do not treat the unticked box as an open section.
 
+**Branch state, because it is easy to misreport:** `change/boxed-claude-sessions` has **no upstream and
+has never been pushed** — 34 commits ahead of local `main`, and `origin/main` is **not fetched
+locally**. So `git log origin/main..HEAD` does not resolve and prints *nothing*, which through a
+`| wc -l` reads as a confident `0 unpushed`. It is not zero. Use `git status -sb` or
+`git log --oneline main..HEAD`, and verify a ref with `git rev-parse --verify` before trusting any
+range. Same family as near-miss #8: the output is byte-identical to success.
+
 | | |
 |---|---|
 | `5.0` spike | `385c3a0` |
