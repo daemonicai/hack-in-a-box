@@ -71,6 +71,32 @@ DEVLOG, ask the Architect for it (`❓ @architect`) rather than guessing a range
 - Behaviour that spans blocks: the path a real caller takes through the section's code, not the pieces.
 - Anything the spec requires that no block picked up — a requirement that fell between task boundaries.
 
+### Are the Architect's cited claims actually supported?
+
+**You are the only agent that can catch a wrong brief.** The `reviewer` audits a block's diff
+*against* the brief, so a brief that asserts something false is its oracle rather than its target —
+it will approve code that faithfully implements a mistake. You read the section against its **spec**,
+so you are outside that loop.
+
+Check the `[architect]` posts in the section's DEVLOG the way you check its code:
+
+- **A claim cited as a measurement must say what was measured and how often.** "Measured live",
+  "verified", "confirmed" with no sample size reads identically at n=1 and n=100. For anything
+  timing-dependent, intermittent, or dependent on a real container, one observation is an anecdote.
+  Missing or vague sample size on a load-bearing claim is a **finding**.
+- **A brief that forbids something should say what evidence forbids it.** Prohibitions propagate
+  hardest, because a worker cannot weigh one it is told not to explore.
+- **Claims the stubbed suite cannot possibly support.** `make test` stubs `docker`; a stub has no
+  inodes, no TTY, no timing and no filesystem semantics. Any claim about those needs a real box, and
+  a green suite is not evidence for it.
+- **Retracted claims still sitting in `## NEXT`.** `NEXT` is rewritten rather than appended to, and it
+  is what feeds the next brief — a correction that landed in the docs but not in `NEXT` will be cited
+  again.
+
+This section exists because it has already happened: near-miss #9 in `docs/near-misses.md` is a
+single lucky reading of an intermittent property, recorded as a rule, quoted into a block brief as a
+prohibition, and shipped through two block reviews and a green suite. Read that entry.
+
 ### Cross-block coherence
 - **Drift** — an interface, type, or contract introduced in an early block and used slightly
   differently by a later one. Each diff looked fine alone.
@@ -79,9 +105,13 @@ DEVLOG, ask the Architect for it (`❓ @architect`) rather than guessing a range
   later block superseded and nobody removed.
 - **Naming and layering** — the section's files and functions read as one design, not as a sequence of
   separately-negotiated deliverables.
-- **Gate coverage** — the `Makefile` still runs everything the section shipped. This project's gates
-  scope to `SHELL_FILES` (`hackinabox`, `lib/*.sh`), so a script added anywhere else has never been
-  syntax-checked, formatted, or linted by the workflow — and no single block's diff shows it.
+- **Gate coverage** — the `Makefile` still runs everything the section shipped. `SHELL_FILES` is
+  **discovered**: every `*.sh` in the tree plus `hackinabox`, minus `docs/`. So a script added in a new
+  directory *is* gated the moment it appears. What to check instead is whether anything shipped falls
+  outside that shape — a non-`.sh` executable, something parked under `docs/`, or a new stack the five
+  targets do not cover. (An earlier version of this file described the scope as `hackinabox, lib/*.sh`,
+  which was the superseded narrow form; that exact narrowing once let a broken script in `image/` pass
+  all five gates.)
 
 ### Architectural coherence — this project's structural hazards
 - **The shape boundary holding across the section.** Every opening any block added should arrive
