@@ -5,8 +5,7 @@
 # A box is ONE long-lived container plus ONE named volume at its $HOME
 # (ADR-0005, ADR-0006). This file owns turning a resolved shape into the
 # `docker` invocation that creates or starts that container; it does not
-# attach a session to it — that is 5.3's `exec docker exec -it <box>
-# claude ...` line, still not_implemented after this block.
+# attach a session to it — that is lib/session.sh's job (5.3/5.3a).
 #
 # Naming is owned in exactly one place, following lib/config.sh's precedent
 # for the ADR-0004 container paths: hib_box_container_name / _volume_name /

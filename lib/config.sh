@@ -42,15 +42,24 @@
 #
 # --- What settings.json contains --------------------------------------------
 #
-# Deliberately `{}`. Permission checks are disabled by a launch FLAG
-# (--dangerously-skip-permissions, ADR-0005/ADR-0006), not a settings key,
-# and nothing in the shape declaration (project, readonly_mounts, host_mcp,
-# ssh_agent) maps onto a settings.json key — mounts become docker
-# arguments, host_mcp becomes mcp.json below. There is therefore nothing
-# this generator is entitled to invent: an empty object is not a
-# placeholder for content TBD, it is the fully-determined content given
-# what the shape currently declares. The file is still generated and
-# mounted, per ADR-0004, so `--settings` always resolves to a file this
+# `{"skipDangerousModePermissionPrompt": true}` — corrected 2026-08-15 after
+# `5.0` (DEVLOG, section 5) measured live against a real session that
+# `--settings` MERGES with the box's own `~/.claude/settings.json`; the
+# flag's file wins on a conflicting key, and a key present only in `$HOME`
+# survives. A prior version of this comment argued the generated `{}` was
+# "the fully-determined content given what the shape currently declares" —
+# under merge semantics that reasoning does not hold: a file naming no keys
+# changes no behaviour, so the mount would cost a bind mount and buy
+# nothing. `skipDangerousModePermissionPrompt` is not shape-dependent (it
+# does not come from project/readonly_mounts/host_mcp/ssh_agent the way
+# mcp.json's entries do); it is a property of every box launched with
+# `--dangerously-skip-permissions` (5.3), so this generator is entitled to
+# invent it outright rather than derive it from HIB_SHAPE_*. `5.0` measured,
+# in both directions, that the mounted file's own copy of the key suffices
+# to suppress the bypass-permissions confirmation for a box whose `$HOME`
+# lacks it — the claim `5.3` actually depends on, not merely that `$HOME`'s
+# own copy works. The file is still generated and mounted fresh on every
+# start, per ADR-0004, so `--settings` always resolves to a file this
 # project controls rather than whatever the project directory or Claude
 # Code's own defaults would otherwise supply.
 #
@@ -223,6 +232,6 @@ hib_config_generate() {
   mcp_path=$(hib_config_mcp_path "$box") || die "could not resolve mcp.json's path for box '$box'"
   mcp_content=$(hib_config_mcp_json "$box") || die "could not build mcp.json's content for box '$box'"
 
-  hib_config_write "$settings_path" '{}'
+  hib_config_write "$settings_path" '{"skipDangerousModePermissionPrompt": true}'
   hib_config_write "$mcp_path" "$mcp_content"
 }

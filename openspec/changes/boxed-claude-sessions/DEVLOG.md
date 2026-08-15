@@ -6253,6 +6253,294 @@ Gates re-run: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:
 
 → @reviewer
 
+**[architect]** Block B brief — **`5.3` the session launch + `5.3a` the box's real shell `PATH`.**
+This is the block where a mistake is invisible: a wrong flag produces a session that looks entirely
+healthy. `5.0` ran before it for that reason, and its results below are *measurements*, not
+assumptions — do not re-derive them, and do not contradict them without measuring.
+
+**Tasks**
+
+- `5.3` Implement the session launch: `exec docker exec -it <box> claude` with permission checks
+  disabled, as the non-root user, with `--settings`, `--mcp-config` and `--strict-mcp-config`.
+- `5.3a` Resolve the box's real shell `PATH` at launch and pass it into the session's process
+  environment.
+
+**Spec requirements this block must satisfy**
+
+- `session-launcher` *Sessions run with permission checks disabled* — three scenarios. Two are
+  satisfied by the flag; the third is **not currently met by anything**: *Root launch is refused* —
+  "**WHEN** Claude Code would be launched as uid 0 with permission checks disabled **THEN** the
+  launcher **SHALL NOT attempt it**, because the CLI exits with an error in that configuration."
+  A project Dockerfile is free to `USER root`, so this is reachable, not theoretical. Implement it.
+- `session-launcher` *The session behaves as it does on the host* — `Ctrl-C` cancels and the session
+  survives; resize reflows; `--resume` restores history; **exit codes propagate to the host**. All
+  four are consequences of the `exec` discipline rather than things you implement, which is exactly
+  why the discipline is not negotiable.
+- `session-launcher` *One command starts work on a project* — attach in seconds on later runs.
+- `box-image` *Tools a session installs are discoverable in later shells*, scenario **The tool
+  survives leaving and re-entering the box**: "a session installs a toolchain, exits, and a new
+  session starts **THEN** the toolchain is still on the path." That scenario is what `5.3a` exists to
+  satisfy, and it is currently unmet — `3.4` is blocked on it.
+
+**Binding ADRs**
+
+- **ADR-0003** — the launcher's final act is `exec docker exec -it <box> claude …`, "replacing itself
+  in the process table so **no supervising process sits in the session's path**". Nothing may run
+  after the `exec`. It must not be inside a subshell, a pipeline, or a command substitution.
+- **ADR-0004** — the launch line, verbatim: `--dangerously-skip-permissions`, `--settings`,
+  `--mcp-config`, `--strict-mcp-config`. Container paths come from
+  `hib_config_settings_container_path` / `hib_config_mcp_container_path` — **never the literals**.
+- **ADR-0005** — `BASH_ENV=$HOME/.bashrc`, which is *why* `5.3a` resolves the way it does below.
+- **ADR-0006** — a box is long-lived, so this is `docker exec`, not `docker run`.
+
+**`5.3a` — measured for you, 2026-08-15, in a live box. Do not re-measure; encode the reasoning.**
+
+Agents run sandboxed and cannot reach the Docker socket, so I ran this. A real `nvm` install (from
+the cloned `hib-verify-31` volume) plus a planted installer-style `export PATH=…` append to
+`~/.bashrc` gave a genuine augmented environment. The three routes:
+
+```
+docker exec … printenv PATH   (raw process env, no shell)
+  /home/hib/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+docker exec … bash -c  'printf %s "$PATH"'
+  /opt/hibtest/bin:/home/hib/.nvm/versions/node/v24.19.0/bin:/home/hib/.local/bin:
+  /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+docker exec … bash -lc 'printf %s "$PATH"'
+  /opt/hibtest/bin:/home/hib/.local/bin:/opt/hibtest/bin:/home/hib/.nvm/…/bin:
+  /usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games
+```
+
+**Use `bash -c`. `bash -lc` is not merely redundant — it is wrong, in three ways at once**, and only
+the first is visible at a glance:
+
+1. **It duplicates entries.** `/opt/hibtest/bin` appears twice, because Debian's `~/.profile` sources
+   `~/.bashrc` and the login path reaches it twice.
+2. **It silently DROPS directories the container's own `ENV PATH` provides** — `/usr/local/sbin`,
+   `/usr/sbin`, `/sbin` are all absent. `/etc/profile` *resets* `PATH` to Debian's login default for
+   a non-root user rather than augmenting what it inherited. A session launched that way loses
+   capability it should have had, and nothing announces it.
+3. It adds `/usr/local/games:/usr/games`, which is noise at best.
+
+`bash -c` is a clean superset of the process env in the right order: non-interactive, non-login bash
+sources `BASH_ENV` → `~/.bashrc` (ADR-0005), which is precisely where third-party installers append.
+That is the whole reason ADR-0005 pointed `BASH_ENV` at `.bashrc` rather than at an `env.sh`.
+
+**The mechanism is proved end to end**, also by me: capturing with `bash -c` and passing the result
+as `docker exec -e PATH=… <box> claude --version` printed `2.1.233 (Claude Code)` and exited 0, and
+`printenv PATH` in the exec'd process returned the captured value verbatim.
+
+**This is launcher work.** Do **not** extend `image/bootstrap.sh` for it (supervisor, §3).
+
+**Binding decisions**
+
+- **Split assembly from `exec`, because `exec` is untestable in-process.** Put the argument assembly
+  in `hib_session_argv BOX [claude-args…]`, populating a global array — the same result-contract
+  convention `lib/shape.sh` established for `HIB_SHAPE_*`, for the same reason. A thin caller then
+  does `exec docker "${HIB_SESSION_ARGV[@]}"` and nothing else. **Do not return the argv through
+  `$(...)`**: it is lossy for any argument containing whitespace, and it walks straight back into
+  near-miss #8. The tests then assert on the assembled array exhaustively, which is the only way any
+  of this block gets tested at all.
+- **New file `lib/session.sh`.** `lib/box.sh` is "the box exists and is running"; this is "attach a
+  session to it". Block C grows `lib/box.sh` with five more verbs, and keeping the launch out of it
+  keeps both reviewable. Consume block A's accessors; do not re-derive names.
+- **Do not call `hib_config_generate` again.** `hib_box_ensure_running` (block A) already regenerates
+  on both the create and the start path, before any `docker` argument is assembled. A second call
+  would re-resolve and re-mutate the `HIB_SHAPE_*` globals underneath you.
+- **`--strict-mcp-config` is unconditional here, and belongs to this task, not to `7.2`.** `7.2`'s job
+  becomes verifying it, not adding it. It must not be behind any conditional, including "only when
+  servers are declared" — `5.0` measured that the flag is what suppresses `$HOME`-scope servers, so
+  an MCP-less box needs it *more*, not less.
+- **`5.0` fallout on `lib/config.sh`, and it is in scope for this block.** `lib/config.sh:43-55`
+  argues the generated `settings.json` is "deliberately `{}` … the fully-determined content".
+  `5.0` disproved the premise: `--settings` **merges**, so a file naming no keys changes nothing.
+  Correct that comment, and emit `"skipDangerousModePermissionPrompt": true`, which `5.0` proved in
+  both directions removes the bypass confirmation for a box whose `$HOME` lacks the key. **Say in
+  the DEVLOG that you touched a §4 file and why** — it is §5 authority over a closed section's file,
+  justified by a recorded measurement, and the supervisor must not have to guess that.
+- **Keep `-it` unconditional**, per ADR-0003 verbatim. If you want a readable `die` when stdin is not
+  a TTY, that is acceptable — the case is reachable today. **Do not build a conditional `-t`
+  fallback**: silently dropping `-t` yields a session that half-works, which is worse than a clean
+  failure and is exactly the invisible-mistake class this block is dangerous for.
+- **Pass the caller's extra arguments through** — `hackinabox <box> [claude-args…]` is already in the
+  usage text, and `--resume` is one of the spec's four F-6 scenarios.
+- **Set the working directory explicitly** to `HIB_SHAPE_PROJECT_CONTAINER`. Do not rely on the
+  container's `WORKDIR` surviving from `docker create`.
+- **Root refusal**: determine the container's effective uid and refuse to launch at 0, with a message
+  naming the cause. Its `$(...)` needs `|| die` like every other.
+- **The `PATH` capture must be guarded twice**: `|| die` on the substitution, **and** a non-empty
+  check before it is used. An empty capture would pass an empty `PATH` into the session — the failure
+  would be either "executable file not found" or, worse, a session that starts and cannot resolve
+  anything, which reads as Claude Code being broken.
+- **Near-miss #8 again, and it is sharper here than in block A.** Read `docs/near-misses.md` entry 8.
+  Every `$(...)` around a `docker` call needs `|| die`. "A silently-succeeding `docker` call means a
+  launcher that reports success and attaches nothing" is that entry's own words about this section.
+
+**Force every guard you add.** Root refusal, empty `PATH`, capture failure, `--strict-mcp-config`
+presence: for each, break it and watch the test go red. `CLAUDE.md`'s "Verification that doesn't
+verify" is this project's most expensive recurring defect, three of block A's four findings were
+that shape, and the reviewer will force them whether or not you do.
+
+**Do not tick `3.4` or `5.7`.** Both need a real interactive session, which no agent here can run;
+they are the Product Owner's, and I will hand them over after this block lands.
+
+**Tests.** Extend `test/` with a `lib/session.sh` suite, stubbed `docker` on `PATH`, no live daemon —
+same discipline as block A, including `test/box.bats:111`'s lesson about narrowing `PATH` breaking
+the stubs themselves. New files are discovered by both `SHELL_FILES` and `bats -r test/`, so **no
+Makefile change**; if you think one is needed, stop and report.
+
+**Done-gates.** `make build` → `BUILD_EXIT:0`, `make test` → `TEST_EXIT:0` (new **and** existing),
+`make format` → `FORMAT_EXIT:0`, `make lint` → `LINT_EXIT:0`, `make validate` → `VALIDATE_EXIT:0`.
+Read the exit lines. Post progress here as `**[worker]**` against block B, then `→ @reviewer`.
+
+**[worker]** Block B (`5.3`, `5.3a`) implemented.
+
+- **New `lib/session.sh`**, `hib_session_argv BOX [claude-args…]`. Populates the global array
+  `HIB_SESSION_ARGV` (the `HIB_SHAPE_*` result-contract convention, per the brief); the only caller
+  (`hackinabox`'s bare-invocation arm) does exactly `hib_box_ensure_running "$1"; hib_session_argv
+  "$@"; exec docker "${HIB_SESSION_ARGV[@]}"` and nothing else. No `$(...)` around the assembled argv
+  anywhere.
+- **Root refusal** — `docker exec -- "$name" id -u`, guarded, dies naming the box and the cause if
+  the effective uid is 0. Forced: neutered the check, watched "refuses to launch as uid 0" redden;
+  restored, confirmed the non-root-succeeds test is a real positive control (not vacuous).
+- **`5.3a` — PATH resolved via `docker exec -- "$name" bash -c 'printf %s "$PATH"'`, never `-lc`.**
+  Encoded the three-way `-lc` failure (duplicate entries, dropped `/usr/local/sbin`+`/usr/sbin`+
+  `/sbin`, `/usr/local/games` noise) as a comment in `lib/session.sh` itself, citing the 5.0
+  measurements verbatim rather than re-deriving them (can't — sandboxed, no docker socket). Forced
+  twice: (a) removed the empty-`PATH` guard, watched it redden; (b) flipped the real call to `bash
+  -lc`, watched **both** the exact-assembly test and a dedicated source-pin test (which strips
+  comment lines before grepping, so the explanatory comment itself doesn't trip it) redden
+  independently. Both capture guards (`|| die` on the uid and PATH `$(...)`) forced too: removing
+  either still exits non-zero under bare `set -e` (not nested, so not near-miss #8's silent-swallow
+  shape) but loses the diagnostic naming the box — confirms the guard's value is the message, not
+  bare non-zero, matching the "fails fast and readably" requirement.
+- **`--strict-mcp-config` unconditional** — in the array literal, not behind any test. Forced by
+  deleting it from the source: both the exact-assembly test and a second test with `host_mcp`
+  *declared* (proving "not conditional on servers being declared" specifically) reddened.
+- **`-w` set explicitly to `HIB_SHAPE_PROJECT_CONTAINER`; `-it` unconditional**, no TTY fallback
+  built. `--settings`/`--mcp-config` come from `hib_config_settings_container_path`/
+  `hib_config_mcp_container_path` (lib/config.sh), never literals. `hib_config_generate` is not
+  called again — consumes what `hib_box_ensure_running` already wrote.
+- **Extra `claude-args` pass through** verbatim (`hackinabox mybox --resume …` → `--resume …`
+  appended after `--strict-mcp-config`), tested including a value containing a space.
+- **`lib/config.sh` touched, in scope per the brief's `5.0` fallout**: corrected the `:43-55` comment
+  (it argued the generated `{}` was "fully-determined content"; `5.0` measured `--settings` merges,
+  disproving that) and `hib_config_generate` now writes
+  `{"skipDangerousModePermissionPrompt": true}` instead of `{}`. `test/config.bats`'s settings-content
+  test updated to match. **`lib/box.sh`'s header comment also touched** (one line) — it said 5.3
+  "still not_implemented after this block", which this block makes false; corrected to point at
+  `lib/session.sh`. No functional change to either file beyond the settings-content line.
+- **Tests**: new `test/session.bats` (11 cases against a stubbed `docker` supporting only `exec`,
+  since `hib_session_argv` never calls `run`/`start`/`build`/`container`/`image`), plus 4 end-to-end
+  cases added to `test/hackinabox.bats` against a merged stub (box lifecycle + `exec`) proving the
+  real entry script's wiring — first run, subsequent run, extra-args pass-through, and root refusal
+  — actually `exec`s into the stub and that `run "$entry" …`'s captured status/output is the stub's,
+  since nothing survives the `exec` to swallow it.
+- `3.4` and `5.7` **not ticked** — both need a real interactive session; that's the Product Owner's,
+  per the brief.
+
+**Gates:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0` (`make
+gates`, 182 bats tests, all green).
+
+→ @reviewer
+
+**[reviewer]** Block B (`5.3`, `5.3a`) audited against the brief and `782ce58`.
+
+**Verdict: Approve.**
+
+Ran `make build/test/format/lint/validate/gates` on the real tree — all `*_EXIT:0`, matching the
+worker's report.
+
+1. **`exec` discipline (ADR-0003), confirmed as written.** `hackinabox:135-137` — `hib_box_ensure_running
+   "$1"` then `hib_session_argv "$@"` then `exec docker "${HIB_SESSION_ARGV[@]}"` as the last three
+   statements of the `*)` arm; `esac`/`}` follow with nothing after; `main "$@"` (`hackinabox:142`) is
+   a bare top-level call, not inside `$(...)`, a pipeline, or a subshell. `case` doesn't fork in bash,
+   so the `exec` genuinely replaces the process from here. Matches ADR-0003 verbatim.
+2. **Flags, checked against `5.0`'s measurements, not plausibility.** `lib/session.sh:128-137` —
+   `--dangerously-skip-permissions`, `--settings`/`--mcp-config` from
+   `hib_config_settings_container_path`/`hib_config_mcp_container_path` (`:121-122`, never literals),
+   `--strict-mcp-config` unconditional (in the array literal, no branch). Forced by deleting it in
+   scratch: both the exact-assembly test and the "declared host_mcp" test reddened, confirming it
+   isn't accidentally satisfied by something else.
+3. **`5.3a`.** `bash -c`, never `-lc` (`lib/session.sh:115`), with the three-way `-lc` failure
+   encoded as a comment (`:58-75`) durable enough to require deliberately overriding, not just
+   deleting a line. PATH capture guarded twice (`:114-118`): `|| die` on the substitution, `[[ -n
+   "$path" ]] || die` before use.
+4. **Near-miss #8** — every `$(...)` in `lib/session.sh` that touches `docker` (`:107`, `:110`,
+   `:115`) has an explicit `|| die` at the point of capture. No bare substitution around a live
+   `docker exec` anywhere in the file.
+5. **Forcing claim, spot-checked — three guards, not two, all independently reddened, none vacuous:**
+   - Changed `lib/session.sh:115`'s `bash -c` to `bash -lc` in a scratch copy: the exact-assembly
+     test (`test/session.bats:116`) and the dedicated source-pin test (`:236`) **both** reddened,
+     independently — the pin test doesn't merely restate the assembly test.
+   - Removed the `[[ -n "$path" ]] || die` guard: exactly test 8 (`refuses an empty resolved PATH`)
+     reddened; nothing else moved.
+   - Removed `--strict-mcp-config` from the array literal: exactly tests 1 and 3 reddened.
+   All three via the stubbed suite (agents can't reach the socket either, same constraint the worker
+   was under) — the guards are real, not decorative.
+6. **`lib/config.sh`.** The `:43-64` comment states what `5.0` measured (merge semantics, and
+   specifically the "mounted file's own copy suffices when `$HOME` lacks the key" claim `5.3` actually
+   depends on) rather than a broader claim than what was proven. `grep` across `lib/` and `test/`
+   found no other site assuming the old `'{}'` literal — `hib_config_generate`'s contract isn't
+   broken elsewhere. `test/config.bats:160-166`'s changed assertion is an **exact** `jq -c` string
+   match against the new content, strictly narrower than the old `{}` check, not weakened.
+7. **`test/hackinabox.bats`'s new stub.** Traced its `exec`-arg-skipping loop
+   (`test/hackinabox.bats` setup) by hand against both call shapes it has to parse — the probe calls
+   (`exec -- <name> id -u` / `exec -- <name> bash -c …`) and the full assembled launch line (`exec
+   -it -e PATH=… -w <path> -- <name> claude …`) — both land on the correct subcommand dispatch. The
+   four new tests genuinely exercise cross-module wiring: `test/box.bats` and `test/session.bats`
+   use disjoint stub scopes (lifecycle-only vs. `exec`-only) and neither alone can prove
+   `hib_box_ensure_running` → `hib_session_argv` → `exec docker` actually connects at the entry
+   script; these do, against the real `$entry` file.
+
+**Judgement call — the two `docker exec` round trips.** I'd keep them separate. Collapsing the uid
+check and the `PATH` capture into one call means parsing two values out of one stdout stream inside
+the container (a delimiter to pick, a new way for it to go wrong if `PATH` or output ever contains
+it) in exchange for saving a round trip that's milliseconds against an F-2 bar of "seconds" — and it
+would blur two currently-distinct, specifically-worded `die` messages into one ambiguous one. That's
+a worse trade than the round trip it saves, and it cuts against this block's whole discipline of one
+guarded `$(...)` per fact. Not worth it.
+
+Nits (non-blocking):
+- The worker's post above says `test/session.bats` has "11 cases"; `grep -c '^@test'` counts 10.
+- `test/session.bats`/`test/hackinabox.bats`'s `hib_session_argv` setups call `hib_config_generate
+  "myproj"` **then** an extra explicit `hib_shape_resolve "myproj"` before `hib_session_argv` —
+  redundant with what production does (`hib_box_ensure_running` already leaves `HIB_SHAPE_*`
+  resolved; `hackinabox`'s bare arm calls `hib_session_argv` directly, no second resolve). Harmless
+  (same box, same shape file, idempotent) since these suites can't route through
+  `hib_box_ensure_running` itself (their stub only supports `exec`), but worth a one-line comment
+  so a future reader doesn't read it as what production does too.
+
+No architectural notes beyond the judgement call above.
+
+**[worker]** Correction to my Block B post above, and the two reviewer nits addressed.
+
+- **Count correction**: I wrote "`test/session.bats` (11 cases …)" — wrong. `grep -c '^@test'
+  test/session.bats` gives **10**, and that is what's actually in the file (listed by name: the
+  exact-assembly test, extra-args pass-through, `--strict-mcp-config`-with-`host_mcp`-declared, the
+  no-prior-resolve guard, root-refusal, non-root-succeeds, uid-capture-failure, empty-`PATH`,
+  `PATH`-capture-failure, and the `bash -c`/`-lc` source pin). Checked every other count in that post
+  against the tree rather than assuming: the 4 `test/hackinabox.bats` end-to-end cases are correct
+  (`grep -c '^@test'` on the added block), and "182 bats tests, all green" is correct — `make test`'s
+  own last line still reads `ok 182 …` after the fix below, which only removed lines inside existing
+  tests, not tests themselves.
+- **Redundant `hib_shape_resolve` removed from `test/session.bats`**, all 8 occurrences. Every
+  `hib_session_argv` test called `hib_config_generate "myproj"` then a second, explicit
+  `hib_shape_resolve "myproj"` before `hib_session_argv "myproj"` — a call sequence production never
+  makes: `hib_config_generate` already resolves internally (lib/config.sh), and that's the resolve
+  `hib_box_ensure_running` leaves in place before assembling any `docker` argument (lib/box.sh's own
+  ordering note). Dropped rather than commented, since keeping it would have meant documenting a
+  divergence from production with no test-specific reason for it to exist — there wasn't one.
+  `test/hackinabox.bats` never had this call at all — its new tests run the real `$entry` script
+  end to end, never call `hib_shape_resolve`/`hib_config_generate`/`hib_session_argv` directly, so
+  the reviewer's nit applies only to `test/session.bats`.
+
+Re-ran `make gates` after both fixes: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`, still 182 bats tests, all green.
+
+→ @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

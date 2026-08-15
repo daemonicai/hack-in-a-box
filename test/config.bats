@@ -157,13 +157,13 @@ host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )'
 
 # --- hib_config_generate: settings.json --------------------------------------
 
-@test "generate writes an empty JSON object as settings.json" {
+@test "generate writes skipDangerousModePermissionPrompt=true as settings.json" {
   write_shape "mybox" 'project="$HOME/proj"'
   generate "mybox"
   [ "$status" -eq 0 ]
   run jq -c . "$scratch_home/.hackinabox/run/mybox/settings.json"
   [ "$status" -eq 0 ]
-  [ "$output" = "{}" ]
+  [ "$output" = '{"skipDangerousModePermissionPrompt":true}' ]
 }
 
 @test "generate produces valid JSON, verified by jq, not just non-empty output" {

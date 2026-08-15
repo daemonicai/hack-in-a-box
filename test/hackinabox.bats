@@ -11,12 +11,119 @@ setup() {
   scratch_home="$BATS_TEST_TMPDIR/home"
   mkdir -p "$scratch_home/.hackinabox/boxes"
   mkdir -p "$scratch_home/proj"
+
+  # A full docker stub (run/start/container/image/exec), used only by the
+  # "bare invocation" tests at the bottom -- box lifecycle and session
+  # argument assembly each have their own thorough suites (test/box.bats,
+  # test/session.bats) against the same kind of stub; what is worth proving
+  # HERE, at the entry-script level, is only that hackinabox's dispatch
+  # wires hib_box_ensure_running -> hib_session_argv -> `exec docker ...`
+  # correctly end to end -- the wiring a per-function unit test cannot see.
+  stub_bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$stub_bin"
+  docker_state="$BATS_TEST_TMPDIR/docker-state"
+  docker_log="$BATS_TEST_TMPDIR/docker.log"
+  mkdir -p "$docker_state/containers" "$docker_state/images"
+  : >"$docker_log"
+
+  cat >"$stub_bin/docker" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+state="$docker_state"
+printf '%s\n' "\$*" >>"$docker_log"
+
+cmd=\$1; shift
+case "\$cmd" in
+  info)
+    exit "\${DOCKER_STUB_INFO_EXIT:-0}"
+    ;;
+  container)
+    sub=\$1; shift
+    name="\${*: -1}"
+    [ "\$sub" = "inspect" ] || exit 1
+    [ -e "\$state/containers/\$name" ]
+    ;;
+  image)
+    sub=\$1; shift
+    name="\${*: -1}"
+    [ "\$sub" = "inspect" ] || exit 1
+    [ -e "\$state/images/\$name" ]
+    ;;
+  run)
+    exit_code="\${DOCKER_STUB_RUN_EXIT:-0}"
+    name=""
+    args=("\$@")
+    for ((i = 0; i < \${#args[@]}; i++)); do
+      if [ "\${args[\$i]}" = "--name" ]; then name="\${args[\$((i + 1))]:-}"; fi
+    done
+    if [ "\$exit_code" = "0" ] && [ -n "\$name" ]; then
+      touch "\$state/containers/\$name"
+    fi
+    exit "\$exit_code"
+    ;;
+  start)
+    exit "\${DOCKER_STUB_START_EXIT:-0}"
+    ;;
+  exec)
+    # Two call shapes reach here: hib_session_argv's own probes
+    # ("exec -- <name> id -u" / "exec -- <name> bash -c '...'"), and the
+    # final assembled launch line ("exec -it -e PATH=... -w <path> --
+    # <name> claude ..."). Skip past any docker-exec-side flags (-it takes
+    # no value, -e/-w each take one) up to the "--" or the container name,
+    # so both shapes land on the same command dispatch below.
+    args=("\$@")
+    i=0
+    while [ "\$i" -lt "\${#args[@]}" ]; do
+      case "\${args[\$i]}" in
+        -it) i=\$((i + 1)) ;;
+        -e | -w) i=\$((i + 2)) ;;
+        --)
+          i=\$((i + 1))
+          break
+          ;;
+        *) break ;;
+      esac
+    done
+    i=\$((i + 1)) # container name, not needed by the stub itself
+    subcmd="\${args[\$i]}"
+    i=\$((i + 1))
+    case "\$subcmd" in
+      id)
+        printf '%s\n' "\${DOCKER_STUB_UID:-1000}"
+        ;;
+      bash)
+        flag="\${args[\$i]}"
+        [ "\$flag" = "-c" ] || {
+          echo "docker-stub: expected 'bash -c', got 'bash \$flag'" >&2
+          exit 1
+        }
+        printf '%s' "\${DOCKER_STUB_PATH-/usr/local/bin:/usr/bin:/bin}"
+        ;;
+      claude)
+        exit "\${DOCKER_STUB_CLAUDE_EXIT:-0}"
+        ;;
+      *)
+        echo "docker-stub: unhandled exec command: \$subcmd" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo "docker-stub: unhandled invocation: \$cmd \$*" >&2
+    exit 1
+    ;;
+esac
+EOF
+  chmod +x "$stub_bin/docker"
 }
 
 write_shape() {
   local name=$1 content=$2
   printf '%s\n' "$content" >"$scratch_home/.hackinabox/boxes/$name.sh"
 }
+
+mark_image() { touch "$docker_state/images/$1"; }
+log_has() { grep -qF -- "$1" "$docker_log"; }
 
 @test "hackinabox exists and is executable" {
   [ -f "$entry" ]
@@ -164,4 +271,51 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ -n "$reserved" ]
   [ "$reserved" = "$usage_verbs" ]
   [ "$reserved" = "$case_verbs" ]
+}
+
+# --- bare invocation: hib_box_ensure_running -> hib_session_argv -> exec ----
+#
+# `exec` replaces the running bash process with the stub `docker`, so its
+# exit status and output ARE what bats observes for the whole `run "$entry"
+# ...` -- there is nothing left running to swallow it. That is what makes
+# this end-to-end wiring, not just a proxy for lib/box.sh's and
+# lib/session.sh's own suites.
+
+@test "hackinabox <box> on a fresh box creates the container, then execs docker exec -it ... claude with the full launch line" {
+  mark_image "hackinabox-base:latest"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox
+  [ "$status" -eq 0 ]
+  log_has "run -d --name hackinabox-mybox"
+  log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -w $scratch_home/proj -- hackinabox-mybox claude --dangerously-skip-permissions --settings /run/hackinabox/settings.json --mcp-config /run/hackinabox/mcp.json --strict-mcp-config"
+}
+
+@test "hackinabox <box> on an existing box starts (not recreates) it, then execs the same launch line" {
+  mark_image "hackinabox-base:latest"
+  mkdir -p "$docker_state/containers"
+  touch "$docker_state/containers/hackinabox-mybox"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox
+  [ "$status" -eq 0 ]
+  log_has "start -- hackinabox-mybox"
+  ! log_has "run -d"
+  log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -w $scratch_home/proj -- hackinabox-mybox claude"
+}
+
+@test "hackinabox <box> [claude-args...] passes the extra arguments through to the execd claude" {
+  mark_image "hackinabox-base:latest"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox --resume
+  [ "$status" -eq 0 ]
+  log_has "--strict-mcp-config --resume"
+}
+
+@test "hackinabox <box> refuses to launch as root end to end, and never reaches docker exec claude" {
+  mark_image "hackinabox-base:latest"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" DOCKER_STUB_UID=0 "$entry" mybox
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"uid 0"* ]]
+  [[ "$output" == *"root"* ]]
+  ! log_has "claude --dangerously-skip-permissions"
 }

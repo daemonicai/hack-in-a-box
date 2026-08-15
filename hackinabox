@@ -39,6 +39,8 @@ source "$hackinabox_dir/lib/config.sh"
 source "$hackinabox_dir/lib/preflight.sh"
 # shellcheck source=lib/box.sh
 source "$hackinabox_dir/lib/box.sh"
+# shellcheck source=lib/session.sh
+source "$hackinabox_dir/lib/session.sh"
 
 usage() {
   cat <<'EOF'
@@ -123,11 +125,16 @@ main() {
       not_implemented "$1"
       ;;
     *)
-      # Bare invocation: hackinabox <box> [claude-args...]. Block A (5.1,
-      # 5.2) gets the container created-if-absent/started-if-stopped;
-      # attaching the session itself is 5.3, still not_implemented.
+      # Bare invocation: hackinabox <box> [claude-args...]. hib_box_ensure_running
+      # (5.1/5.2) gets the container created-if-absent/started-if-stopped,
+      # regenerating settings.json/mcp.json as it goes; hib_session_argv
+      # (5.3/5.3a) assembles the exec'd `docker exec` invocation from
+      # HIB_SHAPE_* as it stands after that. Per ADR-0003 the `exec` below
+      # is this script's last line: nothing may run after it, and it must
+      # not be inside a subshell, a pipeline, or a command substitution.
       hib_box_ensure_running "$1"
-      not_implemented "$1"
+      hib_session_argv "$@"
+      exec docker "${HIB_SESSION_ARGV[@]}"
       ;;
   esac
 }
