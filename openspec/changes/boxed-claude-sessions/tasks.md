@@ -42,7 +42,7 @@
       `~/.hackinabox/env.sh` is where an installer that only *prints* instructions should have its
       environment written, and that `apt-get update` is needed before the first in-session
       `apt-get install`
-- [ ] 3.4 Verify: an existing box receives a bootstrap addition on next start, repeated starts make
+- [x] 3.4 Verify: an existing box receives a bootstrap addition on next start, repeated starts make
       no further changes, and a box left half-restructured by an interrupted start is repaired
       rather than skipped — **partially verified 2026-08-13**: repeated-start idempotency, the
       interrupted-start repair, a real `nvm` install surviving a restart, interactive-shell
@@ -63,7 +63,7 @@
 - [x] 4.3 Implement `hackinabox shape <box>`, printing every resolved opening
 - [x] 4.4 Generate `settings.json` and `mcp.json` from the resolved shape on every start, into a
       read-only mount
-- [ ] 4.5 Verify: the shape file is absent from inside a box, and a read-only mount rejects writes —
+- [x] 4.5 Verify: the shape file is absent from inside a box, and a read-only mount rejects writes —
       **blocked on §5**, which builds the only thing that can start a box. §4 closed with a
       supervisor `Approve` regardless: the work is done, the verification is not yet possible.
       **Widen this text when unblocking it** — it predates `4.4`, so it does not cover the generated
@@ -109,7 +109,10 @@
       receives newly added setup" silently reverts to unmet with nothing to catch it
 - [ ] 5.6 Implement listing boxes, reporting each box's state and image age
 - [ ] 5.7 Verify: first run creates and attaches; a later run attaches in seconds; exit codes
-      propagate; two terminals can share one box
+      propagate; two terminals can share one box — **partially verified 2026-08-15**: a later run
+      attached in 3s, and exit codes propagate through `exec docker exec` (0 from `--version`, 1 from
+      an unknown flag). **Outstanding**: first-run create-and-attach timing, and two terminals sharing
+      one box, which is **blocked on `5.4`**'s `shell` (block C)
 
 ## 6. Git access
 

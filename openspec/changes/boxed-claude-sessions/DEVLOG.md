@@ -6784,6 +6784,47 @@ naming an automated test as if it discharges a human-verification task is the sa
 citation-without-checking this whole remediation is about — flagging so it doesn't read as settled
 next time someone searches the DEVLOG for "4.5".)*
 
+**[architect]** Product Owner verification, 2026-08-15, run against a real box built by the launcher's
+own code path (`hib_box_ensure_running`), driver `~/hib-spike/verify.sh`.
+
+**`3.4` — PASSES, and is now ticked.** Its outstanding leg was the one blocked on `5.3a`: a session
+could not resolve a tool installed earlier. Measured with a control on both sides:
+
+| | result |
+|---|---|
+| raw container process env | no `nvm` directory |
+| the box's shell `PATH` (`bash -c`) | `/home/hib/.nvm/versions/node/v24.19.0/bin` present |
+| session **without** `5.3a`'s `-e PATH` (negative control) | `NOT-FOUND` |
+| session launched by `hackinabox` | `/home/hib/.nvm/versions/node/v24.19.0/bin/node` |
+
+The control reproduces the exact 2026-08-13 failure, so the difference is `5.3a` and not the tool
+merely being installed. **What this does and does not cover, stated precisely** — the tool was
+installed in an earlier session in a *previous* box, and its `$HOME` volume was cloned forward twice.
+So what is verified is the mechanism `3.4` names (a `.bashrc`-appended `PATH` resolving in a fresh
+Claude Code tool shell), demonstrated across a container recreate and two volume clones rather than
+across a single exit-and-restart. That is stronger in persistence and weaker in literalness; the
+earlier parts of `3.4` — bootstrap addition on next start, repeated starts idempotent, interrupted
+start repaired — were confirmed live on 2026-08-13 and are unaffected.
+
+**`4.5` — PASSES, and is now ticked.** Run twice: once against the file-mount build, then again after
+the directory-mount fix, since it asserts on exactly the mount that changed. Shape file unreachable
+inside the box; `~/.hackinabox/boxes` and `~/.hackinabox/run` unreachable; both generated files and
+the declared `~/.gitconfig` mount reject writes. **With a positive control** — the project directory
+accepts a write — without which three "write rejected" results could all be failing for an unrelated
+reason and would read as a pass. `4.5`'s text predated `4.4`; this run covers the generated config
+mount too, which is the widening `## NEXT` asked for.
+
+Incidental, worth recording so nobody rediscovers it in alarm: because container paths mirror host
+paths (4.2a), Docker materialises the **empty parent directories** of the project's own path inside
+the box. Only the mount point appears — no siblings, no shape files. Not a shape leak; a box already
+knows its own project path by definition.
+
+**`5.7` — PARTIALLY verified, NOT ticked.** A later run attached in **3s** (upper bound: it includes
+Claude Code answering), and exit codes propagate through `exec docker exec` — `0` from `--version`,
+`1` from an unknown flag, so the status is not swallowed. **Outstanding:** first-run create-and-attach
+(`verify.sh first`, which drops the container and keeps the volume), and *two terminals share one
+box*, which is blocked on `5.4`'s `shell` in block C.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
