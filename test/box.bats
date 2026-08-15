@@ -19,9 +19,15 @@ setup() {
   mkdir -p "$stub_bin"
   docker_state="$BATS_TEST_TMPDIR/docker-state"
   docker_log="$BATS_TEST_TMPDIR/docker.log"
-  mkdir -p "$docker_state/containers" "$docker_state/images"
+  mkdir -p "$docker_state/containers" "$docker_state/images" "$docker_state/running" "$docker_state/volumes"
   : >"$docker_log"
 
+  # State model: $docker_state/containers/<name> = created,
+  # $docker_state/running/<name> = currently running (present alongside a
+  # containers/ marker; a `stop` removes only the running/ marker, `rm`
+  # removes both). $docker_state/images/<tag>, when present, HOLDS the
+  # image's "Created" timestamp as its file content, so `image inspect -f
+  # '{{.Created}}'` (hib_box_image_created) has something real to print.
   cat >"$stub_bin/docker" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -35,15 +41,41 @@ case "\$cmd" in
     ;;
   container)
     sub=\$1; shift
-    name="\${*: -1}"
     [ "\$sub" = "inspect" ] || exit 1
-    [ -e "\$state/containers/\$name" ]
+    fmt=""
+    args=()
+    while [ \$# -gt 0 ]; do
+      case "\$1" in
+        -f) fmt="\$2"; shift 2 ;;
+        --) shift ;;
+        *) args+=("\$1"); shift ;;
+      esac
+    done
+    name="\${args[-1]}"
+    [ -e "\$state/containers/\$name" ] || exit 1
+    if [ -n "\$fmt" ]; then
+      if [ -e "\$state/running/\$name" ]; then printf 'true'; else printf 'false'; fi
+    fi
+    exit 0
     ;;
   image)
     sub=\$1; shift
-    name="\${*: -1}"
     [ "\$sub" = "inspect" ] || exit 1
-    [ -e "\$state/images/\$name" ]
+    fmt=""
+    args=()
+    while [ \$# -gt 0 ]; do
+      case "\$1" in
+        -f) fmt="\$2"; shift 2 ;;
+        --) shift ;;
+        *) args+=("\$1"); shift ;;
+      esac
+    done
+    name="\${args[-1]}"
+    [ -e "\$state/images/\$name" ] || exit 1
+    if [ -n "\$fmt" ]; then
+      cat "\$state/images/\$name"
+    fi
+    exit 0
     ;;
   build)
     exit_code="\${DOCKER_STUB_BUILD_EXIT:-0}"
@@ -53,7 +85,7 @@ case "\$cmd" in
       if [ "\${args[\$i]}" = "-t" ]; then tag="\${args[\$((i + 1))]:-}"; fi
     done
     if [ "\$exit_code" = "0" ] && [ -n "\$tag" ]; then
-      touch "\$state/images/\$tag"
+      printf '%s' "\${DOCKER_STUB_IMAGE_CREATED:-2026-01-01T00:00:00Z}" >"\$state/images/\$tag"
     fi
     exit "\$exit_code"
     ;;
@@ -66,11 +98,44 @@ case "\$cmd" in
     done
     if [ "\$exit_code" = "0" ] && [ -n "\$name" ]; then
       touch "\$state/containers/\$name"
+      touch "\$state/running/\$name"
     fi
     exit "\$exit_code"
     ;;
   start)
-    exit "\${DOCKER_STUB_START_EXIT:-0}"
+    exit_code="\${DOCKER_STUB_START_EXIT:-0}"
+    name="\${*: -1}"
+    if [ "\$exit_code" = "0" ]; then touch "\$state/running/\$name"; fi
+    exit "\$exit_code"
+    ;;
+  stop)
+    exit_code="\${DOCKER_STUB_STOP_EXIT:-0}"
+    name="\${*: -1}"
+    if [ "\$exit_code" = "0" ]; then rm -f "\$state/running/\$name"; fi
+    exit "\$exit_code"
+    ;;
+  rm)
+    exit_code="\${DOCKER_STUB_RM_EXIT:-0}"
+    name="\${*: -1}"
+    if [ "\$exit_code" = "0" ]; then
+      rm -f "\$state/containers/\$name" "\$state/running/\$name"
+    fi
+    exit "\$exit_code"
+    ;;
+  volume)
+    sub=\$1; shift
+    case "\$sub" in
+      rm)
+        exit_code="\${DOCKER_STUB_VOLUME_RM_EXIT:-0}"
+        name="\${*: -1}"
+        if [ "\$exit_code" = "0" ]; then rm -f "\$state/volumes/\$name"; fi
+        exit "\$exit_code"
+        ;;
+      *)
+        echo "docker-stub: unhandled volume subcommand: \$sub" >&2
+        exit 1
+        ;;
+    esac
     ;;
   *)
     echo "docker-stub: unhandled invocation: \$cmd \$*" >&2
@@ -99,8 +164,13 @@ write_shape() {
   printf '%s\n' "$content" >"$scratch_home/.hackinabox/boxes/$name.sh"
 }
 
-mark_container() { touch "$docker_state/containers/$1"; }
-mark_image() { touch "$docker_state/images/$1"; }
+mark_container() {
+  touch "$docker_state/containers/$1"
+  touch "$docker_state/running/$1"
+}
+mark_stopped_container() { touch "$docker_state/containers/$1"; }
+mark_image() { printf '%s' "${2:-2026-01-01T00:00:00Z}" >"$docker_state/images/$1"; }
+mark_volume() { touch "$docker_state/volumes/$1"; }
 log_has() { grep -qF -- "$1" "$docker_log"; }
 
 # path_without_jq
@@ -133,6 +203,36 @@ run_box_script() {
   run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$@" \
     bash -c "set -euo pipefail; $load_libs
 $script" _ "$repo_root"
+}
+
+# run_box_script_stdin STDIN SCRIPT [ENV_VARS...]
+# Like run_box_script, but with STDIN fed to the invoked bash -c process —
+# needed only by hib_box_reset's confirmation prompt, which reads from
+# stdin rather than taking a flag. A here-string (`<<<`) is NOT closed
+# stdin -- it hands `read` one line (the string plus the here-string's own
+# trailing newline), which `read` consumes successfully. Use this helper
+# only for an actual answer (including a deliberately blank one); use
+# run_box_script_closed_stdin below for genuine EOF (near-miss #10).
+run_box_script_stdin() {
+  local stdin_data=$1 script=$2
+  shift 2
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$@" \
+    bash -c "set -euo pipefail; $load_libs
+$script" _ "$repo_root" <<<"$stdin_data"
+}
+
+# run_box_script_closed_stdin SCRIPT [ENV_VARS...]
+# Like run_box_script, but with stdin genuinely CLOSED (`</dev/null`), not
+# fed a blank line — the only thing that makes `read` itself return
+# non-zero, distinct from run_box_script_stdin "" above (near-miss #10:
+# a here-string is not EOF, and a test asserting EOF behaviour through one
+# is pinned to the wrong condition).
+run_box_script_closed_stdin() {
+  local script=$1
+  shift
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$@" \
+    bash -c "set -euo pipefail; $load_libs
+$script" _ "$repo_root" </dev/null
 }
 
 # --- naming: hib_box_container_name / _volume_name / _image_tag ------------
@@ -432,4 +532,228 @@ ssh_agent=yes
   log_has "build -t hackinabox-myproj:latest"
   ! log_has "run -d"
   ! log_has "start --"
+}
+
+# --- hib_box_stop (5.5) -------------------------------------------------------
+
+@test "stop invokes docker stop on the box's container name" {
+  mark_container "hackinabox-myproj"
+  run_box_script 'hib_box_stop "myproj"'
+  [ "$status" -eq 0 ]
+  log_has "stop -- hackinabox-myproj"
+}
+
+@test "stop dies naming the box when docker stop fails" {
+  run_box_script 'hib_box_stop "myproj"' DOCKER_STUB_STOP_EXIT=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker stop failed"* ]]
+  [[ "$output" == *"myproj"* ]]
+}
+
+# Block C review, blocker 1: hib_box_stop was the one lifecycle verb that
+# never ran the universal Docker-reachable check, and nothing pinned that
+# gap -- DOCKER_STUB_INFO_EXIT appeared exactly once in the whole block
+# (list's own test), covering none of stop/rebuild/reset/shell.
+@test "stop dies with the standard 'runtime is not running' message when the docker socket is unreachable" {
+  mark_container "hackinabox-myproj"
+  run_box_script 'hib_box_stop "myproj"' DOCKER_STUB_INFO_EXIT=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"container runtime is not running"* ]]
+  ! log_has "stop --"
+}
+
+# --- hib_box_container_state / hib_box_image_created (5.6) -------------------
+
+@test "container_state reports 'not created' for a box whose container has never existed" {
+  run_box_script 'hib_box_container_state "myproj"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "not created" ]
+}
+
+@test "container_state reports 'running' for a running container" {
+  mark_container "hackinabox-myproj"
+  run_box_script 'hib_box_container_state "myproj"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "running" ]
+}
+
+@test "container_state reports 'stopped' for a created-but-not-running container" {
+  mark_stopped_container "hackinabox-myproj"
+  run_box_script 'hib_box_container_state "myproj"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "stopped" ]
+}
+
+@test "image_created prints the per-project image's timestamp when a per-project tag exists" {
+  mark_image "hackinabox-myproj:latest" "2026-02-02T00:00:00Z"
+  mark_image "hackinabox-base:latest" "2020-01-01T00:00:00Z"
+  run_box_script 'hib_box_image_created "myproj"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "2026-02-02T00:00:00Z" ]
+}
+
+@test "image_created falls back to the base image's timestamp when there is no per-project tag" {
+  mark_image "hackinabox-base:latest" "2020-01-01T00:00:00Z"
+  run_box_script 'hib_box_image_created "myproj"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "2020-01-01T00:00:00Z" ]
+}
+
+@test "image_created reports 'no image' when neither the per-project tag nor the base image exists" {
+  run_box_script 'hib_box_image_created "myproj"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "no image" ]
+}
+
+# --- hib_box_known_names (5.6) ------------------------------------------------
+
+@test "known_names lists every box's shape file, sorted, one name per line" {
+  write_shape "zebra" 'project="$HOME/proj"'
+  write_shape "alpha" 'project="$HOME/proj"'
+  run_box_script 'hib_box_known_names'
+  [ "$status" -eq 0 ]
+  [ "$output" = "alpha
+zebra" ]
+}
+
+@test "known_names prints nothing, not an error, when no box has ever been declared" {
+  rm -rf "$scratch_home/.hackinabox/boxes"
+  run_box_script 'hib_box_known_names; echo "STATUS-$?"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "STATUS-0" ]
+}
+
+# --- hib_box_rebuild (5.5) -----------------------------------------------------
+#
+# "docker rm + docker run, never docker restart" (5.5's own wording, and the
+# supervisor-carried §2/§3 finding it cites) — pinned both behaviourally
+# (the log has "rm -f" and a fresh "run -d", the volume is never named) and
+# by absence (no "restart" anywhere in the log).
+
+@test "rebuild removes the existing container with docker rm -f, then recreates it via the create path" {
+  mark_image "hackinabox-base:latest"
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_box_script 'hib_box_rebuild "myproj"'
+  [ "$status" -eq 0 ]
+  log_has "rm -f -- hackinabox-myproj"
+  log_has "run -d --name hackinabox-myproj"
+  ! log_has "restart"
+}
+
+@test "rebuild never names the \$HOME volume at all, so it cannot be removed" {
+  mark_image "hackinabox-base:latest"
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_box_script 'hib_box_rebuild "myproj"'
+  [ "$status" -eq 0 ]
+  ! log_has "hackinabox-myproj-home"
+  ! log_has "volume"
+}
+
+@test "rebuild on a box with no existing container just creates it (no docker rm attempted)" {
+  mark_image "hackinabox-base:latest"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_box_script 'hib_box_rebuild "myproj"'
+  [ "$status" -eq 0 ]
+  ! log_has "rm -f"
+  log_has "run -d --name hackinabox-myproj"
+}
+
+@test "rebuild does not run the mount or SSH-agent preflight checks" {
+  mark_image "hackinabox-base:latest"
+  write_shape "myproj" '
+project="$HOME/proj"
+readonly_mounts=( "$HOME/does-not-exist" )
+ssh_agent=yes
+'
+  run_box_script 'hib_box_rebuild "myproj"' SSH_ADD_STUB_EXIT=2
+  [ "$status" -eq 0 ]
+  log_has "run -d --name hackinabox-myproj"
+}
+
+@test "rebuild dies naming the box when docker rm fails, and never reaches create" {
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_box_script 'hib_box_rebuild "myproj"' DOCKER_STUB_RM_EXIT=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker rm failed"* ]]
+  [[ "$output" == *"myproj"* ]]
+  ! log_has "run -d"
+}
+
+# --- hib_box_reset (5.5) -------------------------------------------------------
+#
+# "destroys the $HOME volume, and only that" — every test here also asserts
+# the project directory is never named in any docker invocation, which is
+# the positive-control half of "reset never touches the project directory":
+# without it, a reset that also nuked the project mount would leave the
+# same docker.log substrings this suite already checks for, and pass.
+
+@test "reset with 'yes' confirmed removes the container, then the volume, naming both first" {
+  mark_container "hackinabox-myproj"
+  mark_volume "hackinabox-myproj-home"
+  run_box_script_stdin "yes" 'hib_box_reset "myproj"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"hackinabox-myproj"* ]]
+  [[ "$output" == *"hackinabox-myproj-home"* ]]
+  log_has "rm -f -- hackinabox-myproj"
+  log_has "volume rm -- hackinabox-myproj-home"
+  ! log_has "$scratch_home/proj"
+}
+
+@test "reset removes the volume even when the box's container was never created" {
+  mark_volume "hackinabox-myproj-home"
+  run_box_script_stdin "yes" 'hib_box_reset "myproj"'
+  [ "$status" -eq 0 ]
+  ! log_has "rm -f"
+  log_has "volume rm -- hackinabox-myproj-home"
+}
+
+@test "reset without typing 'yes' destroys nothing" {
+  mark_container "hackinabox-myproj"
+  mark_volume "hackinabox-myproj-home"
+  run_box_script_stdin "no" 'hib_box_reset "myproj"'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cancelled"* ]]
+  ! log_has "rm -f"
+  ! log_has "volume rm"
+}
+
+@test "reset with a blank answer (empty line, not 'yes') destroys nothing" {
+  mark_container "hackinabox-myproj"
+  mark_volume "hackinabox-myproj-home"
+  run_box_script_stdin "" 'hib_box_reset "myproj"'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cancelled"* ]]
+  ! log_has "rm -f"
+  ! log_has "volume rm"
+}
+
+# Block C review, blocker 2 / near-miss #10: a here-string (`<<<""`, used
+# by the test above) is NOT closed stdin -- it hands `read` a blank line,
+# which `read -r reply || true` consumes successfully regardless of
+# whether `|| true` is even present. Only genuine EOF (`</dev/null`) makes
+# `read` itself fail, which is the actual condition `|| true` exists to
+# survive: without it, `set -e` aborts the function silently at the failed
+# `read`, before the "cancelled" message that explains why nothing
+# happened ever runs. This test is what actually pins that guard; the one
+# above pins a different, also-real input (a blank answer typed at the
+# prompt).
+@test "reset with genuine closed stdin (true EOF) destroys nothing and still reports cancellation" {
+  mark_container "hackinabox-myproj"
+  mark_volume "hackinabox-myproj-home"
+  run_box_script_closed_stdin 'hib_box_reset "myproj"'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cancelled"* ]]
+  ! log_has "rm -f"
+  ! log_has "volume rm"
+}
+
+@test "reset dies naming the box when docker volume rm fails" {
+  mark_volume "hackinabox-myproj-home"
+  run_box_script_stdin "yes" 'hib_box_reset "myproj"' DOCKER_STUB_VOLUME_RM_EXIT=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker volume rm failed"* ]]
+  [[ "$output" == *"myproj"* ]]
 }

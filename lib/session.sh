@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# hack-in-a-box — session launch: attaching Claude Code to a running box
-# (session-launcher spec, task 5.3, 5.3a).
+# hack-in-a-box — session launch: attaching Claude Code to a running box,
+# and opening a plain interactive shell in one
+# (session-launcher spec, task 5.3, 5.3a, 5.4).
 #
 # lib/box.sh is "the box's container exists and is running"; this file is
 # "attach a session to it" — the last step ADR-0003 names explicitly: the
@@ -89,6 +90,24 @@
 # rather than let the CLI fail confusingly after a container has already
 # been created and started.
 
+# hib_box_resolve_path BOX NAME
+# Captures BOX's real shell PATH the 5.3a way (`bash -c`, never
+# `bash -lc` — see the header above). Shared by hib_session_argv and
+# hib_shell_argv so BOTH resolve PATH through the exact same probe: that
+# is what makes "an interactive shell ... resolves the same tools and
+# environment the session sees" (session-launcher spec) an equivalence the
+# code itself guarantees, rather than two independently-written probes
+# that merely happen to agree today.
+hib_box_resolve_path() {
+  local box=$1 name=$2
+  local path
+  path=$(docker exec -- "$name" bash -c 'printf %s "$PATH"') ||
+    die "could not resolve box '$box''s shell PATH (docker exec failed)"
+  [[ -n "$path" ]] ||
+    die "box '$box' resolved an empty \$PATH; refusing to launch a session that could resolve no tools"
+  printf '%s\n' "$path"
+}
+
 # hib_session_argv BOX [claude-args...]
 # Populates the global array HIB_SESSION_ARGV with a full `docker`
 # argument list — `exec -it … -- <container> claude …` — ready for a caller
@@ -112,10 +131,7 @@ hib_session_argv() {
     die "box '$box' would run Claude Code as uid 0 (root); refusing, because Claude Code rejects --dangerously-skip-permissions as root. Give the project's Dockerfile a non-root USER."
 
   local path
-  path=$(docker exec -- "$name" bash -c 'printf %s "$PATH"') ||
-    die "could not resolve box '$box''s shell PATH (docker exec failed)"
-  [[ -n "$path" ]] ||
-    die "box '$box' resolved an empty \$PATH; refusing to launch a session that could resolve no tools"
+  path=$(hib_box_resolve_path "$box" "$name") || die "could not resolve box '$box''s shell PATH"
 
   local settings_container mcp_container
   settings_container=$(hib_config_settings_container_path) || die "could not resolve settings.json's container path"
@@ -135,4 +151,60 @@ hib_session_argv() {
     --mcp-config "$mcp_container" --strict-mcp-config
   )
   HIB_SESSION_ARGV+=("$@")
+}
+
+# --- 5.4: an interactive shell, sharing the START path only ---------------
+#
+# 9.3 (Product Owner, 2026-08-15): `shell` starts a stopped box but NEVER
+# creates one. Asking for a shell must not trigger a multi-minute image
+# build as a side effect, while a box that merely happens to be stopped
+# should not cost a second command — so `shell` shares hib_box_start
+# (lib/box.sh), not hib_box_create/hib_box_ensure_running. It dies naming
+# the box and pointing at `hackinabox <box>` when no container exists at
+# all.
+#
+# Preflight here is the same selective set lib/box.sh's stop/rebuild/reset
+# use: only "is docker reachable" — a shape's declared mounts or SSH agent
+# are irrelevant to attaching a shell to an already-running box.
+
+# hib_shell_argv BOX
+# Populates the global array HIB_SHELL_ARGV with a full `docker` argument
+# list — `exec -it -e PATH=... -- <container> bash` — ready for a caller
+# to run as `exec docker "${HIB_SHELL_ARGV[@]}"`. Like hib_session_argv,
+# this file never calls `exec` itself.
+#
+# Plain interactive `bash` — NOT `bash -l`/`bash -lc`. `docs/architecture-notes.md`
+# once proposed `-l`; that is wrong for the same reason 5.3a's header
+# documents above: on this image, `/etc/profile` RESETS PATH for a
+# non-root user rather than augmenting it, dropping /usr/local/sbin,
+# /usr/sbin, /sbin and duplicating entries, which would make the human's
+# shell resolve a DIFFERENT PATH from the session's — defeating the exact
+# spec clause this command exists to satisfy. The PATH passed here comes
+# from hib_box_resolve_path, the identical probe hib_session_argv uses,
+# rather than trusting that plain interactive bash sourcing ~/.bashrc on
+# its own independently lands on the same value.
+hib_shell_argv() {
+  local box=$1
+  hib_preflight_docker
+
+  local name
+  name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
+
+  hib_box_container_exists "$box" ||
+    die "box '$box' has no container yet; run 'hackinabox $box' to create it"
+
+  hib_box_start "$box"
+
+  local path
+  path=$(hib_box_resolve_path "$box" "$name") || die "could not resolve box '$box''s shell PATH"
+
+  # This is the function's return value — the same result-contract
+  # convention lib/shape.sh's HIB_SHAPE_* fields and this file's own
+  # HIB_SESSION_ARGV already establish (HIB_SESSION_ARGV avoids the same
+  # warning only because it happens to have a later `+=` in this file;
+  # HIB_SHELL_ARGV has no second use here at all, only in hackinabox,
+  # which shellcheck cannot see across). Justified once, as lib/shape.sh's
+  # header already does for the same reason.
+  # shellcheck disable=SC2034
+  HIB_SHELL_ARGV=(exec -it -e "PATH=$path" -- "$name" bash)
 }

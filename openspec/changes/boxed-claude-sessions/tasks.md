@@ -101,18 +101,19 @@
       process environment verbatim — so `BASH_ENV` alone leaves a session unable to run the tools it
       installed. **Added 2026-08-13 (Product Owner)** after `3.4` verification found a fresh session
       could not resolve `node` from an `nvm` install that `docker exec bash -c` resolved fine
-- [ ] 5.4 Implement `hackinabox shell <box>` opening an interactive shell in the running box
-- [ ] 5.5 Implement `hackinabox stop`, `rebuild`, and a separately named destructive `reset`.
+- [x] 5.4 Implement `hackinabox shell <box>` opening an interactive shell in the running box
+- [x] 5.5 Implement `hackinabox stop`, `rebuild`, and a separately named destructive `reset`.
       **`rebuild` MUST be `docker rm` + `docker run`, never `docker restart`** — image layers,
       `ENTRYPOINT` and `ENV` all freeze into a container at `docker create`, so a plain start runs
       the *old* bootstrap and regenerates the *old* head, and `box-state`'s "an existing box
       receives newly added setup" silently reverts to unmet with nothing to catch it
-- [ ] 5.6 Implement listing boxes, reporting each box's state and image age
+- [x] 5.6 Implement listing boxes, reporting each box's state and image age
 - [ ] 5.7 Verify: first run creates and attaches; a later run attaches in seconds; exit codes
       propagate; two terminals can share one box — **partially verified 2026-08-15**: a later run
       attached in 3s, and exit codes propagate through `exec docker exec` (0 from `--version`, 1 from
       an unknown flag). **Outstanding**: first-run create-and-attach timing, and two terminals sharing
-      one box, which is **blocked on `5.4`**'s `shell` (block C)
+      one box — the latter was blocked on `5.4`'s `shell` and is **unblocked as of block C
+      (2026-08-15)**; both remaining legs need a real box and are the Product Owner's to run
 
 ## 6. Git access
 
@@ -147,6 +148,10 @@
 - [ ] 9.1 Determine whether the auto-updater fires on interactive start and whether it interrupts
 - [x] 9.2 Confirm `--strict-mcp-config` clears the account connector list in an interactive `/mcp` —
       **confirmed 2026-08-13**: `/mcp` reports no servers. Keep a regression test for it
-- [ ] 9.3 Decide whether `hackinabox shell` starts a stopped box and whether it shares the
-      create-if-absent path
+- [x] 9.3 Decide whether `hackinabox shell` starts a stopped box and whether it shares the
+      create-if-absent path — **decided 2026-08-15 (Product Owner)**: `shell` starts a stopped box
+      but **never creates one**, refusing on a missing container with a message naming the box and
+      pointing at `hackinabox <box>`. It shares the *start* path, not the *create* path — asking for
+      a shell must not trigger a multi-minute image build as a side effect, while a box that merely
+      happens to be stopped should not cost a second command. Implemented in `5.4` (block C)
 - [ ] 9.4 Add a prune step for accumulated Claude Code versions in the volume, if it proves necessary

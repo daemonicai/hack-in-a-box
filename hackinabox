@@ -104,6 +104,38 @@ print_shape() {
   fi
 }
 
+# list_boxes
+# hackinabox list's body (task 5.6). Known boxes are the shape files under
+# ~/.hackinabox/boxes/*.sh; this prints each one's container state and
+# image age (lib/box.sh owns both queries). hib_preflight_docker runs once
+# up front rather than once per box: a dead docker socket should stop the
+# whole listing loudly, not surface as an unexplained per-row gap. Must
+# not fail on a box that merely has a shape file and no container yet —
+# that state is exactly what `list` exists to report (lib/box.sh's
+# hib_box_container_state/hib_box_image_created never die on it).
+list_boxes() {
+  hib_preflight_docker
+
+  local -a names=()
+  local n
+  while IFS= read -r n; do
+    [[ -n "$n" ]] || continue
+    names+=("$n")
+  done < <(hib_box_known_names)
+
+  if [[ ${#names[@]} -eq 0 ]]; then
+    printf 'No boxes declared (add a shape file under %s/.hackinabox/boxes/).\n' "$HOME"
+    return 0
+  fi
+
+  local box state created
+  for box in "${names[@]}"; do
+    state=$(hib_box_container_state "$box") || die "could not determine box '$box''s container state"
+    created=$(hib_box_image_created "$box") || die "could not determine box '$box''s image age"
+    printf '%-20s %-12s image: %s\n' "$box" "$state" "$created"
+  done
+}
+
 main() {
   if [[ $# -eq 0 ]]; then
     usage >&2
@@ -119,10 +151,28 @@ main() {
       [[ $# -ge 2 ]] || die "usage: hackinabox shape <box>"
       print_shape "$2"
       ;;
-    shell | stop | rebuild | reset | list)
-      # Box lifecycle lands in section 5; shape is the first arm with a
-      # real body (task 4.3) because block A gave it something to resolve.
-      not_implemented "$1"
+    shell)
+      [[ $# -ge 2 ]] || die "usage: hackinabox shell <box>"
+      hib_shell_argv "$2"
+      # Per ADR-0003 the `exec` below is this script's last line for this
+      # arm: nothing may run after it, and it must not be inside a
+      # subshell, a pipeline, or a command substitution.
+      exec docker "${HIB_SHELL_ARGV[@]}"
+      ;;
+    stop)
+      [[ $# -ge 2 ]] || die "usage: hackinabox stop <box>"
+      hib_box_stop "$2"
+      ;;
+    rebuild)
+      [[ $# -ge 2 ]] || die "usage: hackinabox rebuild <box>"
+      hib_box_rebuild "$2"
+      ;;
+    reset)
+      [[ $# -ge 2 ]] || die "usage: hackinabox reset <box>"
+      hib_box_reset "$2"
+      ;;
+    list)
+      list_boxes
       ;;
     *)
       # Bare invocation: hackinabox <box> [claude-args...]. hib_box_ensure_running

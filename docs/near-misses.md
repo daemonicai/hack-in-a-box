@@ -21,7 +21,7 @@ Five distinct mechanisms so far. Recognising the shape is faster than rediscover
    its scope was derived from what existed when it was written. Instances 1, 7.
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
-3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instance 5.
+3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5, 10.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -189,6 +189,40 @@ Three things make this one distinct from the eight above:
 first time the committed launcher was pointed at an existing container by a human rather than a test.
 **Fix:** mount the directory read-only at `/run/hackinabox`, keeping the atomic rename; correct the
 architecture note, this file, and the block A instruction that repeated the error.
+
+---
+
+### 10. A here-string is not EOF
+
+**Section 5, block C review.** `hib_box_reset`'s confirmation prompt reads `read -r reply || true`,
+where `|| true` exists specifically to survive genuinely closed stdin: without it, a failed `read`
+under `set -e` aborts the function immediately, before the `die "...cancelled..."` message that
+explains why nothing happened ever runs. The regression test for "closed stdin" fed it via
+`run_box_script_stdin ""`, a Bash here-string (`<<<"$data"`).
+
+A here-string does **not** close stdin. It hands `read` one line — the empty string plus the
+here-string's own trailing newline — which `read -r reply` consumes successfully: `status=0`,
+`reply=""`. Minimal repro:
+
+```bash
+read -r x <<<""      ; echo "status=$? x=[$x]"   # status=0 x=[]  -- NOT EOF
+read -r x </dev/null ; echo "status=$?"           # status=1      -- genuine EOF
+```
+
+The test therefore exercised "typed a blank line and pressed enter" (a real, valid input, worth its
+own coverage) while claiming to exercise "closed stdin" — a different condition that happens to
+produce the same die message today, for an unrelated reason (the `[[ "$reply" == "yes" ]] || die`
+check downstream of the `read`, not the `|| true` guard itself). Deleting `|| true` and running the
+existing test unmodified left it green: **an assertion that cannot fail**, the same shape as
+instance 5, this time in the block whose own brief called out exactly this failure mode by name — for
+the `bash`/`-l` pin, one guard over.
+
+**Found by:** the reviewer, forcing the guard per the review's own instructions — delete it, run the
+existing test unmodified, watch it stay green — rather than reading the code and trusting it.
+**Fix:** a second test harness (`</dev/null`, genuine EOF) alongside the here-string one; the original
+test kept and renamed to what it actually covers (a blank typed answer), a new test added for true EOF
+and confirmed, by forcing, to redden when `|| true` is removed while the blank-line test stays green.
+**Cost:** nil — caught in review, before commit.
 
 ---
 

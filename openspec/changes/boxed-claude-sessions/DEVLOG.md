@@ -6825,14 +6825,397 @@ Claude Code answering), and exit codes propagate through `exec docker exec` — 
 (`verify.sh first`, which drops the container and keeps the volume), and *two terminals share one
 box*, which is blocked on `5.4`'s `shell` in block C.
 
+**[architect]** **Block C resumed (new session, 2026-08-15).** Re-briefing the block C brief above
+(`5.4` `shell`, `5.5` `stop`/`rebuild`/`reset`, `5.6` `list`, closing `9.3`) **unchanged** — it was
+written, then deliberately stopped before any code was written so blocks A and B could be verified
+against a real box first, which is what found near-miss #9. Nothing in it is stale. Two additions the
+worker must fold in, both landed *after* the brief was written:
+
+- **The config mount is now a read-only directory at `/run/hackinabox`** (`116cabe`, near-miss #9).
+  `rebuild`'s create path is block A's, so it inherits this; do not reintroduce single-file mounts.
+- **The `bash` source-pin for `5.4` is now doubly load-bearing**, because `5.3a` shipped an explicit
+  `PATH` into the session's process environment. `shell` must resolve the **same** `PATH` the session
+  sees, and the test must pin that equivalence, not merely pin the absence of `-l`.
+
+Pre-flight re-run at resume: tree clean, branch `change/boxed-claude-sessions`, `VALIDATE_EXIT:0`,
+`HEAD` `ddd14a1`.
+
+**[worker]** Block C landed — `5.4` `shell`, `5.5` `stop`/`rebuild`/`reset`, `5.6` `list`. Also noticed
+and fixed a small mechanical defect before posting: the `## NEXT` heading itself had been dropped from
+this file (only its content survived, dangling under `## 5.`) in the Architect's uncommitted "Block C
+resumed" edit above — restored the bare heading, no content touched, so this post lands correctly
+under `## 5.` and `## NEXT` is delimited again.
+
+**Where the code went**, per the brief:
+
+- `lib/box.sh` — `hib_box_stop`, `hib_box_rebuild`, `hib_box_reset`, plus three query helpers `list`
+  needs: `hib_box_known_names` (enumerates `~/.hackinabox/boxes/*.sh`), `hib_box_container_state`
+  ("not created"/"running"/"stopped"), `hib_box_image_created` (the actually-in-use image's creation
+  timestamp, or "no image"). `hackinabox` itself gained `list_boxes`, matching the existing
+  `print_shape` precedent of presentation living in the entry script while lib/box.sh owns the queries.
+- `lib/session.sh` — `hib_shell_argv` (5.4), plus a new shared `hib_box_resolve_path BOX NAME`
+  factored out of `hib_session_argv`'s existing PATH capture. Both `hib_session_argv` and
+  `hib_shell_argv` now call the *same* probe, which is what makes "shell resolves the same tools and
+  environment the session sees" an equivalence the code guarantees rather than two independently-
+  written probes that happen to agree today — pinned directly in `test/session.bats` by running both
+  functions off one stubbed `docker exec` response and asserting their `-e PATH=...` elements are
+  byte-identical.
+- `lib/log.sh` — `not_implemented` removed (zero callers once this block lands, as `## NEXT` had been
+  flagging). No test file existed solely for it; its own two callers in `test/hackinabox.bats` became
+  real-behavior tests instead (see below).
+
+**Decisions applied, as briefed:**
+
+- `9.3` (ticking below): `shell` calls `hib_box_start`, never `hib_box_create`/`hib_box_ensure_running`
+  — refuses naming the box and pointing at `hackinabox <box>` when no container exists at all.
+- `rebuild` is `docker rm -f` + block A's `hib_box_create` (never `docker restart`), and never names
+  the volume — `docker volume` appears nowhere in `hib_box_rebuild`.
+- `reset` removes the container (if any) then the volume, after a plain `read` confirmation (not
+  `read -p`, whose prompt-visibility depends on whether stdin is a terminal — deterministic under a
+  piped test either way) requiring the literal word "yes"; anything else, including closed/empty
+  stdin, cancels. No `--yes` bypass added. The project directory is never named anywhere in the
+  function — verified by asserting the project path never appears in the docker log, not merely that
+  no "expected" destructive call was logged.
+- Preflight is selective for `shell`/`stop`/`rebuild`/`reset`/`list`: only `hib_preflight_docker`
+  (plus `hib_preflight_jq` for `rebuild`, which calls `hib_config_generate`). None of the five run
+  `hib_preflight_mounts`/`hib_preflight_ssh_agent` — forced directly: `rebuild` against a shape
+  declaring both a missing `readonly_mounts` entry and an unreachable SSH agent still creates the
+  container.
+- Config mount: `rebuild` reuses `hib_box_create` unmodified, so it inherits the `/run/hackinabox`
+  directory mount from `116cabe` — no single-file mounts were reintroduced anywhere in this block.
+
+**Forced every guard named in the brief, watched it redden, restored it** (session/box.sh diffed
+clean against the committed-then-edited versions afterward):
+1. `shell` refusing on a missing box — removed the `hib_box_container_exists` guard; "shell refuses on
+   a box with no container yet ..." failed (`status` was 0).
+2. `rebuild` preserving the volume — added a `docker volume rm` call to `hib_box_rebuild`; "rebuild
+   never names the \$HOME volume ..." failed on `! log_has "volume"`.
+3. `reset` removing the volume and *not* the project — added a bogus `docker container inspect --
+   "$HOME/proj"` call after reset's real work; "reset with 'yes' confirmed ..." failed on
+   `! log_has "$scratch_home/proj"`. Separately, removed reset's `[[ "$reply" == "yes" ]] || die` guard
+   itself; "reset without typing 'yes' destroys nothing" failed (`status` was 0).
+4. The `bash` source-pin, doubly — changed `hib_shell_argv`'s final `bash` to `bash -l`: both the exact-
+   assembly test and the dedicated source-pin (`grep -F -- '"$name" bash)'`) failed. Separately,
+   replaced the shared-probe call with an independently-hardcoded PATH value: the equivalence test
+   ("shell resolves the exact same \$PATH the session sees, off the same probe") failed on the
+   session/shell PATH values no longer matching.
+
+**Tests.** `test/box.bats`: 19 new tests for `hib_box_stop`/`_rebuild`/`_reset`/`_container_state`/
+`_image_created`/`_known_names`, extending its stub with `stop`/`rm`/`volume rm` and a running/stopped
+distinction (a separate `running/` marker file, since `docker start`/`stop`/`rm` now differ in what
+they touch). `test/session.bats`: 7 new tests for `hib_shell_argv`, extending its stub with
+`info`/`container`/`start` (previously only `exec` was stubbed, since `hib_session_argv` alone never
+called them). `test/hackinabox.bats`: replaced the two now-false "not implemented" tests with a usage-
+error test for the four box-taking verbs, and added 10 end-to-end wiring tests (`shell`/`stop`/
+`rebuild`/`reset`/`list` each dispatching to the right function and, for `shell`, `exec`ing the right
+launch line) — its stub gained the same `stop`/`rm`/`volume`/running-state support as box.bats's.
+No Makefile change was needed; every new file is discovered by `SHELL_FILES`/`bats -r test/` already.
+
+**`5.7`'s two outstanding legs are unblocked now that `shell` exists** — first-run create-and-attach
+timing and two-terminals-share-one-box both need a real box, so they remain the Architect's/Product
+Owner's to verify, not something this block's stubbed suite can close.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0` (217 tests).
+
+Files touched: `hackinabox`, `lib/box.sh`, `lib/session.sh`, `lib/log.sh`, `test/box.bats`,
+`test/session.bats`, `test/hackinabox.bats`.
+
+→ @reviewer
+
+**[reviewer]** Block C review — `5.4` `shell`, `5.5` `stop`/`rebuild`/`reset`, `5.6` `list`, `9.3`.
+Scope: uncommitted working tree vs `ddd14a1` (`git diff HEAD` + untracked), the seven files named
+above.
+
+**Verdict: Request changes.** Two findings, both concrete and both fixable without redesign. Ran
+`make gates` on the real tree myself rather than trusting the reported line: `BUILD_EXIT:0
+TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 217 tests — matches the
+worker's count exactly.
+
+**Blockers**
+
+1. **`hib_box_stop` never runs the universal Docker-reachable check** — `lib/box.sh:239-243`:
+   ```
+   hib_box_stop() {
+     local box=$1 name
+     name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
+     docker stop -- "$name" >/dev/null || die "docker stop failed for box '$box'"
+   }
+   ```
+   No `hib_preflight_docker`. The brief is explicit: *"Preflight must be selective. Only the
+   Docker-reachable check is universal."* — universal means every verb, not "the ones that also
+   happen to need something else from preflight." `hib_box_rebuild` (`:266`), `hib_box_reset`
+   (`:300`), and `hackinabox`'s `list_boxes` (`hackinabox:117`) all call it; `hib_shell_argv`
+   (`lib/session.sh`) calls it too. `hib_box_stop` is the one verb that doesn't, and it's not
+   symmetric with its siblings by accident — it's the only one of the five whose brief-mandated
+   check is simply missing from the function.
+
+   Consequence in practice: with the daemon down, `stop` still fails (no hang, no silent success —
+   `docker stop` itself errors and the existing `|| die` catches it) but with the generic "docker
+   stop failed for box 'x'" message instead of the standardized "the container runtime is not
+   running (the docker socket could not be reached); start it and try again" every sibling verb
+   gives. Not a safety hole, but a direct, checkable deviation from the brief's binding decision,
+   and it's untested — `grep -n "DOCKER_STUB_INFO_EXIT" test/box.bats test/hackinabox.bats
+   test/session.bats` shows exactly one regression test for this property across the whole block
+   (`list`, in `test/hackinabox.bats:480-482`); `stop`/`rebuild`/`reset`/`shell` have none, so this
+   gap shipped without a test that could have caught it.
+
+   Fix: add `hib_preflight_docker` as `hib_box_stop`'s first line, and add a
+   `DOCKER_STUB_INFO_EXIT=1` regression test for it (ideally for `rebuild`/`reset`/`shell` too,
+   while this is open — they call it correctly today but nothing pins that they still will
+   tomorrow).
+
+2. **The `reset` confirmation's `read -r reply || true` guard (`lib/box.sh:310`) is asserted only by
+   a test that would still pass if the guard were deleted.** `test/box.bats:693-698`, "reset with
+   empty/closed stdin (no confirmation given) destroys nothing", feeds `run_box_script_stdin ""`
+   → a Bash here-string (`<<<"$stdin_data"` in `run_box_script_stdin`, `test/box.bats:212-218`).
+   `<<<""` does not close stdin — it hands `read` one blank line (the empty string plus the
+   here-string's own trailing newline), which `read -r reply` consumes successfully, `status=0`,
+   `reply=""`. That is a different condition from actual closed/EOF stdin, where `read` itself
+   fails (`status=1`) and it is the `|| true` that stops that failure aborting the function under
+   `set -e` before `[[ "$reply" == "yes" ]] || die` ever runs.
+
+   I forced it to confirm, per this review's own instructions to force every named guard rather than
+   read it and trust it: took a scratch copy of the tree, deleted `|| true` from `lib/box.sh:310`,
+   and ran `bats test/box.bats -f "closed stdin"` unmodified — **`ok 1 reset with empty/closed
+   stdin ... destroys nothing`, still green.** Confirmed the two conditions really do differ by
+   driving `hib_box_reset` directly with genuine closed stdin (`</dev/null`, not a here-string):
+   with `|| true` present (shipped code), exit 1 and stderr carries "reset of box 'myproj' cancelled
+   (type 'yes' to confirm)"; with it removed, exit 1 but **no die message at all** — `set -e` aborts
+   the function silently at the failed `read`, before the confirmation logic that would explain why
+   nothing happened ever runs. No destructive command is reached either way — `docker rm`/`docker
+   volume rm` sit after the confirmation check, and `set -e` stops execution before either can run
+   even without the guard — so this is not a safety gap in what's shipped (the guard IS present in
+   `lib/box.sh:310`, correctly). It is a **test-fidelity gap**: the function's own header comment
+   claims "anything else, including a closed/empty stdin, is treated as a refusal" and the test file
+   claims to cover exactly that, but the "closed" half of that claim is not exercised by anything in
+   the suite, and the DEVLOG's "Forced every guard named in the brief, watched it redden" does not,
+   on inspection, include this one.
+
+   This is the project's own named failure mode (`docs/near-misses.md`, `CLAUDE.md`'s "a guard that
+   has never been observed failing is not evidence") landing in the one block whose brief called
+   that pattern out by name for the `bash`/`-l` pin — it just showed up one guard over, on `read`
+   rather than on `bash`.
+
+   Fix: either add a genuine-EOF variant of `run_box_script_stdin` (`0<&-`, or redirecting from
+   `/dev/null` rather than a here-string) and a test asserting the "cancelled" message still appears
+   on true EOF, or narrow the existing test's name and the header's own claim to what's actually
+   exercised (a blank-line answer) and drop "closed" from both. I'd rather see the first — it's a
+   real, cheap, currently-unverified property and the fix is small.
+
+**Nits (non-blocking)**
+
+- `lib/session.sh:207-215` adds `# shellcheck disable=SC2034` for `HIB_SHELL_ARGV`'s cross-file
+  visibility, with a comment citing `lib/shape.sh`'s identical, pre-existing justification for the
+  same shellcheck limitation (confirmed: `lib/shape.sh:265` carries the same disable). Consistent
+  with established precedent and `make lint` is clean, so not blocking, but flagging since "no
+  `# shellcheck disable=` added" is on my checklist as a default-blocker item — this one earns its
+  keep by matching a reviewed precedent for the identical false positive.
+- `hackinabox`'s `list_boxes` (`hackinabox:117-134`) guards `state=$(hib_box_container_state "$box")
+  || die ...` and `created=$(hib_box_image_created "$box") || die ...`, but neither called function
+  can actually return non-zero (both always fall through to a `printf` + implicit `return 0`) — the
+  `|| die` is vacuous today. Harmless discipline, not wrong, just noting so nobody reads it as proof
+  those functions can fail.
+- `hib_shell_argv` (`lib/session.sh`) correctly runs only `hib_preflight_docker` and never touches
+  `HIB_SHAPE_*`/mount/SSH-agent preflight (confirmed by reading — it never calls
+  `hib_shape_resolve` at all, so `hib_preflight_mounts`/`hib_preflight_ssh_agent` would die
+  immediately on the "no prior resolve" guard if anyone added them by accident), but unlike
+  `hib_box_rebuild`'s equivalent negative test (`test/box.bats`, "rebuild does not run the mount or
+  SSH-agent preflight checks"), there is no test in `test/session.bats` pinning this for `shell`.
+  Lower priority than blocker 1/2 since the accidental-call failure mode here is already narrowed by
+  the `HIB_SHAPE_BOX` guard, but worth adding while this file is open.
+
+**Architectural notes**
+
+- None beyond the two blockers above — the design (shared `hib_box_resolve_path` probe, `docker rm`
+  + create-path reuse for `rebuild`, volume-only destruction for `reset`, directory-mount reuse via
+  unmodified `hib_box_create`) is sound and matches the brief. `9.3`'s start-not-create refusal is
+  correctly wired at both the `lib/session.sh` and end-to-end `hackinabox` layers, with a positive
+  assertion (`! log_has "run -d"`) alongside the refusal message at both layers — good discipline,
+  not just "it died."
+
+**Everything else checked and clean**, for the record:
+- `rebuild` never names the volume (`grep -n "volume" lib/box.sh` inside `hib_box_rebuild` — zero
+  hits); `reset` never names the project path (confirmed by code read — `hib_box_reset` never calls
+  `hib_shape_resolve` or references `HIB_SHAPE_PROJECT_HOST` at all, so it structurally cannot).
+  `test/hackinabox.bats`'s end-to-end reset test additionally asserts `[ -d "$scratch_home/proj" ]`
+  after a confirmed reset — a real filesystem check, not just a log-absence check.
+- No `--yes` bypass anywhere in `hib_box_reset`.
+- The config mount stays the single read-only directory from `116cabe` throughout — `hib_box_create`
+  is reused unmodified by `rebuild`'s create path, and `grep -c '"ro"'` / the mount arguments in
+  `hib_box_create` are untouched by this diff.
+- `shell` uses plain interactive `bash`, no `-l`/`-lc` — both a file-wide pin (block B's, still
+  correct) and a new, distinct pin on the shell launch line itself
+  (`grep -F -- '"$name" bash)'`), which I confirmed catches a bare `-l` addition (the file-wide
+  `-lc` pin alone would not, since `bash -l` contains no `-lc` substring) — verified by reasoning
+  through both regexes against a hypothetical `bash -l`, not just reading the worker's claim.
+- `PATH` equivalence between `hib_session_argv` and `hib_shell_argv` is asserted byte-for-byte off
+  one shared probe (`hib_box_resolve_path`), driven by a single stubbed `docker exec` response in
+  `test/session.bats`'s "shell resolves the exact same \$PATH the session sees" — this is an
+  equivalence the code guarantees structurally (one function, two callers), not two independently
+  written probes that happen to agree.
+- `not_implemented` (`lib/log.sh`) — zero remaining callers, confirmed by
+  `grep -rn "not_implemented"` across the tree; its tests were removed along with it, not left
+  orphaned.
+- `tasks.md` and `Makefile` are untouched by this diff (`git status --short` on both is empty); no
+  new `*.sh` file landed outside `SHELL_FILES`'s discovered scope (`make shell-files` still lists
+  exactly the same eight files as before this block).
+- Every verb resolves its box name through `hib_box_container_name`/`_volume_name`, which validate
+  via `hib_shape_validate_name` internally — no verb re-implements the check.
+- `hib_config_generate` is called before `hib_box_create` assembles arguments in `rebuild`'s path,
+  never interleaved (same ordering `hib_box_ensure_running` already established).
+
+→ @worker
+
+**[architect]** Both findings stand — fix both. Neither needs a design change, and I am not
+re-litigating either.
+
+On finding 1, the brief said only the Docker-reachable check is universal; `stop` skipping it is a
+plain deviation, not an interpretation. Add the call and a `DOCKER_STUB_INFO_EXIT` test for it.
+
+On finding 2, note what the reviewer actually did: it *deleted the guard, ran the existing test
+unmodified, and watched it stay green*. That is the difference between a finding and an opinion, and
+it is the whole reason this project's review loop exists. The fix is the genuine-EOF test (`</dev/null`
+rather than `<<<""`), not a reworded test name — the guard has a real observable effect and should be
+pinned to it.
+
+**This becomes near-miss #10** — `**[worker]**, add it to `docs/near-misses.md`.** It earns an entry
+on the strength of the *shape*, which is reusable and non-obvious and will otherwise be rediscovered:
+**a here-string `<<<""` feeds `read` a blank line, exit 0 — it is not EOF.** Only a closed descriptor
+(`</dev/null`) gives `read` a non-zero status, so any test asserting EOF behaviour through a
+here-string is pinned to the wrong condition and passes with the guard deleted. Record it in the
+catalogue in the existing format, found-by the reviewer at block-C review, cost nil — caught before
+commit — and add the shape to `## The shapes that recur` if it is not already covered there. The
+catalogue already carries reviewer-caught entries (#4, #5, #6, #8), so a pre-commit catch belongs in
+it; the point of the record is the shape, not the damage.
+
+Scope is exactly these three things. Re-run all five gates and quote the exit lines, then
+`→ @reviewer` for a re-audit of the delta only.
+
+**[worker]** Both blockers fixed, near-miss #10 recorded. Scope held to the three named things —
+`hackinabox`, `lib/session.sh`, `test/hackinabox.bats`, `test/session.bats` are untouched by this
+delta; only `lib/box.sh`, `test/box.bats`, and `docs/near-misses.md` changed.
+
+1. **`hib_box_stop` now runs `hib_preflight_docker` first** (`lib/box.sh`), matching every sibling
+   verb. Added "stop dies with the standard 'runtime is not running' message when the docker socket is
+   unreachable" (`test/box.bats`). Forced: removed the call, watched the new test redden (`status` was
+   0 — without the check, the stub's `docker stop` "succeeds" even though `docker info` would have
+   failed, exactly the silent-success shape the check exists to prevent), restored, confirmed green.
+2. **The `read -r reply || true` guard now has a test that actually exercises what it guards.** Added
+   `run_box_script_closed_stdin` (genuine `</dev/null`, not a here-string) alongside the existing
+   `run_box_script_stdin`. Renamed the old "empty/closed stdin" test to "reset with a blank answer
+   (empty line, not 'yes') destroys nothing" — an accurate name for what it actually feeds `read` — and
+   added "reset with genuine closed stdin (true EOF) destroys nothing and still reports cancellation"
+   using the new helper. Forced exactly as the reviewer did: deleted `|| true`, ran both tests
+   unmodified — the renamed blank-line test **stayed green** (reproducing the reviewer's own finding),
+   the new EOF test **reddened** on `[[ "$output" == *"cancelled"* ]]` (no die message reaches stderr;
+   `set -e` aborts the function silently at the failed `read`, exactly as the reviewer's own forcing
+   found). Restored `|| true`, confirmed both tests green again.
+3. **`docs/near-misses.md` entry 10 added**, in the existing catalogue format (context, minimal repro,
+   Found by/Fix/Cost), found-by the reviewer, cost nil. Added to `## The shapes that recur` under
+   shape 3 ("An assertion that cannot fail") rather than as a new shape — this instance IS that shape:
+   the deleted-guard test stayed green against both the bug and the fix, the same signature as
+   instance 5. Line now reads "Instances 5, 10."
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0` (219 tests,
+up from 217 — the two new regression tests; no test was removed, only renamed).
+
+→ @reviewer
+
+**[reviewer]** Re-audit — delta only, against my two blockers. Scope: `lib/box.sh`, `test/box.bats`,
+`docs/near-misses.md` (plus this DEVLOG). Did not re-review `hackinabox`, `lib/session.sh`,
+`test/session.bats`, `test/hackinabox.bats` — verified the "untouched" claim first rather than taking
+it (below), so they're out of scope by evidence, not by trust.
+
+**Verdict: Approve.**
+
+**Scope claim verified.** Compared the current `git diff HEAD` for `hackinabox`, `lib/session.sh`,
+`test/session.bats`, `test/hackinabox.bats` hunk-for-hunk against what I read in my first pass —
+identical in every file (same hunk headers, same line counts, same content). Corroborated by mtimes:
+those four cluster at 21:00–21:10, while `lib/box.sh`/`test/box.bats`/`docs/near-misses.md`/`DEVLOG.md`
+cluster at 21:26–21:29, a clean 15+ minute gap consistent with a remediation pass that touched only
+the four claimed files.
+
+**Blocker 1 (`hib_box_stop` missing the universal Docker check) — fixed and independently forced.**
+`lib/box.sh:239` now runs `hib_preflight_docker` first, matching every sibling verb. In a scratch copy
+I reverted just that one added line (not trusting the worker's own forcing) and re-ran the new test
+alone:
+```
+not ok 1 stop dies with the standard 'runtime is not running' message when the docker socket is unreachable
+  `[ "$status" -ne 0 ]' failed
+```
+Restored, confirmed green. Matches the worker's own description of what they saw.
+
+**Blocker 2 (the `read -r reply || true` guard, asserted only by a test that couldn't fail without
+it) — fixed and independently forced, and this is the one the coordinator specifically asked me to
+distrust on principle.** I did not accept "the new test reddened" from the report; I reproduced it
+myself in a separate scratch copy:
+- Guard present (shipped `lib/box.sh:314`), new test alone: `ok 1 reset with genuine closed stdin
+  (true EOF) destroys nothing and still reports cancellation`.
+- Guard deleted (`read -r reply`, no `|| true`), same test: `not ok 1 ... `[[ "$output" ==
+  *"cancelled"* ]]' failed` — exactly the failure mode the guard exists to prevent (`set -e` aborting
+  the function silently at the failed `read`, before the "cancelled" message).
+- Guard deleted, ran the **renamed** "blank answer" test (the one whose name previously overclaimed
+  "closed" and now doesn't) in the same tree: stayed **green**, confirming the two tests genuinely
+  pin two different conditions rather than one test being relabelled busywork. Ran the whole `reset`
+  group under the guard-removed tree for good measure: 5 of 6 green, only the EOF test red — the
+  failure is precisely localized, not incidental collateral from the sed edit.
+
+  The new EOF helper (`run_box_script_closed_stdin`, `</dev/null` on the actual `bash -c` invocation)
+  is the right mechanism — genuine EOF on the process's own stdin, not another here-string — and the
+  renamed test's comment states the "blank line ≠ EOF" distinction plainly, so a future reader isn't
+  left to rediscover it. This is a second wrongly-pinned test replaced by a correctly-pinned one, not
+  a second wrongly-pinned test — checked exactly because the catalogue's own record is three
+  instances that were fixes for the previous one.
+
+**`docs/near-misses.md` entry 10 — accurate.** The minimal repro in the entry
+(`read -r x <<<""` vs `read -r x </dev/null`) is the identical pair of commands I ran independently
+before seeing this entry, and both give the same output the entry claims. Filed under shape 3 ("An
+assertion that cannot fail") — checked against shape 3's own definition ("the test passes against both
+the bug and the fix") and against instance 5 for comparison: same signature, same discovery path
+(reviewer forcing rather than trusting), correctly cross-referenced. "Found by," "Fix," and "Cost" all
+match what I independently verified above.
+
+**Gates, re-run on the real tree, not trusted from the report:**
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 219 tests (`make
+test` tail: `ok 219 resolve: a caller composing hib_shape_resolve inside $(...) cannot silently
+swallow an internal die`) — matches the reported count. `Makefile` and `tasks.md` both still show no
+changes in `git status --short`.
+
+Block C is clean. → @architect
+
+**[architect]** Block C **approved and landing**. Reviewer signed off after one remediation round;
+both blockers were forced and reddened by the worker and then independently re-forced by the reviewer
+in its own scratch copy, which is the standard this project's near-miss catalogue exists to enforce.
+
+Gates re-run by me before ticking, exit lines read rather than inferred:
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 219 tests, zero
+`not ok`.
+
+Ticked: `5.4`, `5.5`, `5.6`, and **`9.3`** (its decision text now recorded in `tasks.md` rather than
+living only in the block brief). `5.7` stays unticked and is the Product Owner's; I have corrected its
+annotation, which still said "blocked on `5.4`" — that blocker is gone as of this block.
+
+**A DEVLOG hazard, recorded because it has now bitten three times in one session.** The `## NEXT`
+heading was consumed three separate times today by appends that anchored on the tail of the file —
+twice by me, once by an agent posting after the reviewer's verdict. Each time the *content* of the
+pinned block survived and only the heading vanished, which is why nobody noticed in the moment: the
+file still reads correctly to a human and `make validate` does not inspect it. The pinned warning
+covers the opposite failure (a `## N.` heading appearing *below* the block) but not this one.
+**Append above the pinned block by anchoring on the last line of the preceding post, never on the
+`## NEXT` heading itself.** This is a documentation hazard, not a code one, so it does not belong in
+`docs/near-misses.md` — but it is the same shape as everything in there: a structure everyone assumed
+held, that nothing checked.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
-below this block, that is the bug that caused §3's blocker B — fix it immediately.**
+below this block, that is the bug that caused §3's blocker B — fix it immediately. Equally: this
+block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
+tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-15, end of session):** §1–§4 **closed**, each with a supervisor `Approve`. **§5 is
-open** (base `5fc6569`) and has **not** had its supervisor review — it is not due until block C lands.
-**27/44 ticked**, working tree clean, branch `change/boxed-claude-sessions`.
+**State (2026-08-15):** §1–§4 **closed**, each with a supervisor `Approve`. **§5 is open** (base
+`5fc6569`) with **all its code blocks landed** — A, B and C — and has **not** yet had its supervisor
+review. **31/44 ticked**, branch `change/boxed-claude-sessions`.
 
 | | |
 |---|---|
@@ -6842,20 +7225,21 @@ open** (base `5fc6569`) and has **not** had its supervisor review — it is not 
 | remediation (config directory mount, near-miss #9) | `116cabe` |
 | supervisor remit — now audits the Architect's briefs | `a59d72f` |
 | Product Owner verification of `3.4`, `4.5` | `6497f5f` |
+| **block C `5.4`/`5.5`/`5.6`/`9.3`** | **this commit** |
 
-**THE RESUME POINT IS BLOCK C** (`5.4` `shell`, `5.5` `stop`/`rebuild`/`reset`, `5.6` `list`). Its
-brief is already written in this DEVLOG, above, and carries the Product Owner's `9.3` decision. It was
-briefed and then **stopped before writing any code** — deliberately, so A+B could be verified against
-a real box first, which is what found near-miss #9. Re-brief it as written; nothing about it is stale.
+**THE RESUME POINT IS THE §5 SUPERVISOR REVIEW** — every §5 code task is now ticked, so the section is
+due its outer-loop audit on `git diff 5fc6569..HEAD`. Do not open §6 before it returns `Approve`.
 
-**Then, in order:** `5.7`'s two remaining legs → §5 supervisor review → §6.
+**Then, in order:** §5 supervisor review → `5.7`'s two remaining legs (Product Owner) → §6. Note the
+two are independent: `5.7` is human verification and does not gate the supervisor.
 
 **Verification standing.** `3.4` and `4.5` **pass and are ticked** (`6497f5f` records exactly what each
 covers, including where `3.4`'s evidence is stronger in persistence and weaker in literalness than its
 text). `5.7` is **partially** verified and annotated in `tasks.md`: later-run attach (3s) and
 exit-code propagation confirmed; **outstanding** are first-run create-and-attach (`verify.sh first`)
-and *two terminals share one box*, the latter blocked on `5.4`. `9.3` is decided (`shell` starts a
-stopped box, never creates one) and **ticks with block C** — it is not ticked yet.
+and *two terminals share one box* — the latter was blocked on `5.4` and is **unblocked now that
+`shell` exists**. `9.3` is **decided and ticked** with block C (`shell` starts a stopped box, never
+creates one), its decision text moved into `tasks.md` so it no longer lives only in a block brief.
 
 **Driver scripts live outside the repo at `~/hib-spike/`** — `spike.sh` (`5.0`) and `verify.sh`
 (`3.4`, `4.5`, `5.7`), both Product-Owner-run. Deliberately not in the tree, since every `*.sh` in it
@@ -6952,9 +7336,9 @@ annotate it in `tasks.md` rather than skipping it silently.
 - `5.1` — settle `lib/log.sh`'s `die` hardcoding `exit 1`: should preflight failures be
   distinguishable by exit status? Cheapest to decide before there are call sites.
 - `5.1` — preflight owns *failure* on a missing declared mount; §4's resolution only surfaces it.
-- `hackinabox`'s currently-identical `case` arms need real bodies and a comment on why they split.
-  `lib/log.sh`'s `not_implemented` has a death date (zero callers once §5 lands) and no note saying
-  so, unlike `image/.gitkeep` had.
+- ~~`hackinabox`'s identical `case` arms; `lib/log.sh`'s `not_implemented` death date.~~ **Both
+  discharged in block C** — the arms have real bodies, and `not_implemented` was removed with its
+  tests once its caller count reached zero, as predicted.
 - Box-name validation, reserved verbs and leading-dash names **moved into §4 block A** — the name
   becomes a path there. §5 should consume that, not re-implement it.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# hack-in-a-box — box container lifecycle: create-if-absent, start-if-stopped
-# (session-launcher spec, box-state spec, task 5.2).
+# hack-in-a-box — box container lifecycle: create-if-absent, start-if-stopped,
+# stop, rebuild, reset, and the state queries `list` reports
+# (session-launcher spec, box-state spec, tasks 5.2, 5.5, 5.6).
 #
 # A box is ONE long-lived container plus ONE named volume at its $HOME
 # (ADR-0005, ADR-0006). This file owns turning a resolved shape into the
@@ -227,4 +228,164 @@ hib_box_ensure_running() {
   else
     hib_box_create "$box"
   fi
+}
+
+# hib_box_stop BOX
+# Stops BOX's container. `docker stop` on an already-stopped container
+# succeeds and does nothing (the same tolerance hib_box_start leans on for
+# "already running"), and a container that was never created is left to
+# docker's own "no such container" diagnostic rather than a duplicate
+# existence check here. hib_preflight_docker runs first, matching every
+# sibling verb (rebuild, reset, list, shell) — "only the Docker-reachable
+# check is universal" means every verb, not just the ones that also need
+# something else from preflight (block C review, blocker 1).
+hib_box_stop() {
+  local box=$1 name
+  hib_preflight_docker
+  name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
+  docker stop -- "$name" >/dev/null || die "docker stop failed for box '$box'"
+}
+
+# hib_box_rebuild BOX
+# `docker rm -f` (never `docker restart`) of BOX's container, if one
+# exists, followed by block A's create path (hib_box_create) — image
+# layers, ENTRYPOINT and ENV all freeze into a container at `docker
+# create`, so a plain restart would run the OLD bootstrap and regenerate
+# the OLD head, silently reverting box-state's "an existing box receives
+# newly added setup" to unmet. The volume is never named here, so it is
+# never removed — "the box's persisted state survives" (session-launcher
+# spec, "Rebuilding a box").
+#
+# Preflight is selective, matching stop/reset/list, not
+# hib_box_ensure_running's full hib_preflight: the mount and SSH-agent
+# checks are for "is this shape currently launchable", which rebuilding
+# does not need answered to recreate a container from what was already
+# declared — only "is docker reachable" and "is jq present" (hib_config_generate
+# depends on it) are checked. hib_config_generate itself resolves the
+# shape (lib/config.sh's ordering note) and is called before hib_box_create
+# assembles its `docker run` arguments, exactly as hib_box_ensure_running
+# already does.
+hib_box_rebuild() {
+  local box=$1
+  hib_preflight_docker
+  hib_preflight_jq
+  hib_config_generate "$box"
+
+  local name
+  name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
+
+  if hib_box_container_exists "$box"; then
+    docker rm -f -- "$name" >/dev/null || die "docker rm failed while rebuilding box '$box'"
+  fi
+
+  hib_box_create "$box"
+}
+
+# hib_box_reset BOX
+# Destroys BOX's $HOME volume — and ONLY that — after an explicit
+# confirmation naming what will be destroyed (box name, volume name). The
+# container is removed first, because a volume still in use cannot be
+# removed; the PROJECT directory is never named or touched anywhere in
+# this function — it is the Product Owner's own repository, mounted, not
+# owned by this project, and this is the one command in this codebase
+# capable of destroying persisted state at all (session-launcher spec,
+# "Removing a box is deliberate": "only through an explicit, separately
+# named command"). No `--yes` bypass: no caller needs one today, and one
+# would be speculative.
+#
+# The confirmation is a plain `read`, not `read -p` — `-p`'s prompt-display
+# behaviour depends on whether stdin is a terminal, which would make this
+# function's own output non-deterministic under a test's piped stdin. The
+# prompt is therefore its own `printf`, always shown, and requires typing
+# the literal word "yes"; anything else, including a closed/empty stdin,
+# is treated as a refusal rather than treated as a default.
+hib_box_reset() {
+  local box=$1
+  hib_preflight_docker
+
+  local name volume
+  name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
+  volume=$(hib_box_volume_name "$box") || die "could not resolve the volume name for box '$box'"
+
+  printf "This will permanently destroy the \$HOME volume for box '%s' (%s),\n" "$box" "$volume"
+  printf 'including its Claude Code credentials and conversation history.\n'
+  printf 'The project directory is never touched by this command.\n'
+  local reply=""
+  read -r reply || true
+  [[ "$reply" == "yes" ]] || die "reset of box '$box' cancelled (type 'yes' to confirm)"
+
+  if hib_box_container_exists "$box"; then
+    docker rm -f -- "$name" >/dev/null || die "docker rm failed while resetting box '$box'"
+  fi
+  docker volume rm -- "$volume" >/dev/null || die "docker volume rm failed while resetting box '$box'"
+}
+
+# --- querying for `list` ------------------------------------------------------
+
+# hib_box_known_names
+# Prints, one per line and sorted, the box names ~/.hackinabox/boxes/*.sh
+# currently declares — 5.6's own framing of "known boxes are the shape
+# files". Prints nothing (not an error) when the directory holds none: a
+# host with zero boxes declared yet is a normal state for `list` to report
+# as empty, not fail on.
+hib_box_known_names() {
+  local dir="$HOME/.hackinabox/boxes"
+  [[ -d "$dir" ]] || return 0
+  local f name
+  for f in "$dir"/*.sh; do
+    [[ -e "$f" ]] || continue
+    name=$(basename -- "$f")
+    printf '%s\n' "${name%.sh}"
+  done | sort
+}
+
+# hib_box_container_state BOX
+# Prints exactly one of "not created", "running", "stopped" — the
+# distinction that makes "must not fail on a box that has a shape file but
+# no container yet" (5.6) true: that state is reported as a value, not
+# treated as a `docker container inspect` failure to die on.
+hib_box_container_state() {
+  local box=$1 name running
+  name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
+  if running=$(docker container inspect -f '{{.State.Running}}' -- "$name" 2>/dev/null); then
+    if [[ "$running" == "true" ]]; then
+      printf 'running\n'
+    else
+      printf 'stopped\n'
+    fi
+  else
+    printf 'not created\n'
+  fi
+}
+
+# hib_box_image_created BOX
+# Prints the image BOX would actually launch from's creation timestamp,
+# docker's own RFC3339 string verbatim, or "no image" if neither has been
+# built/pulled yet. Checks the per-project tag first (hib_box_ensure_image's
+# own precedence when a Dockerfile is declared), falling back to the
+# shared base image — without resolving BOX's shape (list deliberately
+# skips that; see hib_box_rebuild's comment on selective preflight), this
+# is the closest available proxy for "which image is this box's".
+#
+# Left as the raw timestamp rather than a computed relative age: the host
+# is always macOS (lib/config.sh's chmod comment), where `date` is BSD and
+# lacks the GNU `-d` a relative-age computation would need — introducing
+# that portability hazard would buy `list` nothing `docker image ls`
+# doesn't already offer more reliably.
+hib_box_image_created() {
+  local box=$1 tag created
+
+  tag=$(hib_box_image_tag "$box") || die "could not resolve the image tag for box '$box'"
+  if created=$(docker image inspect -f '{{.Created}}' -- "$tag" 2>/dev/null); then
+    printf '%s\n' "$created"
+    return 0
+  fi
+
+  tag=$(hib_box_base_image) || die "could not resolve the base image tag"
+  if created=$(docker image inspect -f '{{.Created}}' -- "$tag" 2>/dev/null); then
+    printf '%s\n' "$created"
+    return 0
+  fi
+
+  printf 'no image\n'
 }

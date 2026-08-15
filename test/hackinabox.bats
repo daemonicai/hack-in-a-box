@@ -12,18 +12,19 @@ setup() {
   mkdir -p "$scratch_home/.hackinabox/boxes"
   mkdir -p "$scratch_home/proj"
 
-  # A full docker stub (run/start/container/image/exec), used only by the
-  # "bare invocation" tests at the bottom -- box lifecycle and session
-  # argument assembly each have their own thorough suites (test/box.bats,
-  # test/session.bats) against the same kind of stub; what is worth proving
-  # HERE, at the entry-script level, is only that hackinabox's dispatch
-  # wires hib_box_ensure_running -> hib_session_argv -> `exec docker ...`
-  # correctly end to end -- the wiring a per-function unit test cannot see.
+  # A full docker stub (run/start/stop/rm/volume/container/image/exec),
+  # used only by the "bare invocation" and lifecycle-verb tests at the
+  # bottom -- box lifecycle and session argument assembly each have their
+  # own thorough suites (test/box.bats, test/session.bats) against the
+  # same kind of stub; what is worth proving HERE, at the entry-script
+  # level, is only that hackinabox's dispatch wires each verb to the right
+  # lib/*.sh function and, where relevant, the right `exec docker ...`
+  # end to end -- the wiring a per-function unit test cannot see.
   stub_bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$stub_bin"
   docker_state="$BATS_TEST_TMPDIR/docker-state"
   docker_log="$BATS_TEST_TMPDIR/docker.log"
-  mkdir -p "$docker_state/containers" "$docker_state/images"
+  mkdir -p "$docker_state/containers" "$docker_state/running" "$docker_state/images" "$docker_state/volumes"
   : >"$docker_log"
 
   cat >"$stub_bin/docker" <<EOF
@@ -39,15 +40,41 @@ case "\$cmd" in
     ;;
   container)
     sub=\$1; shift
-    name="\${*: -1}"
     [ "\$sub" = "inspect" ] || exit 1
-    [ -e "\$state/containers/\$name" ]
+    fmt=""
+    args=()
+    while [ \$# -gt 0 ]; do
+      case "\$1" in
+        -f) fmt="\$2"; shift 2 ;;
+        --) shift ;;
+        *) args+=("\$1"); shift ;;
+      esac
+    done
+    name="\${args[-1]}"
+    [ -e "\$state/containers/\$name" ] || exit 1
+    if [ -n "\$fmt" ]; then
+      if [ -e "\$state/running/\$name" ]; then printf 'true'; else printf 'false'; fi
+    fi
+    exit 0
     ;;
   image)
     sub=\$1; shift
-    name="\${*: -1}"
     [ "\$sub" = "inspect" ] || exit 1
-    [ -e "\$state/images/\$name" ]
+    fmt=""
+    args=()
+    while [ \$# -gt 0 ]; do
+      case "\$1" in
+        -f) fmt="\$2"; shift 2 ;;
+        --) shift ;;
+        *) args+=("\$1"); shift ;;
+      esac
+    done
+    name="\${args[-1]}"
+    [ -e "\$state/images/\$name" ] || exit 1
+    if [ -n "\$fmt" ]; then
+      cat "\$state/images/\$name"
+    fi
+    exit 0
     ;;
   run)
     exit_code="\${DOCKER_STUB_RUN_EXIT:-0}"
@@ -58,11 +85,44 @@ case "\$cmd" in
     done
     if [ "\$exit_code" = "0" ] && [ -n "\$name" ]; then
       touch "\$state/containers/\$name"
+      touch "\$state/running/\$name"
     fi
     exit "\$exit_code"
     ;;
   start)
-    exit "\${DOCKER_STUB_START_EXIT:-0}"
+    exit_code="\${DOCKER_STUB_START_EXIT:-0}"
+    name="\${*: -1}"
+    if [ "\$exit_code" = "0" ]; then touch "\$state/running/\$name"; fi
+    exit "\$exit_code"
+    ;;
+  stop)
+    exit_code="\${DOCKER_STUB_STOP_EXIT:-0}"
+    name="\${*: -1}"
+    if [ "\$exit_code" = "0" ]; then rm -f "\$state/running/\$name"; fi
+    exit "\$exit_code"
+    ;;
+  rm)
+    exit_code="\${DOCKER_STUB_RM_EXIT:-0}"
+    name="\${*: -1}"
+    if [ "\$exit_code" = "0" ]; then
+      rm -f "\$state/containers/\$name" "\$state/running/\$name"
+    fi
+    exit "\$exit_code"
+    ;;
+  volume)
+    sub=\$1; shift
+    case "\$sub" in
+      rm)
+        exit_code="\${DOCKER_STUB_VOLUME_RM_EXIT:-0}"
+        name="\${*: -1}"
+        if [ "\$exit_code" = "0" ]; then rm -f "\$state/volumes/\$name"; fi
+        exit "\$exit_code"
+        ;;
+      *)
+        echo "docker-stub: unhandled volume subcommand: \$sub" >&2
+        exit 1
+        ;;
+    esac
     ;;
   exec)
     # Two call shapes reach here: hib_session_argv's own probes
@@ -92,12 +152,21 @@ case "\$cmd" in
         printf '%s\n' "\${DOCKER_STUB_UID:-1000}"
         ;;
       bash)
-        flag="\${args[\$i]}"
-        [ "\$flag" = "-c" ] || {
-          echo "docker-stub: expected 'bash -c', got 'bash \$flag'" >&2
-          exit 1
-        }
-        printf '%s' "\${DOCKER_STUB_PATH-/usr/local/bin:/usr/bin:/bin}"
+        flag="\${args[\$i]:-}"
+        case "\$flag" in
+          -c)
+            printf '%s' "\${DOCKER_STUB_PATH-/usr/local/bin:/usr/bin:/bin}"
+            ;;
+          "")
+            # hackinabox shell's final launch line: plain interactive
+            # bash, no trailing flag at all (task 5.4).
+            :
+            ;;
+          *)
+            echo "docker-stub: unexpected bash flag: \$flag" >&2
+            exit 1
+            ;;
+        esac
         ;;
       claude)
         exit "\${DOCKER_STUB_CLAUDE_EXIT:-0}"
@@ -122,7 +191,13 @@ write_shape() {
   printf '%s\n' "$content" >"$scratch_home/.hackinabox/boxes/$name.sh"
 }
 
-mark_image() { touch "$docker_state/images/$1"; }
+mark_image() { printf '%s' "${2:-2026-01-01T00:00:00Z}" >"$docker_state/images/$1"; }
+mark_container() {
+  touch "$docker_state/containers/$1"
+  touch "$docker_state/running/$1"
+}
+mark_stopped_container() { touch "$docker_state/containers/$1"; }
+mark_volume() { touch "$docker_state/volumes/$1"; }
 log_has() { grep -qF -- "$1" "$docker_log"; }
 
 @test "hackinabox exists and is executable" {
@@ -147,17 +222,11 @@ log_has() { grep -qF -- "$1" "$docker_log"; }
   [[ "$output" == *"Usage: hackinabox"* ]]
 }
 
-@test "hackinabox rejects an unimplemented subcommand rather than pretending" {
-  run "$entry" shell mybox
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"not implemented"* ]]
-}
-
-@test "hackinabox stop/rebuild/reset/list are still not implemented (shape is the first real arm)" {
-  for verb in stop rebuild reset list; do
-    run "$entry" "$verb" mybox
+@test "hackinabox shell/stop/rebuild/reset each require a box name (usage error, not a crash)" {
+  for verb in shell stop rebuild reset; do
+    run env HOME="$scratch_home" "$entry" "$verb"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"not implemented"* ]]
+    [[ "$output" == *"usage: hackinabox $verb"* ]]
   done
 }
 
@@ -318,4 +387,97 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [[ "$output" == *"uid 0"* ]]
   [[ "$output" == *"root"* ]]
   ! log_has "claude --dangerously-skip-permissions"
+}
+
+# --- hackinabox shell: 5.4, and the 9.3 start-not-create decision -----------
+
+@test "hackinabox shell on an existing box starts it, then execs docker exec -it ... bash" {
+  mark_container "hackinabox-mybox"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" shell mybox
+  [ "$status" -eq 0 ]
+  log_has "start -- hackinabox-mybox"
+  ! log_has "run -d"
+  log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -- hackinabox-mybox bash"
+}
+
+@test "hackinabox shell on a box with no container refuses end to end, never creating one" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" shell mybox
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"mybox"* ]]
+  [[ "$output" == *"hackinabox mybox"* ]]
+  ! log_has "run -d"
+  ! log_has "start --"
+}
+
+# --- hackinabox stop/rebuild/reset (5.5) ------------------------------------
+
+@test "hackinabox stop stops the box's container end to end" {
+  mark_container "hackinabox-mybox"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" stop mybox
+  [ "$status" -eq 0 ]
+  log_has "stop -- hackinabox-mybox"
+}
+
+@test "hackinabox rebuild removes and recreates the container end to end, keeping the volume" {
+  mark_image "hackinabox-base:latest"
+  mark_container "hackinabox-mybox"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" rebuild mybox
+  [ "$status" -eq 0 ]
+  log_has "rm -f -- hackinabox-mybox"
+  log_has "run -d --name hackinabox-mybox"
+  ! log_has "restart"
+  ! log_has "volume"
+}
+
+@test "hackinabox reset, confirmed, destroys the container and volume end to end, never the project directory" {
+  mark_container "hackinabox-mybox"
+  mark_volume "hackinabox-mybox-home"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run bash -c "echo yes | env HOME='$scratch_home' PATH='$stub_bin:$PATH' '$entry' reset mybox"
+  [ "$status" -eq 0 ]
+  log_has "rm -f -- hackinabox-mybox"
+  log_has "volume rm -- hackinabox-mybox-home"
+  ! log_has "$scratch_home/proj"
+  [ -d "$scratch_home/proj" ]
+}
+
+@test "hackinabox reset, refused, destroys nothing end to end" {
+  mark_container "hackinabox-mybox"
+  mark_volume "hackinabox-mybox-home"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run bash -c "echo no | env HOME='$scratch_home' PATH='$stub_bin:$PATH' '$entry' reset mybox"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cancelled"* ]]
+  ! log_has "rm -f"
+  ! log_has "volume rm"
+}
+
+# --- hackinabox list (5.6) ---------------------------------------------------
+
+@test "hackinabox list reports every declared box, including one with a shape file but no container yet" {
+  mark_image "hackinabox-base:latest" "2026-03-03T00:00:00Z"
+  mark_container "hackinabox-running-box"
+  write_shape "running-box" 'project="$HOME/proj"'
+  write_shape "never-started" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" list
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"never-started"*"not created"* ]]
+  [[ "$output" == *"running-box"*"running"* ]]
+}
+
+@test "hackinabox list reports no boxes declared, rather than failing, on a fresh \$HOME" {
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" list
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No boxes declared"* ]]
+}
+
+@test "hackinabox list exits non-zero and does not hang when the docker socket is unreachable" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" DOCKER_STUB_INFO_EXIT=1 "$entry" list
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"container runtime is not running"* ]]
 }

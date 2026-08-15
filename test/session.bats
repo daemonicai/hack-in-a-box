@@ -1,16 +1,19 @@
 #!/usr/bin/env bats
-# lib/session.sh — session launch argument assembly (block 5.3/5.3a). Runs
-# entirely against a stub `docker` on PATH: `make test` must not require a
-# live Docker daemon, and — per the block's brief — agents cannot reach the
-# Docker socket at all, so this stub is the only way `hib_session_argv`'s
-# live `docker exec` calls (uid check, PATH capture) are exercised here.
+# lib/session.sh — session launch argument assembly (block 5.3/5.3a), and
+# opening an interactive shell in a running box (block 5.4). Runs entirely
+# against a stub `docker` on PATH: `make test` must not require a live
+# Docker daemon, and — per the block's brief — agents cannot reach the
+# Docker socket at all, so this stub is the only way hib_session_argv's and
+# hib_shell_argv's live `docker` calls (uid check, PATH capture, container
+# existence/start) are exercised here.
 #
-# hib_session_argv never calls `exec` itself (untestable in-process, per
-# ADR-0003) — it only populates HIB_SESSION_ARGV. Assertions print that
-# array one element per line and compare against an EXACT expected value
-# where the test's whole point is the assembled argv; substring checks are
-# used only for die messages and for tests whose point is "this flag is
-# present regardless of shape", not "this is the whole array".
+# Neither hib_session_argv nor hib_shell_argv calls `exec` itself
+# (untestable in-process, per ADR-0003) — each only populates its own
+# global array. Assertions print that array one element per line and
+# compare against an EXACT expected value where the test's whole point is
+# the assembled argv; substring checks are used only for die messages and
+# for tests whose point is "this flag is present regardless of shape", not
+# "this is the whole array".
 
 setup() {
   repo_root="$(cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)"
@@ -20,25 +23,42 @@ setup() {
 
   stub_bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$stub_bin"
+  docker_state="$BATS_TEST_TMPDIR/docker-state"
   docker_log="$BATS_TEST_TMPDIR/docker.log"
+  mkdir -p "$docker_state/containers"
   : >"$docker_log"
 
-  # Only `docker exec` is stubbed: hib_session_argv never calls `docker
-  # run`/`start`/`build`/`container`/`image` -- those belong to lib/box.sh
-  # and are already covered by test/box.bats. `bash -c` and `bash -lc` are
-  # handled by DELIBERATELY DIFFERENT branches, with different default
-  # output, so a regression from `-c` back to `-lc` (near-miss risk this
-  # block's brief calls out by name) reddens the exact-assembly test below
-  # rather than passing unnoticed -- confirmed by temporarily editing
-  # lib/session.sh to call `bash -lc` and watching "argv assembles docker
-  # exec -it ..." fail before restoring it.
+  # `docker exec`, plus the three calls hib_shell_argv's shared
+  # start-if-stopped path needs (info/container inspect/start) -- `docker
+  # run`/`build`/`image` are NOT stubbed here: hib_shell_argv (9.3) never
+  # creates a container, only lib/box.sh's create path does, and that is
+  # already covered by test/box.bats. `bash -c` and `bash -lc` are handled
+  # by DELIBERATELY DIFFERENT branches, with different default output, so a
+  # regression from `-c` back to `-lc` (near-miss risk this block's brief
+  # calls out by name) reddens the exact-assembly tests below rather than
+  # passing unnoticed -- confirmed by temporarily editing lib/session.sh to
+  # call `bash -lc` and watching "argv assembles docker exec -it ..." fail
+  # before restoring it.
   cat >"$stub_bin/docker" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
+state="$docker_state"
 printf '%s\n' "\$*" >>"$docker_log"
 
 cmd=\$1; shift
 case "\$cmd" in
+  info)
+    exit "\${DOCKER_STUB_INFO_EXIT:-0}"
+    ;;
+  container)
+    sub=\$1; shift
+    name="\${*: -1}"
+    [ "\$sub" = "inspect" ] || exit 1
+    [ -e "\$state/containers/\$name" ]
+    ;;
+  start)
+    exit "\${DOCKER_STUB_START_EXIT:-0}"
+    ;;
   exec)
     [ "\$1" = "--" ] && shift
     shift # container name, not needed by the stub itself
@@ -102,6 +122,9 @@ write_shape() {
   local name=$1 content=$2
   printf '%s\n' "$content" >"$scratch_home/.hackinabox/boxes/$name.sh"
 }
+
+mark_container() { touch "$docker_state/containers/$1"; }
+log_has() { grep -qF -- "$1" "$docker_log"; }
 
 run_session_script() {
   local script=$1
@@ -233,4 +256,91 @@ hib_session_argv "myproj"' DOCKER_STUB_PATH_EXIT=1
   # reintroduce it -- that documentation must not itself trip this pin.
   run bash -c "grep -v '^[[:space:]]*#' '$repo_root/lib/session.sh' | grep -F -- '-lc'"
   [ "$status" -ne 0 ]
+}
+
+# --- hib_shell_argv: 5.4, and the 9.3 start-not-create decision -------------
+
+@test "shell refuses on a box with no container yet, naming the box and pointing at the plain launch command" {
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_session_script 'hib_shell_argv "myproj"'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"myproj"* ]]
+  [[ "$output" == *"hackinabox myproj"* ]]
+  ! log_has "start --"
+}
+
+@test "shell starts (never creates) an existing box's container" {
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_session_script 'hib_shell_argv "myproj"'
+  [ "$status" -eq 0 ]
+  log_has "start -- hackinabox-myproj"
+  ! log_has "run -d"
+  ! log_has "run --"
+}
+
+@test "shell assembles docker exec -it, the resolved PATH, and plain interactive bash (no flag) at the container" {
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_session_script 'hib_shell_argv "myproj"
+printf "%s\n" "${HIB_SHELL_ARGV[@]}"'
+  [ "$status" -eq 0 ]
+  expected="exec
+-it
+-e
+PATH=/usr/local/bin:/usr/bin:/bin
+--
+hackinabox-myproj
+bash"
+  [ "$output" = "$expected" ]
+}
+
+@test "shell dies naming the box when the start itself fails" {
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_session_script 'hib_shell_argv "myproj"' DOCKER_STUB_START_EXIT=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"myproj"* ]]
+  [[ "$output" == *"docker start failed"* ]]
+}
+
+# The source-pin for "never -l/-lc" already exists above for the whole
+# file; this pins the shell launch line itself has no flag at all --
+# neither -c NOR -l -- which that file-wide pin alone would not catch (a
+# bare `bash -l` contains no "-c " substring and the file-wide check only
+# forbids "-lc").
+@test "shell's bash invocation in actual code carries no flag at all (source pin, distinct from the -lc pin above)" {
+  run grep -F -- '"$name" bash)' "$repo_root/lib/session.sh"
+  [ "$status" -eq 0 ]
+}
+
+# --- the equivalence 5.3a's PATH env var makes doubly load-bearing ---------
+#
+# session-launcher spec: shell "resolves the same tools and environment the
+# session sees". Not "a plausible PATH" independently reconstructed by two
+# different code paths that happen to agree today -- the SAME value, proven
+# here by driving both hib_session_argv and hib_shell_argv off the identical
+# stubbed docker-exec response and comparing their assembled `-e PATH=...`
+# elements byte for byte.
+@test "shell resolves the exact same \$PATH the session sees, off the same probe" {
+  mark_container "hackinabox-myproj"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_session_script 'hib_config_generate "myproj"
+hib_session_argv "myproj"
+hib_shell_argv "myproj"
+session_path=""
+shell_path=""
+for e in "${HIB_SESSION_ARGV[@]}"; do
+  case "$e" in PATH=*) session_path="$e" ;; esac
+done
+for e in "${HIB_SHELL_ARGV[@]}"; do
+  case "$e" in PATH=*) shell_path="$e" ;; esac
+done
+printf "%s\n%s\n" "$session_path" "$shell_path"' DOCKER_STUB_PATH="/custom/from/nvm:/usr/local/bin:/usr/bin:/bin"
+  [ "$status" -eq 0 ]
+  session_line=$(printf '%s\n' "$output" | sed -n 1p)
+  shell_line=$(printf '%s\n' "$output" | sed -n 2p)
+  [ -n "$session_line" ]
+  [ "$session_line" = "PATH=/custom/from/nvm:/usr/local/bin:/usr/bin:/bin" ]
+  [ "$session_line" = "$shell_line" ]
 }
