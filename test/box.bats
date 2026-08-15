@@ -660,11 +660,33 @@ zebra" ]
   log_has "run -d --name hackinabox-myproj"
 }
 
-@test "rebuild does not run the mount or SSH-agent preflight checks" {
+# Section 5 supervisor review, blocker 2: `hib_box_create` assembles a
+# `-v <host>:<container>:ro` for every declared readonly_mounts entry, and
+# `docker run -v` with a MISSING host source silently CREATES that
+# directory on the host and exits 0 (measured live against a real box).
+# rebuild ends by calling hib_box_create, so it must fail here rather than
+# hand the box an empty mount with no message -- this is the guard for
+# that; a prior version of this test asserted the opposite (`[ "$status"
+# -eq 0 ]` on this exact shape) as correct.
+@test "rebuild against a missing declared mount fails, naming the mount, and never reaches create" {
   mark_image "hackinabox-base:latest"
   write_shape "myproj" '
 project="$HOME/proj"
 readonly_mounts=( "$HOME/does-not-exist" )
+'
+  run_box_script 'hib_box_rebuild "myproj"'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$scratch_home/does-not-exist"* ]]
+  ! log_has "run -d"
+}
+
+# The SSH-agent check, unlike the mount check above, stays skipped: whether
+# the host agent holds an identity is a launchability question, irrelevant
+# to recreating a container from what was already declared.
+@test "rebuild does not run the SSH-agent preflight check" {
+  mark_image "hackinabox-base:latest"
+  write_shape "myproj" '
+project="$HOME/proj"
 ssh_agent=yes
 '
   run_box_script 'hib_box_rebuild "myproj"' SSH_ADD_STUB_EXIT=2

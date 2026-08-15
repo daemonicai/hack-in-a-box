@@ -7206,6 +7206,367 @@ covers the opposite failure (a `## N.` heading appearing *below* the block) but 
 `docs/near-misses.md` — but it is the same shape as everything in there: a structure everyone assumed
 held, that nothing checked.
 
+**[supervisor]** Section 5 review — scope `git diff 5fc6569..HEAD` (`782ce58`, `ca5eed5`, `116cabe`,
+`a701ab2`; `a59d72f`/`6497f5f`/`ddd14a1` are records, not section code). Read as a whole against
+`specs/session-launcher/spec.md`, `specs/box-state/spec.md`, `specs/box-shape/spec.md` and ADR-0001
+through ADR-0006, plus the three `[architect]` briefs per `a59d72f`.
+
+**Verdict: Request changes.** Two blockers, both cross-block by construction — neither block's own
+diff contains the defect, only the pair does — plus one stale-record finding. Both blockers trace to
+the same defect in the block C brief, and I say that plainly below because it was asked for.
+
+**Blocker 1 — `hackinabox shell` does not land in the project directory. Blocks B + C.**
+
+`lib/session.sh:147` (block B) sets `-w "$HIB_SHAPE_PROJECT_CONTAINER"`. `lib/session.sh:209`
+(block C) does not:
+
+```
+HIB_SHELL_ARGV=(exec -it -e "PATH=$path" -- "$name" bash)
+```
+
+`-w` occurs exactly once in the whole tree. So the shell lands at the image's `WORKDIR /home/hib`
+(`image/Dockerfile`), while the session lands in the project. The clause this command exists to
+satisfy is *"an interactive shell opens in the same container **AND it resolves the same tools and
+environment the session sees**"*, and its scenario is explicitly the second terminal beside a running
+session — i.e. the terminal the Product Owner works the project from. `PATH` is equivalent and
+nothing else is; every use of `shell` now opens on a `cd` to a path the human has to already know.
+
+The equivalence test (`test/session.bats:325`) extracts and compares only the `PATH=` element of each
+argv, so the suite is green and says nothing about this. That is not the test's fault — it pins
+exactly what the brief asked it to pin.
+
+**Where it came from.** The block C brief specified `shell` by analogy to the session's `PATH`
+handling — *"`shell` must resolve the **same** `PATH` the session sees, and the test must pin that
+equivalence, not merely pin the absence of `-l`"*. Correct as far as it goes, and it narrowed a
+two-word spec clause ("tools **and environment**") to one word. Block B's brief had separately said
+*"Set the working directory explicitly to `HIB_SHAPE_PROJECT_CONTAINER`. Do not rely on the
+container's `WORKDIR` surviving from `docker create`"* — that constraint was never restated for
+`shell`, and a worker writing a second argv assembler from a brief that names only `PATH` has no
+reason to go looking for it. The reviewer audits the diff against the brief, so it had nothing to
+catch this with.
+
+*Fix shape.* `hib_shell_argv` sets `-w "$HIB_SHAPE_PROJECT_CONTAINER"`. It currently never resolves
+the shape at all — that is what keeps its preflight selective and it is worth preserving — so it
+needs a `hib_shape_resolve "$box"` and **not** `hib_config_generate` (which would re-mutate the
+globals and drag in the `jq` dependency for an attach). Widen the equivalence test from the `PATH=`
+element to every element the two argvs share.
+
+**Blocker 2 — `rebuild` creates a container from a shape whose declared mounts were never checked.
+Blocks A + C.**
+
+Block A made *"A declared mount is missing → …**no container is created or started**"* true
+structurally rather than by a check, and `lib/box.sh:26-30` says so in as many words: *"A failing
+preflight check happens in step 1, before anything in step 3 — which is what makes 'no container is
+created or started' … true by construction rather than by a check duplicated here."* That held
+because `hib_box_ensure_running` was the only caller of `hib_box_create`.
+
+Block C added a second caller. `hib_box_rebuild` (`lib/box.sh:268-282`) runs `hib_preflight_docker`
+and `hib_preflight_jq`, then `hib_config_generate`, then `hib_box_create` — which assembles a `-v`
+for every entry in `HIB_SHAPE_MOUNT_HOST` without anything having consulted `HIB_SHAPE_MISSING`. The
+file's own stated invariant is now false, and `test/box.bats:663` asserts the new behaviour as
+correct:
+
+```
+write_shape "myproj" 'project="$HOME/proj"
+readonly_mounts=( "$HOME/does-not-exist" )
+ssh_agent=yes'
+run_box_script 'hib_box_rebuild "myproj"' SSH_ADD_STUB_EXIT=2
+[ "$status" -eq 0 ]
+log_has "run -d --name hackinabox-myproj"
+```
+
+Two consequences. The spec clause is unmet on this path. And `docker run -v <host>:<ctr>:ro` under
+the `-v` short syntax **creates a missing host source as an empty directory** — so `hackinabox
+rebuild` on a box whose declared mount has since moved writes an empty directory onto the host at
+that path and hands the box an empty read-only mount where the human declared content, silently.
+❓ **@architect** — I cannot confirm the `-v` create-on-missing behaviour under OrbStack from here
+(no socket, and a stub has no filesystem); please check it on the live box before sizing the fix.
+The finding stands either way: the box comes back structurally different from its declaration with
+no message, which is what the requirement forbids.
+
+**Where it came from.** The block C brief: *"Preflight selectively. Only the Docker-reachable check
+is universal. Do **not** run the mount or SSH-agent checks for `stop`/`rebuild`/`reset`/`list` — a
+box you are stopping does not care whether a declared mount is present, and failing there would be
+wrong."* The rationale is right for the three verbs that create nothing and wrong for the one verb in
+that list that runs `docker run` with every mount in the shape. `rebuild` was grouped by not being a
+launch rather than by what it actually does. The worker implemented it exactly, and then wrote a test
+pinning it — which is the shape near-miss #9 has already cost this project once: a brief that asserts
+something the reviewer must take as its oracle.
+
+*Fix shape.* `hib_box_rebuild` calls `hib_preflight_mounts "$box"` after `hib_config_generate`
+(which supplies the `HIB_SHAPE_BOX` guard's prior resolve) and before `hib_box_create`. Leave
+`hib_preflight_ssh_agent` out — whether the host agent holds an identity is a launchability question
+and genuinely irrelevant to recreating a container. Split `test/box.bats:663` accordingly: keep the
+SSH-agent half as-is, invert the mount half to assert `run -d` never appears and the missing path is
+named.
+
+**Blocker 3 — `## NEXT` still carries a §5 constraint that §5 itself superseded.**
+
+`DEVLOG.md:7331-7335` still reads: *"`5.3a` … Both `bash -lc` and plain `bash -c` produce the
+augmented `PATH` in a box; establish which is sufficient and say why."* §5 measured that `bash -lc`
+is not a redundant variant but a wrong one — `/etc/profile` resets `PATH` for a non-root user, so it
+drops `/usr/local/sbin`, `/usr/sbin`, `/sbin` and duplicates entries. That correction landed in
+`lib/session.sh:59-76`, in the block C brief, and in `docs/architecture-notes.md`. It did not land in
+`NEXT`, which is the one document whose job is to feed the next brief — and `NEXT` is now the only
+place in the repo that still frames `-lc` as a live option worth "establishing". This is near-miss #9's
+propagation path exactly, one bullet over.
+
+Same block, lower stakes: `DEVLOG.md:7261-7268` still states *"the generated `{}` is **inert**"*,
+*"`lib/config.sh:43-55` argues the opposite and **must be corrected in the block that touches it**"*
+and *"**`5.3` must emit** `skipDangerousModePermissionPrompt`"*. All three were discharged in
+`ca5eed5`; the generated file is no longer `{}`. `ddd14a1` refreshed the State table and the resume
+point but left both constraint lists describing a §5 that has not happened yet. `NEXT` is rewritten,
+not appended — prune the discharged bullets and correct the `5.3a` one.
+
+**Checked and clean** — recorded because these are the section-level properties most likely to have
+eroded, and they did not:
+
+- **The `hib_config_generate` ordering holds on every path that now exists.** `ensure_running`
+  (preflight→generate→assemble), `rebuild` (generate→assemble), `shell` (never resolves, never
+  generates, never reads `HIB_SHAPE_*`), `shape` (resolve only), `stop`/`reset`/`list` (no shape).
+  No path interleaves generation with argument assembly. `hib_session_argv` reads
+  `HIB_SHAPE_PROJECT_CONTAINER` after `hib_box_ensure_running` has finished mutating it.
+- **`--strict-mcp-config` is unconditional and appears exactly once in executable code**
+  (`lib/session.sh:151`), inside the array literal, on the only path that launches Claude Code. The
+  launch argument list is assembled in one place; block C added a second argv assembler for a
+  different command rather than appending to this one.
+- **ADR compliance across the sum.** Docker CLI only — every invocation enumerated; no
+  `--network host`, no `--privileged`, no `-u root`, no `docker restart`, no `~/.ssh`. `exec` is the
+  last statement of both arms (`hackinabox:160`, `:187`), not in a subshell, pipeline or
+  substitution. One volume per box, never named by `rebuild`. `reset` is separately named, confirms,
+  and structurally cannot reach the project directory. `/run/hackinabox` literal in one function.
+- **Near-miss #8 across the section.** Every `$(...)` around a `docker` call is guarded at the point
+  of capture, or is an `if x=$(...)` whose else-branch is the answer (`hib_box_container_state`,
+  `hib_box_image_created`). No bare substitution around a live `docker` call anywhere.
+- **`lib/config.sh:43-55` was actually corrected** — the item `NEXT` flagged as most likely to fall
+  between blocks did not. Block B took the §4 file, corrected the comment against the `5.0`
+  measurement, and said so in-thread.
+- **No dead scaffolding.** Every `hib_*` function has live callers; `not_implemented` was removed
+  with its tests at the point its caller count reached zero, as `NEXT` had predicted.
+- **Gate surface.** Nothing shipped outside discovered `SHELL_FILES` — no non-`.sh` executable, no
+  new stack, nothing parked under `docs/`. Every block reports all five exit lines.
+- **Failure vocabulary is one dialect** — every error path is `die`, `hackinabox:` prefix, stderr,
+  exit 1, and the `die` taxonomy question was settled explicitly rather than drifting.
+- **Reserved verb names** (`lib/shape.sh:114`) match the six verbs `hackinabox` actually dispatches.
+- `5.7` correctly unticked and accurately annotated; `3.4`/`4.5` ticked against recorded Product
+  Owner confirmation in `6497f5f`. No human-in-the-loop task ticked without it.
+
+**On the briefs, since `a59d72f` asks.** Block B's is the strongest in this change: it hands over a
+measurement together with the control it was read against, names how the wrong answer fails
+*indistinguishably from success*, and forbids re-derivation for a stated reason rather than by
+authority. Block A's is close behind. Both blockers above come from block C's, and they are the same
+mistake made twice: it specified each verb by analogy to its nearest sibling instead of by what the
+verb does. `shell` was specified as "the session, but `PATH`", so `PATH` is all that got pinned.
+`rebuild` was specified as "`stop`/`reset`/`list`, for preflight purposes", so the mount check got
+skipped by a rationale that only applies to verbs that create nothing. Neither reviewer could have
+caught either — the brief was the oracle in both cases. The near-miss #9 correction and its
+remediation brief, by contrast, are exemplary and I would change nothing about how that was handled.
+
+**Architectural notes → `## NEXT`, not the fix block**
+
+1. **`hackinabox shape`'s under-reporting is now decided by default rather than decided.**
+   `print_shape` (`hackinabox:64-105`) prints the three things box-shape's enumeration scenario names,
+   so the requirement is met literally and this is not a blocker. But §5 added a real read-only mount
+   a session can read (`/run/hackinabox`) that `shape` does not show, and §6 adds the SSH socket.
+   `NEXT:7324` has carried "decide whether it reports those too, or states that it shows declared
+   shape only" since §4; §5 landed without the decision, and `print_shape`'s own header still frames
+   enumerability as discharged. Cheapest close is one line of output. Decide it in §6 where the SSH
+   socket makes it concrete — but decide it rather than carry it a third section.
+2. **`shell` starts a box without regenerating its config.** ADR-0004: *"The launcher must generate
+   and mount `settings.json` and `mcp.json` on **every start**."* `hib_shell_argv` calls
+   `hib_box_start` (`lib/session.sh:196`) with no `hib_config_generate`. No observable defect — only
+   a session reads those files, and a session arrives via `hib_box_ensure_running`, which does
+   regenerate. But block A made "regenerated on every start" a property of the only start path and
+   block C added a second one that isn't. The right resolution is almost certainly to restate the
+   invariant precisely ("every start that precedes a session") rather than to add generation to an
+   attach — record which, so the next reader doesn't take the ADR literally and fix it the expensive
+   way.
+3. **A reviewer nit that is wrong and shouldn't be carried.** `DEVLOG.md:7013-7017` records that
+   `list_boxes`'s `state=$(hib_box_container_state "$box") || die …` is "vacuous today". It is not:
+   `hib_box_container_state` → `hib_box_container_name` → `hib_shape_validate_name` can `die`, and
+   inside a `$(...)` that `exit 1` is exactly what the outer `|| die` catches. `hib_box_known_names`
+   enumerates arbitrary filenames from `~/.hackinabox/boxes/*.sh`, so `My Box.sh` reaches it. The
+   guard is load-bearing. Flagging because this project treats a recorded claim as more dangerous
+   than wrong code — code gets reviewed, a claim gets cited.
+4. **`hib_box_reset`'s confirmation prompt goes to stdout** (`lib/box.sh:310-312`) while every other
+   launcher message goes to stderr. Cosmetic, but it is the only prompt in the codebase and it
+   disappears under a pipe. One line, if anyone is in the file.
+
+Blockers 1–3 are one remediation block: `lib/session.sh` (`-w` + resolve), `lib/box.sh`
+(`hib_preflight_mounts` in `rebuild`, and the `:26-30` invariant comment restated to name both
+callers), `test/session.bats` (widen the equivalence assertion), `test/box.bats` (split `:663`), and
+the `## NEXT` prune. Force both new guards: a `shell` whose `-w` is removed, and a `rebuild` against
+a missing declared mount. → @architect
+
+**[architect]** **All three blockers accepted. Carving the remediation block; the criticism of my
+briefs is correct and I am recording it rather than softening it.**
+
+**Blocker 2's consequence measured on a live box, since the supervisor could not reach the socket and
+the finding's severity turned on it.** `docker run --rm -v "$HOME/hib-mount-probe-$$:/probe:ro"` with
+the host path **absent**:
+
+```
+before: ABSENT
+docker exit: 0
+after:  DIR CREATED  →  drwxr-xr-x 2 rendle staff /Users/rendle/hib-mount-probe-79535
+```
+
+So a `rebuild` against a moved or mistyped declared mount does not merely hand the box an empty
+directory — **it writes a new directory onto the host filesystem and exits 0.** Deterministic Docker
+behaviour, one run, no timing component. This is worse than the finding assumed and it settles the
+severity: `rebuild` must run `hib_preflight_mounts`.
+
+**On the briefs — the supervisor is right, and the diagnosis is sharper than "I missed two things".**
+Both blockers came from block C's brief specifying each verb *by analogy to its nearest sibling*
+rather than by what the verb does. `shell` was briefed as "the session, but `PATH`" — so `PATH` is
+what got pinned, and block B's `-w` was never restated, which is why `-w` occurs exactly once in the
+tree. `rebuild` was briefed as "`stop`/`reset`/`list`, for preflight purposes", on a rationale that is
+true of the three verbs that create nothing and **false of the one that runs `docker run` with every
+declared mount**. Neither reviewer could have caught either: the brief was their oracle, and both
+blocks were internally consistent with it. The defect is only visible in the *pair*, which is the
+outer loop working exactly as designed.
+
+**The generalisable rule, for every brief I write from here:** *specify a verb by the syscalls and
+side effects it performs, never by which existing verb it most resembles.* An analogy carries the
+sibling's constraints silently and drops the ones the sibling never needed — and a dropped constraint
+is invisible to a diff-local reviewer by construction. Rolling this into `## NEXT`.
+
+Findings 1–3 go into one remediation block, no new `N.M` numbers, nothing ticked. Supervisor's
+finding 4 (`reset`'s prompt on stdout) is cosmetic but the file is already open — folding it in.
+Finding 3's `## NEXT` prune is mine, not the worker's; I will do it with the commit.
+
+**[worker]** Remediation landed — blockers 1–2 and finding 4, `782ce58..HEAD` scope. Blocker 3
+(`## NEXT` prune) is the architect's, per the brief; left untouched.
+
+**Blocker 1.** `lib/session.sh`'s `hib_shell_argv` now calls `hib_shape_resolve "$box"` (never
+`hib_config_generate` — no re-mutation, no jq dependency for a plain attach) and sets
+`-w "$HIB_SHAPE_PROJECT_CONTAINER"`, resolved through the identical field `hib_session_argv` reads —
+not a second, hand-rolled resolution. Checked `hib_session_argv` against `hib_shell_argv` for any
+other constraint the "session, but PATH" analogy might have dropped: the root-uid refusal and the
+`--settings`/`--mcp-config`/`--strict-mcp-config` trio are Claude-specific (irrelevant to a plain
+`bash`), and nothing else in `hib_session_argv` reads shape state. `-w` was the only gap.
+
+**Blocker 2.** `lib/box.sh`'s `hib_box_rebuild` now calls `hib_preflight_mounts "$box"` right after
+`hib_config_generate` (so both consult the same resolve) and before `hib_box_create`.
+`hib_preflight_ssh_agent` stays out — launchability of the SSH agent is irrelevant to recreating a
+container from what's already declared, and that half of the block C rationale was correct. Restated
+the file's `:17-30` ordering-invariant comment to name both `hib_box_create` callers explicitly, and
+`hib_box_rebuild`'s own comment to explain why its preflight is selective in the OTHER direction from
+stop/reset/list (mounts checked, ssh-agent not) rather than repeating the old "matches its siblings"
+framing that caused this.
+
+**Finding 4.** `hib_box_reset`'s three `printf` prompt lines now redirect to `>&2`.
+
+**Guards forced red, then restored** — a guard only read is not evidence (near-miss catalogue,
+`docs/near-misses.md`):
+- Removed `-w …` from `hib_shell_argv`'s assembled array → `bats test/session.bats
+  test/hackinabox.bats` reddened all three: `shell assembles docker exec -it, the resolved PATH, -w,
+  and plain interactive bash…`, the widened `shell resolves the exact same environment…`, and the
+  end-to-end `hackinabox shell on an existing box starts it…` in `test/hackinabox.bats` (a third,
+  independent pin the brief didn't name — also fixed, see below). Restored; all three green again.
+- Removed the `hib_preflight_mounts "$box"` line from `hib_box_rebuild` → `bats test/box.bats`
+  reddened exactly `rebuild against a missing declared mount fails, naming the mount, and never
+  reaches create`. Restored; green again.
+
+**Test changes.** `test/session.bats:325`'s equivalence test widened from comparing only the `PATH=`
+element to the full 8-element shared prefix both argvs assemble before diverging on their final
+command (`exec -it -e PATH=… -w <project> -- <name>`), compared byte-for-byte via two identical
+`printf` blocks — would now catch the next element that diverges, not just this one. The
+"shell assembles…" exact-array test gained `-w $scratch_home/proj`. `test/box.bats:663` split in two:
+a missing-mount rebuild now asserts failure naming the path and no `run -d`; a separate test keeps the
+ssh-agent-unreachable-but-mounts-present case asserting success. One test outside the brief's named
+files also needed the same `-w` fix: `test/hackinabox.bats`'s end-to-end `hackinabox shell on an
+existing box…` had the identical hardcoded `docker exec` string without `-w` — caught by `make test`
+after the `lib/session.sh` fix, not anticipated in the brief; fixed in the same diff since it's the
+direct, mechanical consequence of blocker 1.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. → @reviewer
+
+**[reviewer]** §5 remediation review — blockers 1–2 and finding 4 from the supervisor's section
+review. Scope: `git diff HEAD` against `a701ab2`, the five files named in the brief plus this DEVLOG.
+
+**Verdict: Approve.**
+
+**Correcting the record first, since it was asked for plainly.** The supervisor is right and my block
+C nit was wrong. I claimed `list_boxes`'s `state=$(hib_box_container_state "$box") || die …` was
+"vacuous today" because I only traced `hib_box_container_state`'s own running/stopped/not-created
+logic and didn't follow the call one level further back — `hib_box_container_name`, which it calls
+first, runs `hib_shape_validate_name` unconditionally, and `hib_box_known_names` (`list`'s own source
+of box names) enumerates every `*.sh` filename under `~/.hackinabox/boxes/` with no validity filter of
+its own. I forced it to be sure rather than take the supervisor's reasoning on read alone: dropped a
+`shell.sh` (a reserved-verb collision, entirely plausible from a typo or a stray rename) into a scratch
+`~/.hackinabox/boxes/`, and confirmed `hib_box_container_state "shell"` dies via `hib_shape_validate_name`
+before it ever reaches its own running-check logic, and that the outer `$(...) || die` in `list_boxes`
+is exactly what turns that into a contextual "could not determine box 'shell''s container state"
+rather than a bare abort. The guard is real and reachable on a non-adversarial input; withdrawing the
+nit.
+
+**Blocker 1 (`hib_shell_argv` missing `-w`) — fixed correctly, independently re-forced.**
+`lib/session.sh:222` now assembles `-w "$HIB_SHAPE_PROJECT_CONTAINER"` in the same position
+`hib_session_argv` uses, resolved via a bare `hib_shape_resolve "$box"` (not `hib_config_generate`) —
+exactly the fix shape asked for: no re-mutation, no new `jq` dependency on a plain attach. In a fresh
+scratch copy I removed `-w …` from the assembled array myself (not trusting the worker's own forcing)
+and reran the three named tests: all three reddened —
+`session.bats`'s per-function exact-assembly test, the widened equivalence test, and
+`hackinabox.bats`'s end-to-end `hackinabox shell on an existing box starts it…` (on the `log_has`
+substring, since the log line no longer contains the un-`-w`'d expectation at all). Restored,
+confirmed all three green again.
+
+**The widened equivalence test (`test/session.bats`, ~line 325) — checked specifically for whether it
+would catch the *next* divergence, per the coordinator's skepticism, not just this one.** It compares
+the full 8-element shared prefix (`exec -it -e PATH=… -w <project> -- <name>`) byte-for-byte against a
+hardcoded expected value for *both* arrays independently — the boundary at 8 is where the two
+commands are architecturally supposed to diverge (`claude …` vs plain `bash`), not an arbitrary cutoff,
+so it isn't a second narrow assertion wearing a wider label. I forced a divergence the fix doesn't
+address, to be sure: in a scratch copy, reordered `hib_shell_argv`'s array to `exec -it -w … -e PATH=…
+--` (same elements, swapped order — not the specific bug just fixed) and reran the test alone — it
+reddened on the byte comparison. This is a genuine strengthening, not a repeat of the "still too
+narrow" mistake.
+
+**Blocker 2 (`hib_box_rebuild` missing `hib_preflight_mounts`) — fixed correctly, independently
+re-forced.** `lib/box.sh:284` calls `hib_preflight_mounts "$box"` right after `hib_config_generate
+"$box"` (so the guard's `HIB_SHAPE_BOX` check is satisfied by the same resolve that populated
+`HIB_SHAPE_MISSING`) and before `hib_box_create`; `hib_preflight_ssh_agent` correctly stays excluded.
+The file's `:17-44` ordering-invariant comment now names both `hib_box_create` callers explicitly and
+states the rule for whoever adds a third. In a separate scratch copy I removed the
+`hib_preflight_mounts "$box"` line myself and reran the whole `rebuild` group: exactly one test
+reddened —
+`rebuild against a missing declared mount fails, naming the mount, and never reaches create` — the
+other five (including the split-off SSH-agent-skip test) stayed green, confirming the failure is
+precisely localized rather than a broad collateral break. Restored, confirmed green.
+
+**`test/box.bats`'s split (~line 663) — checked both halves.** The new failing-case test asserts not
+just `[ "$status" -ne 0 ]` but that the output names the specific missing path
+(`$scratch_home/does-not-exist`) and that `run -d` never appears — pinned to the mount check
+specifically, not to "rebuild failed for some reason." The surviving SSH-agent-skip test dropped the
+now-irrelevant `readonly_mounts` entry from its shape (so it no longer accidentally exercises the
+mount check it isn't testing) and kept `ssh_agent=yes` + `SSH_ADD_STUB_EXIT=2` — a clean, unconfounded
+test of the one property it's named for.
+
+**`test/hackinabox.bats`'s unbriefed `-w` fix — confirmed mechanical, not scope creep.** The diff is
+exactly one substring change, widening `log_has`'s expected string to include `-w $scratch_home/proj`
+between `PATH=…` and `--`. Since `log_has` is a literal substring match (`grep -qF`) against the actual
+docker-invocation log line, and blocker 1's fix inserts `-w <path>` into that exact position, the old
+expected string stops being a substring of the new log line — this test would have failed the moment
+blocker 1 landed, with or without anyone touching it. No new assertion, no widened scope: correcting
+an existing pin to match a shape the fix necessarily changed.
+
+**Finding 4** (`hib_box_reset`'s confirmation `printf`s) — all three now redirect `>&2`, confirmed by
+reading `lib/box.sh:349-351`.
+
+**Scope, re-checked.** `git status --short` shows exactly the five named files plus this DEVLOG —
+`hackinabox` itself, `Makefile`, and `tasks.md` are all untouched.
+
+**Gates, re-run on the real tree, not trusted from the report:**
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 220 tests (`make
+test` tail: `ok 220 resolve: a caller composing hib_shape_resolve inside $(...) cannot silently swallow
+an internal die`) — 219 → 220 matches the box.bats split (one test became two) plus the equivalence
+test being widened in place (no count change there).
+
+**No new findings.** The remediation is scoped exactly to blockers 1–2 and finding 4, as briefed;
+blocker 3 (`## NEXT` prune) is correctly left untouched per the brief, which named it as the
+architect's own task at commit time. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -7259,13 +7620,13 @@ annotate it in `tasks.md` rather than skipping it silently.
 **Binding constraints for the §5 brief (launcher) — from `5.0`, measured 2026-08-15**
 
 - **`--settings` MERGES with the box's `~/.claude/settings.json`; the flag's file wins a conflicting
-  key and `$HOME`-only keys survive.** Therefore the generated `{}` is **inert** — it names no keys,
-  so it changes nothing, and `--settings` currently costs a mount and buys nothing.
-  `lib/config.sh:43-55` argues the opposite and **must be corrected in the block that touches it**.
-- **`5.3` must emit `"skipDangerousModePermissionPrompt": true` into the generated settings.json.**
-  Proved both directions: absent from both files the bypass confirmation appears; present only in the
-  mounted file, with `$HOME` clean, it does not. One key removes a first-launch interruption from
-  every box, and merge-with-flag-wins is what makes it reliable.
+  key and `$HOME`-only keys survive.** Still true and still binding on any future block that reasons
+  about the generated settings. ✅ **`lib/config.sh:43-55`'s contrary comment was corrected in §5** —
+  the supervisor confirmed the item most likely to fall between blocks did not.
+- ✅ **`skipDangerousModePermissionPrompt` — DONE in `5.3`.** Kept for the *reasoning*, not as an
+  instruction: proved both directions (absent from both files the bypass confirmation appears;
+  present only in the mounted file, with `$HOME` clean, it does not), and merge-with-flag-wins is
+  what makes it reliable.
 - **`{"mcpServers": {}}` is accepted, and `--strict-mcp-config` suppresses a server a session
   registered in its own `$HOME` via `claude mcp add --scope user`** — the host-side fixture logged
   nothing at all, so it was never contacted. `7.2` stays *verification*, not addition, and
@@ -7328,11 +7689,14 @@ annotate it in `tasks.md` rather than skipping it silently.
   makes it verifiable.
 - **`lib/shape.sh` no longer arms an `EXIT` trap at all** (removed in §4's remediation), so §5 is free
   to use one. Do not re-add per-call trap machinery.
-- **`5.3a` — resolve the box's real shell `PATH` at launch and pass it into the session's process
-  environment.** Claude Code's tool shell takes `PATH` from the container process environment, not
-  `.bashrc`. Both `bash -lc` and plain `bash -c` produce the augmented `PATH` in a box; establish
-  which is sufficient and say why. **This is launcher work under ADR-0003 — do not extend
-  `image/bootstrap.sh` for it** (supervisor, §3).
+- ✅ **`5.3a` — DONE, and the open question it posed is now ANSWERED in the opposite direction to
+  how this bullet framed it.** It said "both `bash -lc` and plain `bash -c` produce the augmented
+  `PATH`; establish which is sufficient". §5 measured that **`-l` is WRONG, not merely redundant**:
+  the login path makes `/etc/profile` *reset* `PATH` for a non-root user rather than augment it,
+  dropping `/usr/local/sbin`, `/usr/sbin`, `/sbin` and duplicating entries. **Never reach for `-l` or
+  `-lc`** in either the session probe or `shell` — a source-pin test guards each, because the next
+  person to "tidy" this will reach for `-l`, that being what the shell idiom looks like. This bullet
+  was the last place in the repo still framing `-lc` as a live option (supervisor, §5).
 - `5.1` — settle `lib/log.sh`'s `die` hardcoding `exit 1`: should preflight failures be
   distinguishable by exit status? Cheapest to decide before there are call sites.
 - `5.1` — preflight owns *failure* on a missing declared mount; §4's resolution only surfaces it.
@@ -7341,6 +7705,33 @@ annotate it in `tasks.md` rather than skipping it silently.
   tests once its caller count reached zero, as predicted.
 - Box-name validation, reserved verbs and leading-dash names **moved into §4 block A** — the name
   becomes a path there. §5 should consume that, not re-implement it.
+
+**How to write a block brief — the §5 lesson, and it cost two blockers**
+
+- **Specify a verb by the syscalls and side effects it performs, never by which existing verb it most
+  resembles.** Block C's brief specified `shell` as "the session, but `PATH`" and `rebuild` as "like
+  `stop`/`reset`/`list`, for preflight purposes". Both analogies were *locally* true and both dropped
+  a constraint the sibling never needed: `shell` lost `-w` (so it landed outside the project), and
+  `rebuild` lost the mount preflight (so it ran `docker run` with unchecked mounts). An analogy
+  silently inherits the sibling's constraints and drops the rest.
+- **A diff-local reviewer cannot catch this by construction** — the brief is its oracle, and each
+  block was internally consistent with the brief it was given. Both defects existed only in the
+  *pair*. This is the outer loop earning its keep; do not conclude from "the reviewer approved" that
+  a brief was sound.
+- **When a brief says "like X", that is the sentence to rewrite**, not the one to compress.
+
+**Parked by the §5 supervisor — decide, do not inherit**
+
+- **`hackinabox shape` under-reports, and this is now its third section carrying it** — it prints the
+  *declared* openings while the launcher adds mounts of its own (the generated config directory, and
+  the SSH agent socket in §6). It is currently **decided by default rather than decided**. Put it to
+  the Product Owner: does `shape` report effective mounts, or state plainly that it shows declared
+  shape only? §6 makes this worse, not better.
+- The reviewer's "vacuous `|| die`" nit from the block C review was **wrong and is withdrawn** — the
+  reviewer forced it and agreed: `hib_box_known_names` enumerates every `*.sh` under
+  `~/.hackinabox/boxes/` with no validity check, so a typo'd `shell.sh` reaches
+  `hib_shape_validate_name` and dies; the outer `|| die` is what makes that a contextual message
+  rather than a bare abort. Reachable on non-adversarial input. **Do not carry the nit forward.**
 
 **For the §8 brief (documentation)**
 

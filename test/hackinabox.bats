@@ -398,7 +398,7 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -eq 0 ]
   log_has "start -- hackinabox-mybox"
   ! log_has "run -d"
-  log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -- hackinabox-mybox bash"
+  log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -w $scratch_home/proj -- hackinabox-mybox bash"
 }
 
 @test "hackinabox shell on a box with no container refuses end to end, never creating one" {

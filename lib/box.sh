@@ -17,17 +17,41 @@
 # --- ordering, and it is load-bearing ---------------------------------------
 #
 # hib_config_generate (lib/config.sh) re-resolves the shape internally and
-# MUTATES the HIB_SHAPE_* globals. So hib_box_ensure_running below:
-#   1. resolves the shape and runs preflight (hib_preflight — a single call
-#      that does both, see lib/preflight.sh)
-#   2. calls hib_config_generate, which re-resolves and (re)writes
-#      settings.json/mcp.json
-#   3. assembles `docker` arguments from HIB_SHAPE_* as THEY STAND after
-#      step 2, never interleaved with it
-# A failing preflight check happens in step 1, before anything in step 3 —
-# which is what makes "no container is created or started" (session-launcher
-# spec, "A declared mount is missing") true by construction rather than by
-# a check duplicated here.
+# MUTATES the HIB_SHAPE_* globals. hib_box_create has TWO callers, and both
+# must hold this ordering. That used to be true by construction, back when
+# hib_box_ensure_running was the only caller — it no longer is, so each
+# caller states its own ordering explicitly rather than leaning on the
+# other's:
+#
+#   hib_box_ensure_running:
+#     1. resolves the shape and runs preflight (hib_preflight — a single
+#        call that does both, see lib/preflight.sh)
+#     2. calls hib_config_generate, which re-resolves and (re)writes
+#        settings.json/mcp.json
+#     3. assembles `docker` arguments from HIB_SHAPE_* as THEY STAND after
+#        step 2, never interleaved with it
+#   hib_box_rebuild:
+#     1. checks docker/jq are reachable (hib_preflight_docker/_jq — not the
+#        full hib_preflight; see that function's own comment for why the
+#        mount and ssh-agent checks split there)
+#     2. calls hib_config_generate, which re-resolves the shape and
+#        (re)writes settings.json/mcp.json
+#     3. calls hib_preflight_mounts explicitly — hib_config_generate does
+#        NOT run it, so a caller that skips this step recreates a container
+#        from a shape whose declared mounts were never checked (section 5
+#        supervisor review, blocker 2)
+#     4. assembles `docker` arguments from HIB_SHAPE_* as THEY STAND after
+#        step 2, never interleaved with it
+#
+# In both callers, "no container is created or started" (session-launcher
+# spec, "A declared mount is missing") is true because the mount check runs
+# and dies before the `docker run` in step 3/4 — for hib_box_ensure_running
+# that check is inside hib_preflight, in step 1; for hib_box_rebuild it is
+# the explicit hib_preflight_mounts call in step 3. hib_box_create itself
+# performs NO mount check of its own: whichever caller you are adding next
+# must run hib_preflight_mounts (directly or via hib_preflight) before
+# calling it, or this invariant silently stops holding again, the way it
+# did for hib_box_rebuild.
 #
 # --- the $(...)-under-set-e hazard (docs/near-misses.md #8) ----------------
 #
@@ -256,20 +280,33 @@ hib_box_stop() {
 # never removed — "the box's persisted state survives" (session-launcher
 # spec, "Rebuilding a box").
 #
-# Preflight is selective, matching stop/reset/list, not
-# hib_box_ensure_running's full hib_preflight: the mount and SSH-agent
-# checks are for "is this shape currently launchable", which rebuilding
-# does not need answered to recreate a container from what was already
-# declared — only "is docker reachable" and "is jq present" (hib_config_generate
-# depends on it) are checked. hib_config_generate itself resolves the
-# shape (lib/config.sh's ordering note) and is called before hib_box_create
-# assembles its `docker run` arguments, exactly as hib_box_ensure_running
-# already does.
+# Preflight is selective, but not the same way stop/reset/list's is.
+# hib_preflight_ssh_agent is skipped: whether the host agent holds an
+# identity is a launchability question, genuinely irrelevant to recreating
+# a container. hib_preflight_mounts is NOT skipped — this function ends by
+# calling hib_box_create, which assembles a `-v <host>:<container>:ro` for
+# every declared readonly_mounts entry, and `docker run -v` with a MISSING
+# host source silently CREATES that directory on the host and exits 0
+# (measured live against a real box, section 5 supervisor review, blocker
+# 2). Skipping the check here would mean a rebuild against a mount that has
+# since moved or been mistyped writes a new empty directory onto the
+# Product Owner's filesystem and hands the box an empty mount, with no
+# message at all — a prior version of this function grouped rebuild with
+# stop/reset/list "for preflight purposes" on a rationale that is true of
+# those three verbs, which create nothing, and false of this one, which
+# runs `docker run` with every declared mount.
+#
+# hib_config_generate itself resolves the shape (lib/config.sh's ordering
+# note; see also the ordering block at the top of this file) and runs
+# before hib_preflight_mounts and hib_box_create, so both consult the SAME
+# resolved HIB_SHAPE_MISSING this rebuild's shape file produced, not a
+# stale one left over from an earlier resolve in the same process.
 hib_box_rebuild() {
   local box=$1
   hib_preflight_docker
   hib_preflight_jq
   hib_config_generate "$box"
+  hib_preflight_mounts "$box"
 
   local name
   name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
@@ -298,7 +335,10 @@ hib_box_rebuild() {
 # function's own output non-deterministic under a test's piped stdin. The
 # prompt is therefore its own `printf`, always shown, and requires typing
 # the literal word "yes"; anything else, including a closed/empty stdin,
-# is treated as a refusal rather than treated as a default.
+# is treated as a refusal rather than treated as a default. Written to
+# stderr like every other launcher message (this is the only prompt in the
+# codebase; it had drifted to stdout, where it disappears under a pipe —
+# section 5 supervisor review, finding 4).
 hib_box_reset() {
   local box=$1
   hib_preflight_docker
@@ -307,9 +347,9 @@ hib_box_reset() {
   name=$(hib_box_container_name "$box") || die "could not resolve the container name for box '$box'"
   volume=$(hib_box_volume_name "$box") || die "could not resolve the volume name for box '$box'"
 
-  printf "This will permanently destroy the \$HOME volume for box '%s' (%s),\n" "$box" "$volume"
-  printf 'including its Claude Code credentials and conversation history.\n'
-  printf 'The project directory is never touched by this command.\n'
+  printf "This will permanently destroy the \$HOME volume for box '%s' (%s),\n" "$box" "$volume" >&2
+  printf 'including its Claude Code credentials and conversation history.\n' >&2
+  printf 'The project directory is never touched by this command.\n' >&2
   local reply=""
   read -r reply || true
   [[ "$reply" == "yes" ]] || die "reset of box '$box' cancelled (type 'yes' to confirm)"

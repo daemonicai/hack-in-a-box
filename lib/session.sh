@@ -166,12 +166,23 @@ hib_session_argv() {
 # Preflight here is the same selective set lib/box.sh's stop/rebuild/reset
 # use: only "is docker reachable" — a shape's declared mounts or SSH agent
 # are irrelevant to attaching a shell to an already-running box.
+#
+# It DOES resolve the shape — hib_shape_resolve, never hib_config_generate
+# (which would re-mutate the globals and pull in the jq dependency for a
+# plain attach) — for HIB_SHAPE_PROJECT_CONTAINER alone. The spec clause
+# this command exists to satisfy is "resolves the same tools AND
+# ENVIRONMENT the session sees"; a prior version of this function pinned
+# only PATH ("tools") and never set `-w`, so a shell opened at the image's
+# WORKDIR (/home/hib) while the session it sits beside (hib_session_argv,
+# block B) opened at the project — the second terminal a Product Owner
+# runs beside a live session landed somewhere else entirely (section 5
+# supervisor review, blocker 1).
 
 # hib_shell_argv BOX
 # Populates the global array HIB_SHELL_ARGV with a full `docker` argument
-# list — `exec -it -e PATH=... -- <container> bash` — ready for a caller
-# to run as `exec docker "${HIB_SHELL_ARGV[@]}"`. Like hib_session_argv,
-# this file never calls `exec` itself.
+# list — `exec -it -e PATH=... -w <project> -- <container> bash` — ready
+# for a caller to run as `exec docker "${HIB_SHELL_ARGV[@]}"`. Like
+# hib_session_argv, this file never calls `exec` itself.
 #
 # Plain interactive `bash` — NOT `bash -l`/`bash -lc`. `docs/architecture-notes.md`
 # once proposed `-l`; that is wrong for the same reason 5.3a's header
@@ -195,6 +206,8 @@ hib_shell_argv() {
 
   hib_box_start "$box"
 
+  hib_shape_resolve "$box"
+
   local path
   path=$(hib_box_resolve_path "$box" "$name") || die "could not resolve box '$box''s shell PATH"
 
@@ -206,5 +219,5 @@ hib_shell_argv() {
   # which shellcheck cannot see across). Justified once, as lib/shape.sh's
   # header already does for the same reason.
   # shellcheck disable=SC2034
-  HIB_SHELL_ARGV=(exec -it -e "PATH=$path" -- "$name" bash)
+  HIB_SHELL_ARGV=(exec -it -e "PATH=$path" -w "$HIB_SHAPE_PROJECT_CONTAINER" -- "$name" bash)
 }

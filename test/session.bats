@@ -279,7 +279,7 @@ hib_session_argv "myproj"' DOCKER_STUB_PATH_EXIT=1
   ! log_has "run --"
 }
 
-@test "shell assembles docker exec -it, the resolved PATH, and plain interactive bash (no flag) at the container" {
+@test "shell assembles docker exec -it, the resolved PATH, -w, and plain interactive bash (no flag) at the container" {
   mark_container "hackinabox-myproj"
   write_shape "myproj" 'project="$HOME/proj"'
   run_session_script 'hib_shell_argv "myproj"
@@ -289,6 +289,8 @@ printf "%s\n" "${HIB_SHELL_ARGV[@]}"'
 -it
 -e
 PATH=/usr/local/bin:/usr/bin:/bin
+-w
+$scratch_home/proj
 --
 hackinabox-myproj
 bash"
@@ -316,31 +318,45 @@ bash"
 
 # --- the equivalence 5.3a's PATH env var makes doubly load-bearing ---------
 #
-# session-launcher spec: shell "resolves the same tools and environment the
-# session sees". Not "a plausible PATH" independently reconstructed by two
-# different code paths that happen to agree today -- the SAME value, proven
-# here by driving both hib_session_argv and hib_shell_argv off the identical
-# stubbed docker-exec response and comparing their assembled `-e PATH=...`
-# elements byte for byte.
-@test "shell resolves the exact same \$PATH the session sees, off the same probe" {
+# session-launcher spec: shell "resolves the same tools AND ENVIRONMENT the
+# session sees" — two things, not one. A prior version of this test
+# compared only the assembled `-e PATH=...` element, which is why it was
+# green and silent on blocker 1 (section 5 supervisor review): hib_shell_argv
+# had no `-w` at all, so the shell landed at the image's WORKDIR while the
+# session beside it landed at the project, and nothing here could have
+# caught it because nothing here looked at `-w`.
+#
+# Widened to the FULL shared prefix both argvs assemble before they diverge
+# on their final command (`claude ...` vs plain `bash`) -- everything from
+# `exec` through the container name, byte for byte, off the identical
+# stubbed docker-exec response. This would catch the next element that
+# diverges between the two assemblers, not just this one.
+@test "shell resolves the exact same environment (PATH and working directory) the session sees, off the same probe" {
   mark_container "hackinabox-myproj"
   write_shape "myproj" 'project="$HOME/proj"'
   run_session_script 'hib_config_generate "myproj"
 hib_session_argv "myproj"
 hib_shell_argv "myproj"
-session_path=""
-shell_path=""
-for e in "${HIB_SESSION_ARGV[@]}"; do
-  case "$e" in PATH=*) session_path="$e" ;; esac
-done
-for e in "${HIB_SHELL_ARGV[@]}"; do
-  case "$e" in PATH=*) shell_path="$e" ;; esac
-done
-printf "%s\n%s\n" "$session_path" "$shell_path"' DOCKER_STUB_PATH="/custom/from/nvm:/usr/local/bin:/usr/bin:/bin"
+printf "%s\n" "${HIB_SESSION_ARGV[@]:0:8}"
+printf -- "-- END --\n"
+printf "%s\n" "${HIB_SHELL_ARGV[@]:0:8}"' DOCKER_STUB_PATH="/custom/from/nvm:/usr/local/bin:/usr/bin:/bin"
   [ "$status" -eq 0 ]
-  session_line=$(printf '%s\n' "$output" | sed -n 1p)
-  shell_line=$(printf '%s\n' "$output" | sed -n 2p)
-  [ -n "$session_line" ]
-  [ "$session_line" = "PATH=/custom/from/nvm:/usr/local/bin:/usr/bin:/bin" ]
-  [ "$session_line" = "$shell_line" ]
+  expected="exec
+-it
+-e
+PATH=/custom/from/nvm:/usr/local/bin:/usr/bin:/bin
+-w
+$scratch_home/proj
+--
+hackinabox-myproj
+-- END --
+exec
+-it
+-e
+PATH=/custom/from/nvm:/usr/local/bin:/usr/bin:/bin
+-w
+$scratch_home/proj
+--
+hackinabox-myproj"
+  [ "$output" = "$expected" ]
 }
