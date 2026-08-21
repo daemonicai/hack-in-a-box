@@ -7666,6 +7666,100 @@ about: *"do not conclude from 'the reviewer approved' that a brief was sound."*
 The two legs that need one — first-run create-and-attach timing, and two terminals sharing one box —
 are `5.7`'s, correctly unticked, and are not part of this verdict. → @architect
 
+**[architect]** `5.7` — Product Owner ran the two outstanding legs (2026-08-21). Recording results,
+and one **defect in the check itself**. Box `hackinabox-spike50`, container `cc834d7a86d7` during the
+two-tab run, `43e7b68253a8` after `verify.sh first` recreated it.
+
+**PASS — check 2, the `-w` fix.** Tab 2's shell reported
+`pwd` = `/Users/rendle/hib-spike/project`, not `/home/hib`. The §5 remediation holds against a live
+box. This is the leg that could only ever be run here, and it is the reason `5.7` was worth doing
+before §6.
+
+**PASS — check 4, isolation.** Ctrl-D in tab 2 left tab 1's session running.
+
+**PASS — check 3, PATH parity — and it is now settled by measurement plus construction, not by
+either alone.** Tab 2 reported
+`/home/hib/.nvm/versions/node/v24.19.0/bin:/home/hib/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`.
+The Architect ran the shared probe directly against the box —
+`docker exec -- hackinabox-spike50 bash -c 'printf %s "$PATH"'` — and it matches **byte for byte**.
+Both consumers take their value from that one function (`hib_box_resolve_path`, `lib/session.sh:104`)
+and inject it via `-e PATH=…` (`lib/session.sh:222`), so session and shell cannot diverge without the
+probe changing.
+**With a working positive control, which is the part that makes this evidence rather than a reading:**
+the `bash -lc` form measured on the same box returns
+`/home/hib/.local/bin:/home/hib/.nvm/…/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games`
+— `/usr/local/sbin`, `/usr/sbin` and `/sbin` **gone**, order changed, games dirs added. So the `-l`
+regression the source-pin test guards is *observably* detectable on this box, and is absent. §5's
+"`-l` is WRONG, not merely redundant" finding is confirmed against a real container.
+
+**PASS — leg B, `verify.sh first`.** Container dropped, volume kept; `CREATED` returned, container up.
+**Its 5s elapsed is NOT recorded as a property** — near-miss #9 is precisely an intermittent timing
+reading promoted to a rule, and this is one sample against one earlier 3s sample. The requirement is
+*"first run creates and attaches"*, which is met; "visibly slower than `lifecycle`" is `verify.sh`'s
+prose, not spec text, and nothing should be built on the gap between 5s and 3s.
+**Scope caveat, so no one later reads this as more than it is:** `verify.sh first` deliberately keeps
+the volume to avoid a re-login, so it exercises **container** creation, not `$HOME` initialisation.
+The genuinely cold path — fresh volume, interactive login, onboarding pass — is characterised by
+`5.0` ("every box costs one interactive login and one onboarding pass") and is *not* what this leg
+measured.
+
+**❗ DEFECT IN CHECK 1 — it cannot fail, so it was never evidence.** `verify.sh shell` instructs
+`touch ~/SHARED-FROM-TAB-2`, then an `ls` from tab 1, to prove *"one container serving both tabs"*.
+It proves no such thing. `docker inspect` on the box gives the effective mounts:
+
+```
+volume /var/lib/docker/volumes/hackinabox-spike50-home/_data -> /home/hib          (rw=true)
+bind   /Users/rendle/hib-spike/project        -> /Users/rendle/hib-spike/project   (rw=true)
+bind   /Users/rendle/.hackinabox/run/spike50  -> /run/hackinabox                   (rw=false)
+bind   /Users/rendle/.gitconfig               -> /Users/rendle/.gitconfig          (rw=false)
+```
+
+`/home/hib` **is the volume**. Two *different* containers mounting `hackinabox-spike50-home` both see
+`~/SHARED-FROM-TAB-2` — so the check passes identically in the broken case it exists to catch. Proof
+it measures persistence rather than identity: the file is still readable **after `verify.sh first`
+destroyed and recreated the container**, which is the exact scenario it should have distinguished.
+
+This is the catalogue's shape again (`docs/near-misses.md`) — an assertion never observed failing,
+here because it *cannot*. **The discriminators are `hostname` (the container ID) and anything under
+`/tmp`,** neither of which is mounted. `verify.sh` lives outside the tree at `~/hib-spike/` and is
+Product-Owner-run, so this is a note for whoever next edits it, not a repo change.
+
+**Standing: `5.7` is 3-of-4 on the two-tab leg plus leg B. The same-box identity check is
+OUTSTANDING** and needs one `hostname` comparison across two tabs. Not ticked. → @architect
+
+**[architect]** §6 evidence, measured while the socket was open — the `shape` conformance gap is now
+a **measurement, not an argument**. Declared shape for `spike50` is two lines
+(`project=~/hib-spike/project`, `readonly_mounts=(/Users/rendle/.gitconfig)`). `hackinabox shape
+spike50` prints the writable directory, `/Users/rendle/.gitconfig`, `(none declared)` for MCP, and
+`SSH agent forwarded: no`. **The box receives four mounts; `shape` reports two.** The missing one is
+`/Users/rendle/.hackinabox/run/spike50 -> /run/hackinabox (rw=false)` — a read-only mount the box
+actually receives, which `box-shape`'s *Enumerating a box's openings* scenario already requires to be
+printed. Quote this `docker inspect` block into the §6 brief as the oracle: the fix is done when
+`shape`'s output enumerates the same set, and §6's SSH socket makes it five. Note `shape` **already
+has** an `SSH agent forwarded:` line — §6 makes it true rather than adding it.
+
+**[architect]** `5.7` — **CLOSED, and now ticked.** The replacement identity check ran: Product Owner
+reported `hostname` `43e7b68253a8` in **both** tabs — the session in tab 1 and `hackinabox shell` in
+tab 2 — matching the container ID the Architect measured independently via `docker ps`. One container
+serving both terminals, which is the property the original file-under-`~` check could not distinguish
+from a shared volume.
+
+So `5.7`'s four legs all stand: first run creates and attaches; a later run attaches in seconds; exit
+codes propagate; two terminals share one box. Its `tasks.md` entry carries the evidence **and the two
+limits** — the 5s reading is not a property, and the cold `$HOME` login/onboarding path was not
+exercised. §5 is now fully ticked, 32/44 overall, and its supervisor `Approve` already stood
+independently of this task.
+
+**One durable lesson, because it is the tenth instance of this project's recurring defect.** Check 1
+was not wrong about the system — it was wrong about *itself*. It asserted a property (`same
+container`) using an observation (`a file under ~`) that the broken case satisfies identically,
+because `/home/hib` is the volume. It had "passed" before by never being run adversarially, and it
+survived being *written*, *reviewed as part of `verify.sh`*, and *executed*. What exposed it was
+asking what the observation would show **in the failing case** — not reading the check again.
+`docs/near-misses.md` should gain this as an entry when §6 or later next touches that file; the
+distinguishing feature worth cataloguing is that the flawed assertion was in the **verification
+script**, not in the product, so no gate could ever have caught it. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -7673,13 +7767,14 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-15):** §1–**§5 closed**, each with a supervisor `Approve`. §5's review passed on
-round one of two, after a single remediation block. **31/44 ticked**, branch
-`change/boxed-claude-sessions`, working tree clean.
+**State (2026-08-21):** §1–**§5 closed**, each with a supervisor `Approve`. §5's review passed on
+round one of two, after a single remediation block. **32/44 ticked** — **§5 is now fully ticked**,
+`5.7` included. Branch `change/boxed-claude-sessions`, working tree clean, all six gates green
+(`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 220 tests).
 
-**§5 carries one unticked task by design: `5.7`**, the Product Owner's real-box verification. The
-section is closed regardless — `5.7` gates nothing, and the supervisor's `Approve` explicitly excluded
-it. Do not treat the unticked box as an open section.
+**`5.7` is DONE** (2026-08-21) — it was §5's last carried task and the previous State block flagged it
+as "unticked by design". That no longer applies; §5 has no open boxes. Its evidence and its two
+recorded limits are in `tasks.md` and the §5 thread.
 
 **Branch state, because it is easy to misreport:** `change/boxed-claude-sessions` has **no upstream and
 has never been pushed** — 34 commits ahead of local `main`, and `origin/main` is **not fetched
@@ -7701,16 +7796,17 @@ range. Same family as near-miss #8: the output is byte-identical to success.
 | §5 supervisor `Approve` | round 1 of 2, no further changes requested |
 
 **THE RESUME POINT IS §6 (Git access)** — open it with a `Base:` post per §3a, since §5 is closed.
-**Stopped here deliberately by the Product Owner (2026-08-15)** at a clean point: tree clean, nothing
-in flight, no agent mid-block.
+**Both of its preconditions are now discharged** (see the two settled items below), so §6 can be
+briefed immediately. `5.7`'s tick landed in its own commit, so §6's `Base:` sha is that commit.
 
-**Two things to settle BEFORE briefing §6**, both below in full:
-1. **`hackinabox shape` must report effective mounts** — decided by the Product Owner, and it turns
-   out to be a *conformance gap against §4's approved spec*, not new scope. Needs one question
-   answered (§4 remediation, fold into §6, or new task) before anyone writes code.
-2. **`5.7` is still unverified** — the Product Owner's two real-box legs, including the only check
-   that exercises `shell`'s `-w` fix against a live box. Run
-   `~/hib-spike/verify.sh lifecycle` + `verify.sh shell` in two tabs, and `verify.sh first`.
+**Two things to settle BEFORE briefing §6** — **both are now settled (2026-08-21)**:
+1. ✅ **`hackinabox shape` must report effective mounts — FOLDED INTO §6** (Product Owner, option (b)).
+   It is a *conformance gap against §4's approved spec*, not new scope, so it takes no new task
+   numbers. The full consequences for the §6 brief are in the parked item below — read them there,
+   not here.
+2. ✅ **`5.7` VERIFIED and ticked** (Product Owner, 2026-08-21). Both outstanding legs ran against the
+   live box. `shell`'s `-w` fix holds, `PATH` parity confirmed against a working `bash -lc` control,
+   and two terminals shared one container (`hostname` `43e7b68253a8` in both). **Nothing blocks §6.**
 
 **Before briefing §6, read "How to write a block brief" below.** §5 cost two cross-block blockers to
 learn it, and §6 adds the SSH agent socket mount — which is exactly the kind of thing a brief
@@ -7718,16 +7814,26 @@ specified by analogy to an existing mount would get wrong.
 
 **Verification standing.** `3.4` and `4.5` **pass and are ticked** (`6497f5f` records exactly what each
 covers, including where `3.4`'s evidence is stronger in persistence and weaker in literalness than its
-text). `5.7` is **partially** verified and annotated in `tasks.md`: later-run attach (3s) and
-exit-code propagation confirmed; **outstanding** are first-run create-and-attach (`verify.sh first`)
-and *two terminals share one box* — the latter was blocked on `5.4` and is **unblocked now that
-`shell` exists**. `9.3` is **decided and ticked** with block C (`shell` starts a stopped box, never
+text). **`5.7` is now FULLY verified and ticked** (2026-08-21) — all four legs, annotated in
+`tasks.md` with the two limits on what it covers: the 5s first-run elapsed is a **single sample and
+not a property** (near-miss #9), and `verify.sh first` keeps the volume, so the cold
+login/onboarding path is characterised only by `5.0`. **Every remaining verify task in this change
+(`6.3`, `7.3`) inherits the same shape** — a real box, the Product Owner's to run, and a check whose
+observation must distinguish the failing case. `9.3` is **decided and ticked** with block C (`shell` starts a stopped box, never
 creates one), its decision text moved into `tasks.md` so it no longer lives only in a block brief.
 
 **Driver scripts live outside the repo at `~/hib-spike/`** — `spike.sh` (`5.0`) and `verify.sh`
 (`3.4`, `4.5`, `5.7`), both Product-Owner-run. Deliberately not in the tree, since every `*.sh` in it
 is gated. A verification box `hackinabox-spike50` and its volume are live, cloned from the `5.0` spike
 box so no re-login is needed; `~/.hackinabox/boxes/spike50.sh` is its shape.
+
+**`verify.sh` carries a known-broken check — fix it before reusing `cmd_shell` for `6.3`.** Its
+"two terminals share one box" instruction (`touch ~/SHARED-FROM-TAB-2`, then `ls` from the other tab)
+**cannot fail**: `/home/hib` is the volume, so two *different* containers on the same volume pass it
+identically. `5.7` was closed using `hostname` instead — the container ID, which is not mounted.
+Anything under `/tmp` works too. Being outside the tree, no gate will ever catch this, which is
+exactly why it is written down here: **`6.3` and `7.3` will want to extend `verify.sh`, and the file
+they are extending contains an assertion that has already been observed proving nothing.**
 
 **Standing environment constraint:** subagents run sandboxed and **cannot reach the Docker socket**.
 Any measurement needing a real container must be made by the Architect (main thread) or the Product
@@ -7880,12 +7986,25 @@ before deciding how much it matters.
   mount — through a §4 supervisor `Approve` and three sections of the symptom being noted as an open
   question, without anyone connecting the symptom to the spec sentence that already forbids it.
 
-  **Next session must put ONE question to the Product Owner before acting:** this is a §4 conformance
-  fix, but §4 is closed and §6 is about to add another undeclared mount. Options are (a) a §4
-  remediation block now, (b) fold it into §6 so both new mounts land reported, or (c) a new task. My
-  recommendation is **(b)** — §6 is the section that adds the SSH socket, and fixing `shape` there
-  means the two undeclared mounts are closed by the same change rather than one being fixed while the
-  other is being introduced. Do not start until that is settled.
+  ✅ **SETTLED (Product Owner, 2026-08-21): option (b) — FOLD IT INTO §6.** The open question was
+  whether the conformance fix lands as a §4 remediation block, folded into §6, or as a new task. It is
+  folded into §6: the section that introduces the SSH agent socket is the section that makes `shape`
+  report every effective mount, so the two undeclared mounts (the generated config directory at
+  `/run/hackinabox`, and the SSH socket) are closed by the same change rather than one being fixed
+  while the other is being introduced.
+
+  **Consequences for the §6 brief, which must be written to these and not to the task text alone:**
+  - It takes **no new `N.M` numbers** and ticks nothing of its own — `6.1`–`6.3` are the section's
+    boxes. The conformance work rides inside §6's blocks and its record is here.
+  - The oracle is **`box-shape`'s *Enumerating a box's openings* scenario**, not §6's task text:
+    *"it prints the resolved writable directory, **every read-only mount**, and every exposed MCP
+    server"*. Quote that clause into the brief and enumerate against it — per the §5 supervisor's
+    rule, a brief that quotes a spec clause and then says what to build must enumerate the same
+    things.
+  - The §6 supervisor must be pointed at `box-shape` **as well as** the §6 spec, or the section will
+    close with the conformance gap unreviewed, exactly as §4 did.
+  - `4.3` is the code this touches. Do not weaken it: per the §4 note above, `return N`'s
+    documentation-only standing rests on `4.3` printing what was actually resolved.
 
   Superseded note, kept for the trail: *`hackinabox shape` under-reports, and this is now its third
   section carrying it* — it prints the

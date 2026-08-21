@@ -108,12 +108,19 @@
       the *old* bootstrap and regenerates the *old* head, and `box-state`'s "an existing box
       receives newly added setup" silently reverts to unmet with nothing to catch it
 - [x] 5.6 Implement listing boxes, reporting each box's state and image age
-- [ ] 5.7 Verify: first run creates and attaches; a later run attaches in seconds; exit codes
-      propagate; two terminals can share one box — **partially verified 2026-08-15**: a later run
-      attached in 3s, and exit codes propagate through `exec docker exec` (0 from `--version`, 1 from
-      an unknown flag). **Outstanding**: first-run create-and-attach timing, and two terminals sharing
-      one box — the latter was blocked on `5.4`'s `shell` and is **unblocked as of block C
-      (2026-08-15)**; both remaining legs need a real box and are the Product Owner's to run
+- [x] 5.7 Verify: first run creates and attaches; a later run attaches in seconds; exit codes
+      propagate; two terminals can share one box — **fully verified by the Product Owner against a
+      real box, 2026-08-15 and 2026-08-21**. A later run attached in 3s; exit codes propagate through
+      `exec docker exec` (0 from `--version`, 1 from an unknown flag); `verify.sh first` dropped the
+      container and re-created it, returning `CREATED` with the box up; and two terminals shared one
+      box, both reporting `hostname` `43e7b68253a8`. Also confirmed on the live box: `shell` lands in
+      the project directory (the `-w` fix), `shell`'s `PATH` matches the session probe byte for byte
+      against a working `bash -lc` control, and Ctrl-D in the second terminal left the first running.
+      **Two limits on what this covers, deliberately recorded**: the 5s first-run elapsed is a single
+      sample and is *not* a property (near-miss #9); and `verify.sh first` keeps the volume, so it
+      exercises container creation, not `$HOME` initialisation — the cold login/onboarding path is
+      characterised only by the `5.0` spike. The original "two tabs share one box" check was rewritten
+      because it could not fail: it compared a file under `~`, which is the volume. See DEVLOG §5.
 
 ## 6. Git access
 
