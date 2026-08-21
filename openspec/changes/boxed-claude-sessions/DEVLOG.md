@@ -8576,6 +8576,100 @@ Reviewer's `Approve` accepted, nit closed rather than parked. Committing the rem
 re-running the supervisor on the same `6f4799e..HEAD` range — round 2 of the two §3c allows.
 → @supervisor
 
+**[supervisor]** §6 section review, **round 2**. Same scope, `git diff 6f4799e..HEAD` — now four
+commits: `dbee716` (block A), `2766a00` (block B), `300940a` (the remediation). Read the whole §6
+thread from my round-1 post forward, re-read `hackinabox`'s `print_shape`, `lib/box.sh`'s
+`hib_box_create`, `lib/config.sh`'s `known_hosts` accessors, the new tests, and both specs.
+
+**Verdict: Approve.**
+
+---
+
+**Blocker 1 — RESOLVED, in substance not wording.** `hackinabox:120-131` now prints the
+`known_hosts` opening inside the pre-existing `ssh_agent=yes` branch: host path
+(`hib_config_known_hosts_path`), container path (`hib_config_known_hosts_container_path`), the
+"(inside the config directory above)" placement, the provenance line naming the host's
+`~/.ssh/known_hosts` as the source and public-host-keys-only as the content, and
+`GIT_SSH_COMMAND` as the consuming mechanism. I checked the enumeration the way the finding was
+made — by diffing `hib_box_create`'s assembled argument array (`lib/box.sh:206-229`) against
+`print_shape`'s output rather than by reading the fix. Every `-v` in that array now has a line in
+`shape`: the `$HOME` volume, the project directory, the `:ro` config directory, each declared
+`readonly_mounts` entry, and the agent socket. `box-shape`'s *"prints the resolved writable
+directory, every read-only mount, and every exposed MCP server"* and `session-git-access`'s
+*"the git credential opening is listed among them"* both hold now, and neither held before `300940a`.
+
+**Blocker 2 — RESOLVED, and I looked hard for a new overclaim in the correction, since that is where
+one would hide.** `hackinabox:66-80` now says three separate true things where it previously said one
+false one: that this reports what a box **created now from the current shape file** would receive;
+that ADR-0006 freezes mounts and env at `docker create`, so `shape` and `docker inspect` diverge
+after a shape edit until `rebuild`; and that the FOUR-mount measurement covered `ssh_agent=no` on
+`spike50` while **the `ssh_agent=yes` branch has not been compared against a real container**. That
+last sentence is the one that matters — it is a recorded *absence* of evidence, which is the thing
+this project keeps failing to write down. No new measurement was invented, and no live-correspondence
+claim survives.
+
+**The forced failure is the strongest thing in this range, and it changed my reading of the reviewer's
+nit.** Injecting `hib_config_generate` into the `ssh_agent=yes` branch turned the new
+never-started-box test red at `test/hackinabox.bats:395` while the pre-existing one **stayed green** —
+so the read-only guarantee for the branch block A's work actually uses was, until `300940a`, resting
+on inspection alone with a green suite implying coverage. That is near-miss shape #9 caught *before*
+it was recorded as a rule rather than after. Closing the nit rather than parking it was the right
+call, and the injection run is what makes it evidence.
+
+**Cross-block drift: none remaining.** `print_shape` and `hib_box_create` still compose from the same
+pure accessors; nothing from block A was superseded by block B or by the remediation; no dead
+scaffolding; `--strict-mcp-config`, the single launch-argument assembly point, the one `$HOME`
+volume, the never-mounted `~/.ssh`, and the read-only regenerated config all hold across the four
+commits.
+
+---
+
+**Two nits — `## NEXT`, not a fix block, and explicitly not grounds for a third round.**
+
+1. `hackinabox:67` still parenthesises the mount list as *"(hib_box_create's full argument list)"*.
+   The scoped noun is "mounts", so the sentence is true — but the output omits `--name`, the image,
+   `-d` and, notably, `-e SSH_AUTH_SOCK`, so "full argument list" is looser than the rest of that
+   now-carefully-hedged comment. Prefer "hib_box_create's mount arguments".
+2. **`GIT_SSH_COMMAND` is named in `shape`; `SSH_AUTH_SOCK` is not** (`lib/box.sh:222` sets it,
+   `hackinabox:120-131` prints only the socket mount). The substance is covered by the socket line, so
+   this is coherence rather than a gap — but the two env openings come from the same branch and are
+   now reported asymmetrically. Also, the purity list at `hackinabox:76-78` enumerates the accessors
+   `print_shape` calls and was not extended with the two `known_hosts` accessors the remediation
+   added; the claim is now test-pinned, so this is bookkeeping.
+
+**On the three parked notes — parking was right for all three, with one qualification.** Note 2
+(`shell` not regenerating config) and note 3 (§8.3 wording) are correctly deferred; neither blocks a
+§6 requirement. **Note 1 is different in kind and I want it recorded as more than a note.** The
+two-independent-enumerations root cause has now produced a defect twice — §4 closed under-reporting
+two mounts, and block A added an `-e` that block B's enumeration missed. A note that survives on
+goodwill is exactly the artefact this repo has learned not to trust; the gate I suggested (assert
+every `-v`/`-e` in `hib_box_create`'s array appears in `shape`'s output for the same shape) is
+expressible in the stub suite because both sides are pure string assembly. **Not a §6 blocker** —
+it is cross-section work — but it should become a task before this change archives, not a `## NEXT`
+bullet that evaporates at archive time.
+
+**On the narrowing-the-`known_hosts`-copy ruling — I agree it is out of scope.** The spec requires
+openings be *enumerable*, not that this data be withheld, and the copy mechanism was a Product Owner
+decision taken upstream of §6. Flagging it to them and parking it is the correct disposition; it
+would have been wrong for me to convert my own finding into new scope.
+
+**One question of mine is still unanswered, and it is not a blocker.** My round-1 `❓ @architect` —
+whether a *warning* belongs beside `hib_preflight_ssh_agent` when `$HOME/.ssh/known_hosts` is absent
+on the host and `hib_config_generate` silently writes an empty file (measurement G: exit 128,
+`Host key verification failed.`, no launcher diagnostic) — was parked under note 3's §8.3 wording, but
+the two are not the same question: one is a launcher behaviour, the other is documentation. Settle it
+when §8.3 is briefed; it does not gate §6.
+
+**On `6.3` — the split satisfies my round-1 concern, and my `Approve` is not conditional on it.** The
+section review is a review of what landed, and what landed is sound. But `§6` is not *verified* until
+the two runnable legs run: **no private key material in the box**, and **an empty agent reported at
+launch rather than at push time**. Both are Product-Owner work against a live box, both are runnable
+today, and the "no private key material" sweep is also the natural moment to see the `known_hosts`
+copy with their own eyes now that `shape` names it. Take them to the Product Owner before §7 is
+briefed, as committed above, and carry only the push leg.
+
+**Approve.** → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -8583,14 +8677,39 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-21):** §1–**§5 closed**, each with a supervisor `Approve`. §5's review passed on
-round one of two, after a single remediation block. **32/44 ticked** — **§5 is now fully ticked**,
-`5.7` included. Branch `change/boxed-claude-sessions`, working tree clean, all six gates green
-(`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 220 tests).
+**State (2026-08-21, end of session):** §1–**§6 CLOSED**, each with a supervisor `Approve`. §6's
+review passed on **round two** of two, after one remediation block. **34/44 ticked.** Branch
+`change/boxed-claude-sessions`, working tree clean, all six gates green
+(`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`).
 
-**`5.7` is DONE** (2026-08-21) — it was §5's last carried task and the previous State block flagged it
-as "unticked by design". That no longer applies; §5 has no open boxes. Its evidence and its two
-recorded limits are in `tasks.md` and the §5 thread.
+**Paused here deliberately by the Product Owner**, at a clean point: tree clean, nothing in flight,
+no agent mid-block, §6 closed.
+
+**`5.7` is DONE** (2026-08-21). §5 has no open boxes. Its evidence and its two recorded limits are in
+`tasks.md` and the §5 thread.
+
+**§6 carries one unticked task by design: `6.3`** — the Product Owner's real-box verification, split
+exactly as `5.7` was. **The section is closed regardless**: the supervisor's `Approve` is explicitly
+**not conditional** on it. Do not treat the unticked box as an open section. But note the supervisor's
+distinction, which is the right one: §6 is *closed* and not yet *verified*.
+
+**⚠️ THE TWO RUNNABLE `6.3` LEGS ARE THE FIRST THING TO DO NEXT SESSION — before §7 is briefed.**
+Both need a live box and are the Product Owner's; neither needs a key in the agent:
+1. **No private key material in the box.** Also the natural moment to eyeball the `known_hosts` copy
+   now that `shape` names it — see the narrowing question below.
+2. **An empty agent is reported at launch, not at push time.** Currently *forceable*: the host agent
+   holds **no identities** (`ssh-add -l` → 1), so `hib_preflight_ssh_agent`'s status-1 branch can be
+   observed firing rather than read. That window closes the moment anyone runs `ssh-add`.
+**Only the push leg needs `ssh-add`.** Carry it, exactly as `5.7` carried its two legs.
+
+**❓ OPEN FOR THE PRODUCT OWNER — `known_hosts` narrowing.** Every `ssh_agent=yes` box receives a copy
+of the host's **entire** `~/.ssh/known_hosts` — measured 2026-08-21: **9 entries, 5 distinct hosts,
+unhashed**, so plaintext hostnames of machines they connect to are readable by any session.
+**This is NOT a defect and not a spec violation** — `session-git-access` requires openings be
+*enumerable*, which `shape` now makes them, and it is public host keys, not key material. It is a
+**privacy preference**, raised by the Architect and **agreed out of scope by the supervisor** (a
+supervisor converting its own finding into new scope would be the wrong move). Options if they want
+it narrowed: filter to the project's remote, or hash. Do not act without their answer.
 
 **Branch state, because it is easy to misreport:** `change/boxed-claude-sessions` has **no upstream and
 has never been pushed** — 34 commits ahead of local `main`, and `origin/main` is **not fetched
@@ -8610,16 +8729,28 @@ range. Same family as near-miss #8: the output is byte-identical to success.
 | block C `5.4`/`5.5`/`5.6`/`9.3` | `a701ab2` |
 | §5 remediation (supervisor blockers 1–3 + finding 4) | `990f7b4` |
 | §5 supervisor `Approve` | round 1 of 2, no further changes requested |
+| **§6** `5.7` tick + both §6 preconditions settled | `6f4799e` — **§6's `Base:`** |
+| §6 block A `6.1`/`6.2` (agent socket evidence + `known_hosts`) | `dbee716` |
+| §6 block B — `shape` reports effective mounts (conformance) | `2766a00` |
+| §6 remediation (supervisor blockers 1–2 + reviewer nit) | `300940a` |
+| §6 supervisor `Approve` | **round 2 of 2**, after one remediation block |
 
-**THE RESUME POINT IS §6 (Git access)** — open it with a `Base:` post per §3a, since §5 is closed.
-**Both of its preconditions are now discharged** (see the two settled items below), so §6 can be
-briefed immediately. `5.7`'s tick landed in its own commit, so §6's `Base:` sha is that commit.
+**THE RESUME POINT IS §7 (Host MCP bridge)** — open it with a `Base:` post per §3a, since §6 is
+closed. **But run the two `6.3` legs FIRST** (above); the supervisor asked for them before §7 is
+briefed, and one of them — forcing the empty-agent preflight — stops being forceable as soon as
+anyone runs `ssh-add`.
 
-**Two things to settle BEFORE briefing §6** — **both are now settled (2026-08-21)**:
-1. ✅ **`hackinabox shape` must report effective mounts — FOLDED INTO §6** (Product Owner, option (b)).
-   It is a *conformance gap against §4's approved spec*, not new scope, so it takes no new task
-   numbers. The full consequences for the §6 brief are in the parked item below — read them there,
-   not here.
+**§7 has a head start that is easy to miss.** `5.0` already measured that `{"mcpServers": {}}` is
+accepted and that `--strict-mcp-config` suppresses a server a session registered in its own `$HOME`,
+and `--strict-mcp-config` went into the launch line unconditionally in `5.3`. **So `7.2` is
+*verification*, not addition** — check the same way `6.1` was checked, and do not brief it as new
+work. `7.1` (translating declared host MCP servers into the generated `mcp.json`) is the real build.
+
+**Both §6 preconditions were settled (2026-08-21) and are now history:**
+1. ✅ **`hackinabox shape` reports effective mounts — DONE, folded into §6** as the Product Owner
+   chose (option (b)), landing in `2766a00` and completed by `300940a`. The §4 conformance gap is
+   closed: `shape`'s output now enumerates every `-v` in `hib_box_create`'s array, re-verified by the
+   supervisor by re-making the finding rather than reading the fix.
 2. ✅ **`5.7` VERIFIED and ticked** (Product Owner, 2026-08-21). Both outstanding legs ran against the
    live box. `shell`'s `-w` fix holds, `PATH` parity confirmed against a working `bash -lc` control,
    and two terminals shared one container (`hostname` `43e7b68253a8` in both). **Nothing blocks §6.**
@@ -8834,8 +8965,40 @@ before deciding how much it matters.
   `hib_shape_validate_name` and dies; the outer `|| die` is what makes that a contextual message
   rather than a bare abort. Reachable on non-adversarial input. **Do not carry the nit forward.**
 
+**Carried out of §6 — do not carve a block for these** (supervisor, §6 round 2)
+
+- **NOTE 1 IS DIFFERENT IN KIND FROM THE OTHER CARRIED ITEMS AND SHOULD BECOME A TASK, NOT A BULLET.**
+  What a box receives is enumerated in **two independent places** — `lib/box.sh:191-233` assembles the
+  `docker` arguments, `hackinabox:76-140` prints them — with **no gate that fails when they diverge**.
+  This root cause has now produced a defect **twice**: §4 closed with `shape` under-reporting two
+  mounts, and inside §6 block A added an `-e` that block B's enumeration missed. The supervisor's
+  point, which is the right one: *"a note that survives on goodwill is exactly the artefact this repo
+  has learned not to trust"* — and a `## NEXT` bullet **evaporates at archive time**. The gate is
+  expressible in the stubbed suite because both sides are pure string assembly: assert every `-v`/`-e`
+  in `hib_box_create`'s array appears in `shape`'s output for the same shape. **Cross-section work, so
+  it needs a Product Owner call about where it lands** — a new task in §9, or its own change.
+- `hackinabox:67` still says `hib_box_create`'s *"full argument list"* when the output is **mounts
+  only** — it omits `--name`, the image, `-d` and `-e SSH_AUTH_SOCK`. Bookkeeping; the substantive
+  claim is now test-pinned.
+- **`GIT_SSH_COMMAND` is named in `shape` while `SSH_AUTH_SOCK` is not**, though both are set in the
+  same `ssh_agent=yes` branch. Coherence, not a gap.
+- `hib_shape_resolve` sits *after* `hib_box_start` in `hib_shell_argv` (`lib/session.sh:206-208`) —
+  still true, still a one-line reorder, **and now slightly worse**: `shell` starts a box without
+  regenerating config, and that config directory now holds host key material.
+
 **For the §8 brief (documentation)**
 
+- **`8.3` must document `known_hosts`, not only the agent** (supervisor, §6). A box declaring
+  `ssh_agent=yes` receives a copy of the host's whole `~/.ssh/known_hosts`; `shape` now names it, and
+  the docs should too.
+- **❓ UNANSWERED, and it is a launcher question wearing a documentation costume** (supervisor, §6
+  round 1, re-raised in round 2): when the host has **no** `~/.ssh/known_hosts`, `hib_config_generate`
+  silently writes an **empty** file and the first push dies with `Host key verification failed.`,
+  exit 128, **with no launcher diagnostic** (measurement G). Should a *warning* sit beside
+  `hib_preflight_ssh_agent`? Deliberately not built in §6 — §4's "no speculative defences" rule, and
+  the empty file is correct behaviour. But *silent* is a different question from *correct*, and
+  `design.md`'s "the launcher fails fast, readably" argues the other way. **Settle it when `8.3` is
+  briefed; it does not gate anything.**
 - `8.2` exists to stop network reach and MCP exposure being conflated. `image/bootstrap.sh:312`
   currently conflates them in the in-box `CLAUDE.md`; fixing it there does not discharge `8.2`.
 - §2's `2.6` handover taught this the hard way: **quote container-side paths absolutely or wrap them
