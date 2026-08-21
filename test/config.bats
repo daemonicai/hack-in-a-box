@@ -35,6 +35,12 @@ setup() {
   mcp_container_path_script="$load_libs"'
     hib_config_mcp_container_path'
 
+  known_hosts_path_script="$load_libs"'
+    hib_config_known_hosts_path "$2"'
+
+  known_hosts_container_path_script="$load_libs"'
+    hib_config_known_hosts_container_path'
+
   # $2 is the box to resolve first (empty string skips resolving
   # entirely); $3 is the box hib_config_mcp_json is then called with. The
   # two differ in the mismatch tests below.
@@ -70,6 +76,8 @@ mcp_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_path_
 container_dir() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $container_dir_script" _ "$repo_root"; }
 settings_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $settings_container_path_script" _ "$repo_root"; }
 mcp_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_container_path_script" _ "$repo_root"; }
+known_hosts_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $known_hosts_path_script" _ "$repo_root" "$1"; }
+known_hosts_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $known_hosts_container_path_script" _ "$repo_root"; }
 mcp_json() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_json_script" _ "$repo_root" "$1" "$2"; }
 generate() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "$1"; }
 generate_without_jq() {
@@ -94,6 +102,12 @@ generate_without_jq() {
   settings_path "mybox"
   [ "$status" -eq 0 ]
   [ "$output" = "$scratch_home/.hackinabox/run/mybox/settings.json" ]
+}
+
+@test "hib_config_known_hosts_path is <dir>/known_hosts" {
+  known_hosts_path "mybox"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
 }
 
 @test "hib_config_mcp_path is <dir>/mcp.json" {
@@ -129,6 +143,12 @@ generate_without_jq() {
   mcp_container_path
   [ "$status" -eq 0 ]
   [ "$output" = "/run/hackinabox/mcp.json" ]
+}
+
+@test "hib_config_known_hosts_container_path is <container_dir>/known_hosts" {
+  known_hosts_container_path
+  [ "$status" -eq 0 ]
+  [ "$output" = "/run/hackinabox/known_hosts" ]
 }
 
 # --- hib_config_mcp_json's contract: it must know which box it renders -----
@@ -247,6 +267,49 @@ host_mcp=( "svc=https://not-even-a-real-scheme.example/path" )
   [ "$status" -eq 0 ]
   run jq -r '.mcpServers.svc.url' "$scratch_home/.hackinabox/run/mybox/mcp.json"
   [ "$output" = "https://not-even-a-real-scheme.example/path" ]
+}
+
+# --- hib_config_generate: known_hosts (section 6, ssh_agent=yes only) -------
+
+@test "generate: known_hosts is NOT written when ssh_agent is not declared" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
+}
+
+@test "generate: known_hosts is written when ssh_agent=yes" {
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ -e "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
+}
+
+@test "generate: known_hosts is empty-but-present when the host has none" {
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ -e "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
+  [ -z "$(cat -- "$scratch_home/.hackinabox/run/mybox/known_hosts")" ]
+}
+
+@test "generate: known_hosts carries the host's \$HOME/.ssh/known_hosts content verbatim" {
+  mkdir -p "$scratch_home/.ssh"
+  printf 'github.com ssh-ed25519 AAAAC3host-key\n' >"$scratch_home/.ssh/known_hosts"
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  run cat -- "$scratch_home/.hackinabox/run/mybox/known_hosts"
+  [ "$output" = "github.com ssh-ed25519 AAAAC3host-key" ]
 }
 
 # --- placement, permissions, regeneration ------------------------------------

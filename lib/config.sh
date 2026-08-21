@@ -146,6 +146,21 @@ hib_config_mcp_path() {
   printf '%s/mcp.json\n' "$dir"
 }
 
+# hib_config_known_hosts_path BOX
+# Host path to BOX's generated known_hosts (section 6, ssh_agent=yes only).
+# Written by hib_config_generate as a copy of the HOST's own
+# $HOME/.ssh/known_hosts, so host-key verification passes on a box's first
+# git push over the forwarded agent (session-git-access spec) without ever
+# mounting ~/.ssh itself — near-miss #9 forbids a single-FILE bind mount of
+# known_hosts, since ssh-keygen -R rewrites it via mktemp+mv, so instead
+# this file rides inside the config directory's existing directory mount
+# (hib_config_container_dir), which does survive that rename.
+hib_config_known_hosts_path() {
+  local box=$1 dir
+  dir=$(hib_config_dir "$box") || die "could not resolve the config directory for box '$box'"
+  printf '%s/known_hosts\n' "$dir"
+}
+
 # hib_config_container_dir
 # The fixed container-side mount point ADR-0004 names for a box's whole
 # generated config directory — the single literal every other accessor in
@@ -173,6 +188,15 @@ hib_config_mcp_container_path() {
   local dir
   dir=$(hib_config_container_dir) || die "could not resolve the container config directory"
   printf '%s/mcp.json\n' "$dir"
+}
+
+# hib_config_known_hosts_container_path
+# The fixed container-side path for BOX's generated known_hosts, composed
+# from hib_config_container_dir like its two siblings above.
+hib_config_known_hosts_container_path() {
+  local dir
+  dir=$(hib_config_container_dir) || die "could not resolve the container config directory"
+  printf '%s/known_hosts\n' "$dir"
 }
 
 # hib_config_write DEST CONTENT
@@ -259,4 +283,18 @@ hib_config_generate() {
 
   hib_config_write "$settings_path" '{"skipDangerousModePermissionPrompt": true}'
   hib_config_write "$mcp_path" "$mcp_content"
+
+  if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]; then
+    local known_hosts_path known_hosts_content
+    known_hosts_path=$(hib_config_known_hosts_path "$box") || die "could not resolve known_hosts's path for box '$box'"
+    # An absent host known_hosts is not a broken launch (§4's rule: a
+    # mechanism earns a constraint only against a caller that exists
+    # today) -- write an empty file and let ssh warn, rather than trust,
+    # on a first unknown host, same as it would with no file at all.
+    known_hosts_content=""
+    if [[ -f "$HOME/.ssh/known_hosts" ]]; then
+      known_hosts_content=$(cat -- "$HOME/.ssh/known_hosts") || die "could not read $HOME/.ssh/known_hosts"
+    fi
+    hib_config_write "$known_hosts_path" "$known_hosts_content"
+  fi
 }

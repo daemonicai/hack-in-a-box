@@ -124,10 +124,23 @@
 
 ## 6. Git access
 
-- [ ] 6.1 Mount the host SSH agent socket at the documented magic path and set `SSH_AUTH_SOCK` in the
-      box, when the box's shape declares it
-- [ ] 6.2 Supply `known_hosts` through a declared read-only mount so a first push is not interrupted
-      by host-key verification
+- [x] 6.1 Mount the host SSH agent socket at the documented magic path and set `SSH_AUTH_SOCK` in the
+      box, when the box's shape declares it — **required no new code**: implemented in §5
+      (`lib/box.sh:219-223`, the ADR-0002 constants at `lib/box.sh:120-125`, and the four `ssh-add -l`
+      states at `lib/preflight.sh:92-105`), pinned both directions by `test/box.bats:256,373,386,480`
+      and `test/preflight.bats:165-199`. **Ticked on tests PLUS real-daemon evidence**, because the
+      suite is stubbed and could never have shown the magic path reaches OrbStack's agent: measured
+      2026-08-21 with controls — magic path reaches the agent (exit 1, reachable-but-empty); no mount
+      gives exit 2; and the raw `$SSH_AUTH_SOCK` gives `Permission denied`, confirming ADR-0002's
+      claim empirically for the first time. See DEVLOG §6
+- [x] 6.2 Supply `known_hosts` through a declared read-only mount so a first push is not interrupted
+      by host-key verification — **mechanism decided by the Product Owner 2026-08-21**: the launcher
+      GENERATES `known_hosts` into the config directory (`~/.hackinabox/run/<box>/`) on every start,
+      alongside `settings.json` and `mcp.json`, and the box reads it from the existing read-only
+      **directory** mount at `/run/hackinabox`, with `-e GIT_SSH_COMMAND` pointing ssh at it. Chosen
+      over a declared single-file mount because `ssh-keygen -R` rewrites `known_hosts` by
+      `mktemp`+`mv`, which is near-miss #9; and over mounting `~/.ssh`, which this section's own spec
+      forbids. Measured end-to-end with a negative control — see DEVLOG §6
 - [ ] 6.3 Verify: a session can push, no private key material is present in the box, and an agent
       holding no identity is reported at launch rather than at push time
 

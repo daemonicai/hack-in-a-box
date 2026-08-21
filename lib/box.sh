@@ -221,6 +221,10 @@ hib_box_create() {
     ssh_host=$(hib_box_ssh_socket_host) || die "could not resolve the SSH agent socket's host path"
     ssh_container=$(hib_box_ssh_socket_container) || die "could not resolve the SSH agent socket's container path"
     args+=(-v "$ssh_host:$ssh_container" -e "SSH_AUTH_SOCK=$ssh_container")
+
+    local known_hosts_container
+    known_hosts_container=$(hib_config_known_hosts_container_path) || die "could not resolve the container known_hosts path"
+    args+=(-e "GIT_SSH_COMMAND=ssh -o UserKnownHostsFile=$known_hosts_container -o GlobalKnownHostsFile=$known_hosts_container")
   fi
 
   args+=("$image")

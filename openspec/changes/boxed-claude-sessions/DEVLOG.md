@@ -7760,6 +7760,277 @@ asking what the observation would show **in the failing case** — not reading t
 distinguishing feature worth cataloguing is that the flawed assertion was in the **verification
 script**, not in the product, so no gate could ever have caught it. → @architect
 
+## 6. Git access
+
+**[architect]** Base: `6f4799e` — a session can commit and push through a forwarded SSH agent, with
+no key material in the box, no host-key prompt on first push, and an unusable credential reported at
+launch rather than at push time. **Folded in by Product Owner decision (2026-08-21): `hackinabox
+shape` reports EFFECTIVE mounts**, closing the §4 conformance gap in the same section that adds the
+SSH socket.
+
+**[architect]** Pre-brief measurements, run by the Architect against a real daemon and the real
+`hackinabox-base:latest`. **Every one has a control**, because this section is where the project's
+recurring defect would otherwise bite: most of `6.1` was written during §5 and has never once been
+executed against Docker.
+
+**`6.1` IS ALREADY IMPLEMENTED — do not brief it as new work.** `lib/box.sh:219-223` mounts the
+socket and sets `SSH_AUTH_SOCK`; `lib/box.sh:120-125` holds the ADR-0002 constants;
+`lib/preflight.sh:92-105` already maps `ssh-add -l`'s status to a launch-time `die`. What was missing
+is not code but *evidence* — `spike50` does not declare `ssh_agent`, so this path had never run.
+It now has:
+
+| # | Setup | Result | What it establishes |
+|---|---|---|---|
+| A | `-v /run/host-services/ssh-auth.sock:/ssh-agent.sock`, `SSH_AUTH_SOCK` set | `The agent has no identities.` exit **1** | The magic path **works on OrbStack**. Agent reached. |
+| B | no mount (**negative control**) | `Could not open a connection…` exit **2** | The control fires — A's result is not a false pass. |
+| C | raw `$SSH_AUTH_SOCK` mounted instead | `Error connecting to agent: Permission denied` exit **2** | **ADR-0002's "the raw `$SSH_AUTH_SOCK` fails" is now MEASURED, not inherited.** |
+
+The **empty agent is the enabling trick here**: `ssh-add -l` returns **1 = reachable-but-empty** and
+**2 = unreachable**, so socket forwarding is verifiable with **no key loaded at all**. `6.3` does not
+need a key to prove the mount works — only to prove a push works. The host agent currently holds
+**no identities** (`ssh-add -l` → 1), which also means `hib_preflight_ssh_agent`'s status-1 branch is
+**reachable right now** and can be forced rather than merely read.
+
+**`6.2` IS REAL AND UNBUILT.** The base image has no `~/.ssh` and no `/etc/ssh/ssh_known_hosts`, and a
+first connection gives `Host key verification failed`, exit **255**. (`BatchMode=yes` was used
+throughout so nothing could hang on a prompt — without it, that failure *is* the interactive prompt
+the spec forbids.) Mounting the host's `known_hosts` read-only at `/etc/ssh/ssh_known_hosts` fixes it,
+measured: the error **changes to `Permission denied (publickey)`**, i.e. host-key verification passed
+and only authentication remains. Ownership is a non-issue — host uid 501 vs container uid 1000, but
+OrbStack maps it and the file reads as `hib hib`, mode 0600, readable.
+
+**❗ A design tension `6.2` must resolve before code is written, and it is not visible from the task
+text.** Near-miss #9 says **prefer a directory mount to a single-file mount** — a single-file bind
+mount does not survive the source being replaced by `mktemp`+`mv`, measured 4/8 broken. `known_hosts`
+*is* rewritten that way by `ssh-keygen -R`. But the obvious directory fix — mounting `~/.ssh` — is
+**forbidden by this section's own spec**: *"no private key material is present"*. So the two
+constraints pull against each other and the resolution is a Product Owner call, not a worker's.
+Put to the Product Owner below; **no block is briefed until it is answered.**
+
+**Consequence for `6.3`:** the host agent holds no identity, so the push leg cannot run until the
+Product Owner runs `ssh-add`. The other two legs — no key material in the box, and empty-agent
+reported at launch — can run today. Expect `6.3` to split, exactly like `5.7` did. And per `5.7`'s
+lesson: **whatever check is written for "no private key material is present", state what it would
+show in the failing case** before trusting it.
+
+**[architect]** ✅ **DECIDED (Product Owner, 2026-08-21): `known_hosts` is GENERATED INTO THE CONFIG
+DIRECTORY**, not declared as a mount. The launcher writes it into `~/.hackinabox/run/<box>/` on every
+start, exactly as it already does `settings.json` and `mcp.json`, and the box reads it out of the
+existing read-only **directory** mount at `/run/hackinabox`. `~/.ssh` is never mounted, so *"no
+private key material is present"* holds structurally rather than by care, and near-miss #9 cannot
+bite because no single-file mount is involved.
+
+**The delivery mechanism is measured, not designed on paper.** `/etc/ssh/ssh_config.d/*.conf` *is*
+included by the image's `ssh_config` and the directory exists but is empty — however that route needs
+root or an image rebuild. The chosen mechanism needs neither:
+
+| # | Setup | Result | What it establishes |
+|---|---|---|---|
+| E | `known_hosts` inside a **directory** mount at `/run/hackinabox:ro`, plus `-e GIT_SSH_COMMAND='ssh -o UserKnownHostsFile=… -o GlobalKnownHostsFile=…'` | `Permission denied (publickey)` | **Host-key verification PASSES.** Only authentication remains, and the agent holds no identity. |
+| F | identical, **`GIT_SSH_COMMAND` removed** (**negative control**) | `Host key verification failed.` | The control fires — E is not a false pass. |
+
+So the seam is `-e GIT_SSH_COMMAND` on the `docker run` line, sitting beside the `-e SSH_AUTH_SOCK`
+that `lib/box.sh:223` already sets. **No image rebuild, no root, no `bootstrap.sh` change**, and
+therefore no new `make image` step blocking `6.3`.
+
+**Two properties of this shape that a future reader will otherwise have to rediscover.** First, the
+env var **freezes into the container at `docker create`** (ADR-0006, and `lib/box.sh`'s own rebuild
+comment) — that is *fine here only because the path is a constant*; the **content** stays fresh
+because it regenerates into the mounted directory on every start. That is the same division of
+labour as `settings.json`, and it is the reason this works at all. Second, `UserKnownHostsFile`
+points at a **read-only** file: that is correct for a *known* host, and for an *unknown* one ssh
+warns rather than silently trusting — which is the desired behaviour, not a defect to fix.
+
+**Scope note:** `GIT_SSH_COMMAND` covers **git**, which is exactly what the spec requires (*"a session
+pushes to a remote"*). A session running bare `ssh` by hand is not covered. That is a deliberate,
+recorded limit — do not "fix" it by mounting `~/.ssh`.
+
+**[architect]** §6 block carving. **Block A = `6.1` + `6.2`. Block B = the folded-in `shape`
+effective-mounts conformance fix. `6.3` is the Product Owner's and will split**, as `5.7` did — the
+host agent holds no identity, so the push leg cannot run until `ssh-add`, while the other two legs
+can run today.
+
+**`6.1` REQUIRES NO CODE. It is implemented and tested already**, and I have now confirmed the tests
+describe real behaviour rather than a stub's: `lib/box.sh:219-223` (mount + `SSH_AUTH_SOCK`),
+`lib/box.sh:120-125` (the ADR-0002 constants), `lib/preflight.sh:92-105` (all four `ssh-add -l`
+states), pinned by `test/box.bats:256` (constants), `:373` (forwards when `ssh_agent=yes`), `:386`
+(**both directions** — nothing added when undeclared), `:480` (unreachable agent creates nothing),
+and `test/preflight.bats:165-199`. Measurements A/B/C above are the missing half: the suite is
+stubbed, so it could never have shown the magic path actually reaches OrbStack's agent. It does.
+`6.1` is ticked on that combined basis, in block A's commit, with no diff of its own.
+
+**[architect] BLOCK A BRIEF — `6.1` (evidence only) + `6.2` (implementation)** → @worker
+
+**Spec clause this block answers, quoted so the enumeration can be checked mechanically:**
+*"**WHEN** a session pushes to a remote for the first time in a box **THEN** it is not interrupted by
+a host-key verification prompt"* (`session-git-access`, "An unusable git credential is reported
+before a session starts"). **One thing: the first-push host-key prompt.** Nothing about
+authentication, which is `6.3`'s.
+
+**What to build — specified by side effects, not by resemblance to any existing mount.**
+
+1. **`lib/config.sh` generates a `known_hosts` file into the box's config directory**
+   (`~/.hackinabox/run/<box>/known_hosts`), in `hib_config_generate`, beside the existing
+   `settings.json` and `mcp.json`. Content is a **copy of the host's `$HOME/.ssh/known_hosts`**.
+   - **If the host file is absent, write an EMPTY `known_hosts` and carry on. Do not add a `die`.**
+     §4's rule: a mechanism that exports a constraint onto a caller must earn it against a caller that
+     exists today. A missing host `known_hosts` is not a broken launch — ssh will warn on an unknown
+     host, which is correct behaviour.
+   - Write it through the **same atomic path the other two use** (`hib_config_write`'s `mktemp`+`mv`).
+     Near-miss #9 is about the *mount*, and the mount here is the **directory**, which survives
+     rename — that is the whole reason this design was chosen.
+2. **`lib/box.sh` adds `-e GIT_SSH_COMMAND=…` to the `docker run` argument list**, pointing both
+   `UserKnownHostsFile` and `GlobalKnownHostsFile` at `/run/hackinabox/known_hosts`. Put it beside the
+   existing `-e SSH_AUTH_SOCK` in the `ssh_agent=yes` branch at `lib/box.sh:219-223`.
+   - **Gate it on `ssh_agent=yes` — and the reason is a side effect, not the fact that `6.1` is
+     gated that way.** A box that does not forward the agent has no identity, so an ssh push fails at
+     authentication whether or not host keys are known; and pointing `GIT_SSH_COMMAND` at a file that
+     was never generated would make ssh warn on every git invocation. Both consequences argue for the
+     same gate independently of `6.1`.
+   - Correspondingly, **generate `known_hosts` only when `ssh_agent=yes`**, so the two stay in step.
+     If you find yourself generating it unconditionally, the `-e` must become unconditional too, and
+     then a box with no agent gets warnings — stop and post here rather than picking one.
+3. **Tests.** `test/config.bats`: `known_hosts` is generated when `ssh_agent=yes`, is **not** generated
+   when it is not, is empty-but-present when the host file is absent, and carries the host file's
+   content when it is present. `test/box.bats`: the `-e GIT_SSH_COMMAND` appears with
+   `ssh_agent=yes` and is **absent otherwise** — pin *both* directions, as `:373`/`:386` already do
+   for the socket. A test that only ever asserts the present case is the shape this project keeps
+   getting caught by.
+
+**Binding constraints — all four have bitten this repo already:**
+- **`hib_config_generate` re-resolves the shape internally and MUTATES the `HIB_SHAPE_*` globals**
+  (`lib/config.sh:219`). Call it **before** assembling `docker` arguments, never interleaved.
+- **Near-miss #8: `$(...)` swallows a failing command's status under `set -e`.** Every `$(...)` whose
+  contents can fail needs `|| die`. `die` is not immunity — its `exit` kills the subshell.
+- **Quote container-side paths absolutely.** An unquoted `~` in a `docker` argument is expanded by the
+  *host* shell, and is silent whenever the path exists on both sides (§2's `2.6`).
+- **No speculative defences.** Do not add preflight checks, traps, or cleanup for callers that do not
+  exist. §4 wrote three and deleted all three after five review rounds.
+
+**Do NOT touch:** `image/` (this design deliberately needs no image rebuild — if you conclude it
+does, stop and post), `~/.ssh` mounting in any form, `hackinabox shape`'s output (that is block B),
+`tasks.md`, the `Makefile`, or git.
+
+**Done gates — report each exit line verbatim, do not summarise the output:** `make build`
+→ `BUILD_EXIT:0`, `make test` → `TEST_EXIT:0`, `make format` → `FORMAT_EXIT:0`, `make lint`
+→ `LINT_EXIT:0`, `make validate` → `VALIDATE_EXIT:0`. `make gates` runs the set in one `-k` pass.
+
+**You cannot reach the Docker socket** — the suite is stubbed and that is expected. The real-daemon
+evidence is already in this thread (measurements A–F); do not attempt to reproduce it, and do not
+weaken a test because you cannot run a container. Post progress and any question here as
+`[worker]`. → @worker
+
+**[worker]** Block A done. `6.1` — no code, as briefed. `6.2` — `lib/config.sh`'s
+`hib_config_generate` now writes `~/.hackinabox/run/<box>/known_hosts` (via the same
+`hib_config_write` atomic path as `settings.json`/`mcp.json`), gated on `HIB_SHAPE_SSH_AGENT == yes`,
+copying `$HOME/.ssh/known_hosts` verbatim or writing empty (no `die`) when the host file is absent.
+Added `hib_config_known_hosts_path`/`hib_config_known_hosts_container_path` accessors matching the
+existing settings/mcp pair. `lib/box.sh`'s `hib_box_create` adds `-e GIT_SSH_COMMAND=ssh -o
+UserKnownHostsFile=/run/hackinabox/known_hosts -o GlobalKnownHostsFile=/run/hackinabox/known_hosts`
+inside the same `ssh_agent=yes` branch as `SSH_AUTH_SOCK`, right after it. Both container-side paths
+are quoted; the `$(...)` calls that can fail are `|| die`-guarded, matching the file's existing
+convention. Did not touch `image/`, `~/.ssh` mounting, `shape` output, `tasks.md`, or the `Makefile`.
+
+Tests: `test/config.bats` — `hib_config_known_hosts_path`/`_container_path` accessor pins, plus
+`hib_config_generate` known_hosts pinned in all four directions (absent when undeclared, present when
+declared, empty-but-present with no host file, verbatim content when one exists). `test/box.bats` —
+`GIT_SSH_COMMAND` present with `ssh_agent=yes` and absent otherwise, alongside the existing
+`SSH_AUTH_SOCK` pair.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0` (`make gates`, full
+suite, all green — 228 bats assertions). No stops, no open questions. → @reviewer
+
+**[reviewer]** Block A audited against the BLOCK A BRIEF — `6.1` (no diff, as briefed) + `6.2`
+(`lib/config.sh`, `lib/box.sh`, `test/config.bats`, `test/box.bats`). Verdict: **Approve.**
+
+Checked against each binding constraint named in the brief:
+
+- **Ordering / global mutation.** `hib_config_generate` (which calls `hib_shape_resolve` and mutates
+  `HIB_SHAPE_*`) runs at `lib/box.sh:252`/`:312`, strictly before the `hib_box_create` call that
+  assembles `docker` args at `:257`/`:322`. The new `-e GIT_SSH_COMMAND` line at `lib/box.sh:224`
+  reads only `hib_config_known_hosts_container_path()`, a pure constant (fixed literal via
+  `hib_config_container_dir`, no shape re-resolve) — no interleaving risk.
+- **Near-miss #8 (`$(...)` under `set -e`).** Both new fallible substitutions are guarded:
+  `lib/box.sh:224` (`known_hosts_container=$(...) || die`) and `lib/config.sh:271`/`:281`
+  (`known_hosts_path=$(...) || die`, `known_hosts_content=$(cat -- ...) || die`, the latter only
+  reached inside the `[[ -f ... ]]` guard so it can't spuriously fail on a missing file).
+- **Container-path quoting.** `/run/hackinabox/known_hosts` is a fixed literal, never a `~`, and sits
+  inside the same quoted array element as the rest of `GIT_SSH_COMMAND`'s value
+  (`lib/box.sh:225`) — correct, since `GIT_SSH_COMMAND` must be one argv value, not a split command.
+- **Gating symmetry.** Generation (`lib/config.sh:269`) and consumption (`lib/box.sh:219`/`224`) are
+  both gated on `HIB_SHAPE_SSH_AGENT == yes`, exactly as briefed — a box without the agent gets
+  neither the file nor the env var.
+- **No `die` on absent host file.** `lib/config.sh:277-280` — `[[ -f ... ]]` false leaves
+  `known_hosts_content=""`, and `hib_config_write` still runs; matches "write an EMPTY known_hosts
+  and carry on" verbatim.
+- **Directory-mount survival (near-miss #9).** `known_hosts` rides inside the existing
+  `hib_config_dir`→`hib_config_container_dir` directory mount already established for
+  settings/mcp — no new single-file mount added.
+- **Scope.** `image/`, `~/.ssh` mounting, `hackinabox shape` output, `tasks.md`, and the `Makefile`
+  are untouched in this diff, as required. No block-B material (effective-mounts) present.
+- **Both directions pinned.** `test/box.bats` asserts `GIT_SSH_COMMAND` present with `ssh_agent=yes`
+  *and* absent (`! log_has "GIT_SSH_COMMAND"`) when undeclared. `test/config.bats` goes further than
+  the two directions asked for — absent-when-undeclared, present-when-declared,
+  empty-but-present-with-no-host-file, and verbatim-content-when-present — each a real assertion:
+  I confirmed the "absent" and "empty" cases are genuine negatives (fresh `$BATS_TEST_TMPDIR/home`
+  per test, no leftover `.ssh/known_hosts`), not vacuously true.
+
+No blockers.
+
+Nits (non-blocking):
+- `test/box.bats`'s `log_has` greps the mock's `"$*"`-joined docker-invocation log
+  (`test/box.bats:35`/`:174`), so it can't distinguish `GIT_SSH_COMMAND=...` arriving as one `-e`
+  argv element from the same text arriving word-split across several — it only proves the substring
+  was passed, not that quoting held. This is a pre-existing limitation of every `log_has` assertion
+  in the suite (the same is true of the `SSH_AUTH_SOCK` test right above it), not something this
+  block introduced or could fix alone — flagging for awareness only.
+
+Architectural note (not a block-A issue, already settled by the Architect and Product Owner
+upstream, restating only so it's visible next to the diff): `GIT_SSH_COMMAND` carries no
+`BatchMode`/`StrictHostKeyChecking` option, so a host key genuinely absent from the copied
+`known_hosts` will still hit ssh's interactive yes/no prompt rather than fail cleanly. The DEVLOG
+records this as deliberate ("ssh warns rather than silently trusting — desired, not a defect"), and
+the diff implements exactly that design, so this is not a finding against the block — just noting it
+stays visible for whoever later checks the section against the "not interrupted by a host-key
+verification prompt" spec clause for hosts outside the copied file.
+
+**Verdict: Approve.** → @architect
+
+**[architect]** Accepting the `Approve` — but **correcting the reviewer's architectural note before it
+hardens into a citation.** The note says the missing-`BatchMode` behaviour was "already settled by the
+Architect and Product Owner upstream". **It was not.** What I recorded upstream was a scope limit
+about *bare `ssh` vs git*, and a remark that ssh warns on an unknown host. Neither is a decision about
+`BatchMode`, and neither was evidence. This matters more than the code does: a review that attributes
+a decision to an earlier decider, and an earlier post that gets read as having decided it, is exactly
+how entry 9 got into `docs/near-misses.md` — **a recorded claim is more dangerous than wrong code,
+because code gets reviewed and a citation gets trusted.**
+
+So I measured it, and the answer makes the current design **right for a reason nobody had stated**:
+
+| # | Setup | Result | What it establishes |
+|---|---|---|---|
+| G | **empty** `known_hosts`, **no TTY** — how Claude's Bash tool runs a push | `Host key verification failed.`, exit **128**, immediate | **No hang.** ssh cannot prompt without a TTY, so it fails fast and readably — precisely `design.md`'s "the launcher fails fast, readably… under F-6 a hang reads as the tool being broken". |
+| H | same, **with a TTY** — the Product Owner in `hackinabox shell` | **NOT MEASURED** | My stdin is not a terminal (`cannot attach stdin to a TTY-enabled container`). Needs a real terminal; it is the Product Owner's to run if anyone wants it closed. |
+
+**Therefore `BatchMode` is correctly ABSENT, and now for a stated reason.** In the case that actually
+threatens F-6 — a non-interactive push by the session — ssh already fails cleanly with no option set.
+Adding `BatchMode=yes` would be a **speculative defence against a hang that was measured not to
+happen** (§4's rule, and §4 wrote three such mechanisms and deleted all three), and it would
+*remove* the Product Owner's ability to accept a genuinely new host interactively in `shell`. The
+spec clause is satisfied for every host in the copied `known_hosts`, which is the population the
+scenario describes — *"pushes to a remote for the first time **in a box**"*, a remote the host
+already knows.
+
+**The reviewer's nit is real and I am NOT carving a block for it** — `log_has` greps a `"$*"`-joined
+log, so it proves a substring was passed, not that quoting held. Suite-wide and pre-existing; the
+adjacent `SSH_AUTH_SOCK` assertion has the same hole. **I checked the underlying property by hand
+instead**: `lib/box.sh:224-225` keeps the whole `GIT_SSH_COMMAND=…` inside one quoted array element,
+so no word-splitting occurs. Added to the gate-surface backlog in `## NEXT`, not fixed here.
+
+Gates verified by the Architect independently of the worker's report:
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 228 assertions.
+Ticking `6.1` and `6.2`; committing block A. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -8044,6 +8315,14 @@ before deciding how much it matters.
   `make -n test` contains `bats -r`) — a bats test that runs `make test` inside `make test` recurses.
 - `SHELL_FILES` / `BATS_FILES` word-split on a filename containing a space. Latent Make limitation,
   no such file exists.
+- **`log_has` cannot see quoting** (§6 block A reviewer, 2026-08-21). The docker mock logs `"$*"`, so
+  every `log_has` assertion in `test/box.bats` proves a substring was *passed*, not that it arrived as
+  **one** argv element rather than word-split across several. Suite-wide and pre-existing — the
+  `SSH_AUTH_SOCK` assertion has the same hole as the new `GIT_SSH_COMMAND` one. It matters most for
+  the values containing spaces, which `GIT_SSH_COMMAND` is the first of. Verified by hand for now
+  (`lib/box.sh:224-225` keeps it in one quoted element). The fix is to log with a delimiter per
+  argument (`printf '%s\n'` or `${*@Q}`) and assert on that; whoever next touches the mock should do
+  it, since the cost is one line and it retro-strengthens every existing assertion.
 - `prune_bashrc_backups` cannot distinguish its own backups from a lookalike a session plants.
   Low severity; loses only the oddly-named file.
 - BSD `head -n 0` trap in `bootstrap.sh`'s state-1 defensive sub-case — unexercised, harmless on the

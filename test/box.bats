@@ -394,6 +394,29 @@ hib_box_create "myproj"'
   ! log_has "SSH_AUTH_SOCK"
 }
 
+@test "create sets GIT_SSH_COMMAND at the known_hosts container path only when ssh_agent=yes" {
+  mark_image "hackinabox-base:latest"
+  write_shape "myproj" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  run_box_script 'hib_config_generate "myproj"
+hib_shape_resolve "myproj"
+hib_box_create "myproj"'
+  [ "$status" -eq 0 ]
+  log_has "-e GIT_SSH_COMMAND=ssh -o UserKnownHostsFile=/run/hackinabox/known_hosts -o GlobalKnownHostsFile=/run/hackinabox/known_hosts"
+}
+
+@test "create adds no GIT_SSH_COMMAND at all when ssh_agent is not declared" {
+  mark_image "hackinabox-base:latest"
+  write_shape "myproj" 'project="$HOME/proj"'
+  run_box_script 'hib_config_generate "myproj"
+hib_shape_resolve "myproj"
+hib_box_create "myproj"'
+  [ "$status" -eq 0 ]
+  ! log_has "GIT_SSH_COMMAND"
+}
+
 @test "create with no prior resolve dies naming the box, not with an unbound-variable error" {
   run_box_script 'hib_box_create "myproj"'
   [ "$status" -ne 0 ]
