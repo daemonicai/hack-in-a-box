@@ -55,15 +55,33 @@ EOF
 }
 
 # print_shape BOX
-# hackinabox shape's body (task 4.3). box-shape's enumerability requirement
-# — "all three opening types ... SHALL be enumerable and declared" — is met
-# by printing hib_shape_resolve's already-completed result, not by a
-# session discovering its own box from the inside. A missing declared mount
-# is part of the truth about a box and is shown here; FAILING on one is
-# 5.1's preflight job, not this command's.
+# hackinabox shape's body (task 4.3, extended by §6 block B). box-shape's
+# enumerability requirement — "all three opening types ... SHALL be
+# enumerable and declared" — is met by printing hib_shape_resolve's
+# already-completed result, not by a session discovering its own box from
+# the inside. A missing declared mount is part of the truth about a box
+# and is shown here; FAILING on one is 5.1's preflight job, not this
+# command's.
+#
+# §6 block B: this prints every mount the box actually receives
+# (hib_box_create's full argument list — measured against a real daemon as
+# FOUR mounts where this used to report two), not only the ones a shape
+# file declares. The generated config directory and the $HOME volume are
+# added by the launcher on every box; the SSH agent socket is added only
+# when ssh_agent=yes. All three are pure string/path accessors
+# (hib_config_dir, hib_config_container_dir, hib_box_volume_name,
+# hib_box_home_container, hib_box_ssh_socket_host/container) — none calls
+# docker or hib_config_generate, so this stays read-only and works on a
+# box that has never been started (its config directory need not exist).
 print_shape() {
   local box=$1
   hib_shape_resolve "$box"
+
+  local config_host config_container volume home_container
+  config_host=$(hib_config_dir "$box") || die "could not resolve the generated config directory for box '$box'"
+  config_container=$(hib_config_container_dir) || die "could not resolve the container config directory"
+  volume=$(hib_box_volume_name "$box") || die "could not resolve the volume name for box '$box'"
+  home_container=$(hib_box_home_container) || die "could not resolve the container's \$HOME mount point"
 
   printf 'Box:         %s\n' "$HIB_SHAPE_BOX"
   printf 'Shape file:  %s\n' "$HIB_SHAPE_FILE"
@@ -73,12 +91,13 @@ print_shape() {
   printf '  container: %s\n' "$HIB_SHAPE_PROJECT_CONTAINER"
   printf '\n'
   printf 'Read-only mounts:\n'
+  printf '  %s -> %s  (generated config directory; every box, not declared)\n' "$config_host" "$config_container"
   if [[ ${#HIB_SHAPE_MOUNT_HOST[@]} -eq 0 ]]; then
-    printf '  (none declared)\n'
+    printf '  (no other read-only mounts declared)\n'
   else
     local i
     for ((i = 0; i < ${#HIB_SHAPE_MOUNT_HOST[@]}; i++)); do
-      printf '  %s -> %s\n' "${HIB_SHAPE_MOUNT_HOST[$i]}" "${HIB_SHAPE_MOUNT_CONTAINER[$i]}"
+      printf '  %s -> %s  (declared)\n' "${HIB_SHAPE_MOUNT_HOST[$i]}" "${HIB_SHAPE_MOUNT_CONTAINER[$i]}"
     done
   fi
   printf '\n'
@@ -93,6 +112,15 @@ print_shape() {
   fi
   printf '\n'
   printf 'SSH agent forwarded: %s\n' "$HIB_SHAPE_SSH_AGENT"
+  if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]; then
+    local ssh_host ssh_container
+    ssh_host=$(hib_box_ssh_socket_host) || die "could not resolve the SSH agent socket's host path"
+    ssh_container=$(hib_box_ssh_socket_container) || die "could not resolve the SSH agent socket's container path"
+    printf '  %s -> %s  (read-write, not read-only; connecting to the socket needs write access)\n' "$ssh_host" "$ssh_container"
+  fi
+  printf '\n'
+  printf 'Home volume, container HOME (read-write, every box, not declared):\n'
+  printf '  %s -> %s\n' "$volume" "$home_container"
 
   if [[ ${#HIB_SHAPE_MISSING[@]} -gt 0 ]]; then
     printf '\n'

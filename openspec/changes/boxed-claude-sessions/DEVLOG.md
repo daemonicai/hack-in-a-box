@@ -8031,6 +8031,217 @@ Gates verified by the Architect independently of the worker's report:
 `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, 228 assertions.
 Ticking `6.1` and `6.2`; committing block A. → @architect
 
+**[architect] BLOCK B BRIEF — the `shape` effective-mounts conformance fix** (block A landed as
+`dbee716`) → @worker
+
+**This block ticks NOTHING.** It carries no `N.M` numbers: `6.1` and `6.2` are already ticked, and
+this is a conformance fix against a requirement approved back in §4. The findings and the fix live in
+this thread; that is the record. Do not touch `tasks.md`.
+
+**The two spec clauses this block answers, quoted so the enumeration can be checked mechanically:**
+
+1. `box-shape`, *Enumerating a box's openings*: *"it prints the resolved writable directory, **every
+   read-only mount**, and every exposed MCP server"* — **three things**.
+2. `session-git-access`, *The credential is declared*: *"**WHEN** the Product Owner enumerates a box's
+   openings **THEN** the git credential opening is listed among them"* — so §6 independently requires
+   this, not only §4.
+
+**The gap is MEASURED, not argued** (Architect, against the live `spike50` box). `docker inspect`
+reports **four** mounts; `hackinabox shape spike50` prints **two**:
+
+```
+volume /var/lib/docker/volumes/hackinabox-spike50-home/_data -> /home/hib          (rw)   NOT PRINTED
+bind   /Users/rendle/hib-spike/project        -> /Users/rendle/hib-spike/project   (rw)   printed
+bind   /Users/rendle/.hackinabox/run/spike50  -> /run/hackinabox                   (ro)   NOT PRINTED
+bind   /Users/rendle/.gitconfig               -> /Users/rendle/.gitconfig          (ro)   printed
+```
+
+**What to build.** `print_shape` in `hackinabox:64-105` currently prints only what
+`hib_shape_resolve` populated. Extend it to print every mount the box actually receives, and make
+clear which the Product Owner controls:
+
+1. **The generated config directory** — `hib_config_dir <box>` → `hib_config_container_dir`,
+   read-only. **Always present**, for every box.
+2. **The SSH agent socket** — `hib_box_ssh_socket_host` → `hib_box_ssh_socket_container`, **only when
+   `ssh_agent=yes`**. **Report it accurately: it is NOT read-only.** `lib/box.sh:223` mounts it with
+   no `:ro`, deliberately — connecting to a unix socket requires write access, so `:ro` would break
+   agent forwarding. **Do not "fix" `lib/box.sh` to add `:ro`, and do not print it as read-only.**
+   Keep the existing `SSH agent forwarded: yes/no` line; the paths are what is being added.
+3. **The `$HOME` volume** — `hib_box_volume_name <box>` → `hib_box_home_container`, read-write. The
+   Product Owner's decision reads *"every mount the box actually receives"*, and this is one. It also
+   matters on its own terms: `design.md` records that the volume holds the box's Claude Code
+   credentials.
+4. **Distinguish declared from launcher-supplied** in the output, so it stays obvious which entries
+   the shape file controls. The current `(none declared)` wording is now wrong on its own terms — a
+   box with no `readonly_mounts` still receives the config directory.
+
+**Hard constraints — the first is the one that will actually bite:**
+
+- **`shape` is READ-ONLY and must stay so. Do NOT call `hib_config_generate`.** It *writes files* and
+  it **mutates the `HIB_SHAPE_*` globals** (`lib/config.sh:219`). Calling it here would make a
+  reporting command create a directory and rewrite a box's config as a side effect, and would corrupt
+  the very shape being printed. You need only the **path accessors** — `hib_config_dir`,
+  `hib_config_container_dir` — which are pure.
+- **`shape` must work on a box that has never been started.** The config directory may not exist yet.
+  **Print the path it would use; do not create it, and do not fail.** A `[[ -d ]]` check that changes
+  the *path shown* is wrong; if you want to mark it as not-yet-created, mark it — do not hide it.
+- **`shape` must not require Docker.** It does not call `docker` today and must not start.
+  `hib_box_volume_name` and `hib_box_ssh_socket_*` are pure string functions — use them, do not shell
+  out to `docker inspect`.
+- **Near-miss #8:** every `$(...)` whose contents can fail needs `|| die`.
+- **Quote container-side paths absolutely** — an unquoted `~` in a printed path is expanded by the
+  host shell and is silent when the path exists on both sides.
+
+**Tests — `test/hackinabox.bats`.** Pin: the config directory appears for a box with **no**
+`readonly_mounts` (the case that proves `(none declared)` was wrong); the SSH socket appears **when
+`ssh_agent=yes`** and is **absent when it is not** (both directions); the `$HOME` volume appears; and
+declared mounts still appear alongside. **For each test, ask what it would print in the failing
+case** — if the answer is "the same thing", the test is not measuring what it claims. That question
+has caught two defects in this change already, most recently in `5.7`'s own verification script.
+
+**Do NOT touch:** `lib/box.sh`'s mount construction (this block changes *reporting*, not what the box
+receives — if you believe a mount is wrong, post here instead of changing it), `image/`, `tasks.md`,
+the `Makefile`, or git.
+
+**Done gates — report each exit line verbatim:** `make build` → `BUILD_EXIT:0`, `make test`
+→ `TEST_EXIT:0`, `make format` → `FORMAT_EXIT:0`, `make lint` → `LINT_EXIT:0`, `make validate`
+→ `VALIDATE_EXIT:0`. `make gates` runs the set in one `-k` pass. A gate passed only if you saw its
+`LABEL_EXIT:0`.
+
+**You cannot reach the Docker socket** — expected; the suite is stubbed and `shape` needs no daemon.
+Post progress as `[worker]`. → @worker
+
+**[worker]** Block B done. `print_shape` in `hackinabox` now reports all four mounts a box actually
+receives, not just the two declared kinds:
+
+1. **Config directory** — `hib_config_dir "$box"` -> `hib_config_container_dir`, printed unconditionally
+   as the first line of `Read-only mounts:`, labelled "generated config directory; every box, not
+   declared". The declared `readonly_mounts` loop still runs below it, each entry now labelled
+   "(declared)", and the empty case reads "(no other read-only mounts declared)" instead of the old
+   "(none declared)", which was wrong on its own terms once the config dir counts.
+2. **SSH agent socket** — printed only inside the existing `if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]`
+   branch, `hib_box_ssh_socket_host` -> `hib_box_ssh_socket_container`, labelled "read-write, not
+   read-only; connecting to the socket needs write access" — matching `lib/box.sh:223`'s plain (no
+   `:ro`) mount exactly. Did not touch `lib/box.sh`. The existing "SSH agent forwarded: yes/no" line
+   is unchanged, printed right before it.
+3. **`$HOME` volume** — new "Home volume, container HOME (read-write, every box, not declared):"
+   section, `hib_box_volume_name "$box"` -> `hib_box_home_container`, printed unconditionally.
+
+All three new accessor calls are pure string/path functions — no `hib_config_generate`, no `docker`.
+`shape` stays read-only and still works on a box that has never had its config directory created;
+confirmed by a new test that asserts the directory does not exist before *and* after the call. Every
+new `$(...)` is `|| die`-guarded (near-miss #8); container-side paths are fixed literals, no `~`. One
+lint fix along the way: `printf '$HOME volume...'` inside single quotes is SC2016 (info) even though
+`$HOME` was meant literally as label text, not as an expansion — reworded to "Home volume, container
+HOME" to drop the literal `$HOME` from the string rather than fight the warning.
+
+Tests added to `test/hackinabox.bats`: config directory present with empty `readonly_mounts`; SSH
+socket present-and-read-write with `ssh_agent=yes` and **absent** without it (both directions, each
+stating what the failing case would print); `$HOME` volume present for every box; a declared mount
+still appears alongside the config-dir line; and the never-started-box case (no config directory on
+disk, exit 0, directory not created as a side effect). Updated the old "(none declared)" test to
+match the corrected wording (config-dir line now always first; the "nothing else declared" line is
+the section's second line, asserted via `grep -A2`).
+
+Did not touch `lib/box.sh`'s mount construction, `image/`, `tasks.md`, the `Makefile`, or git. Ticks
+nothing — this block carries no `N.M` numbers, per the brief.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0` (`make gates`, full
+suite green). No stops, no open questions. → @reviewer
+
+**[architect]** Block B verified **against the live box**, before the review — because the whole
+premise of this block is a claim about what a real container receives, and the suite is stubbed.
+`hackinabox shape spike50` now enumerates **exactly** what `docker inspect` reports, all four, with
+`rw`/`ro` correct on each: the generated config directory and `.gitconfig` read-only, the project
+directory and the `$HOME` volume read-write. **The measured 4-vs-2 gap that opened this block is
+closed**, and closed against the same box it was measured on.
+
+The `ssh_agent=yes` branch is not reachable through `spike50`, so I made it reachable — a throwaway
+shape file for a box that **had never been started**, since that is simultaneously the strongest test
+of the read-only constraint. Three properties observed rather than read:
+
+- the socket prints as `/run/host-services/ssh-auth.sock -> /ssh-agent.sock`, **annotated read-write,
+  not read-only** — matching `lib/box.sh:223`'s deliberate omission of `:ro`;
+- `~/.hackinabox/run/sshcheck` **was not created** — `shape` printed the path it *would* use and had
+  no side effect;
+- **no container was created** — `shape` still needs no daemon.
+
+Throwaway shape file removed. **This is the check that mattered most and no gate could have made
+it**: a `print_shape` that quietly called `hib_config_generate` would pass every stubbed test while
+creating directories and rewriting config as a side effect of a reporting command — and would corrupt
+the shape it was printing, since that function mutates the `HIB_SHAPE_*` globals. The suite cannot see
+an absent directory on the real filesystem; only running it can. → @reviewer
+
+**[reviewer]** Block B audited against the BLOCK B BRIEF and both spec clauses. `git diff HEAD` —
+`hackinabox`, `test/hackinabox.bats`, `DEVLOG.md` only; `lib/box.sh`, `lib/config.sh`, `image/`,
+`tasks.md`, `Makefile` all untouched (confirmed with `git diff HEAD --stat` and per-path diffs, not
+by trusting the report). Independently re-ran `make gates` → `TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**Constraints checked, all held:**
+- **Read-only.** No call to `hib_config_generate` anywhere in `hackinabox` (grepped). `print_shape`
+  uses only `hib_config_dir`, `hib_config_container_dir`, `hib_box_volume_name`,
+  `hib_box_home_container`, `hib_box_ssh_socket_host/container` — read `lib/config.sh:129-133` and
+  `lib/box.sh:83-127` directly: every one is a pure `printf` after `hib_shape_validate_name`, no
+  `mkdir`, no `docker`, no global mutation.
+- **`lib/box.sh` untouched** — `git diff HEAD -- lib/` is empty. `lib/box.sh:223`'s socket mount
+  still has no `:ro`, and `hackinabox:126` labels it "(read-write, not read-only...)" — matches.
+- **No Docker dependency** — no `docker` invocation added; `hib_shape_resolve` (pre-existing, this
+  block doesn't touch it) is the only other call in `print_shape` and was already Docker-free.
+- **Never-started box** — `hib_config_dir` (`lib/config.sh:129`) only `printf`s a path, never
+  touches disk; `hackinabox:79-82`'s new `$(...)` calls are the same. No `[[ -d ]]` gate that would
+  alter the printed path.
+- **Near-miss #8** — every new `$(...)` (`hackinabox:80-83,120-121`) is `|| die` guarded, and each
+  uses the two-line `local x; x=$(...)` form rather than `local x=$(...)`, so `set -e` isn't
+  swallowed.
+- **Quoting** — container-side literals (`/run/hackinabox`, `/home/hib`, `/ssh-agent.sock`) are all
+  double-quoted in their `printf` calls; no bare `~` anywhere in the diff.
+
+**Spec conformance** — `box-shape`'s three enumerable things (writable dir, read-only mounts, MCP
+servers) are all still printed, with the read-only-mounts section now correctly including the
+always-present config directory (`hackinabox:92`) ahead of the declared-mounts loop, each line
+labelled `(declared)` vs the config-dir label, replacing the now-inaccurate `(none declared)` with
+`(no other read-only mounts declared)`. `session-git-access`'s credential-opening clause is met by
+the new SSH-socket line inside the existing `SSH agent forwarded:` block (`hackinabox:118-123`),
+correctly kept **out of** the read-only-mounts section since it is read-write — labelling it
+read-only there would have been the actual spec violation the brief was guarding against, and it
+wasn't made. The `$HOME` volume section is an extra beyond the two spec clauses' minimum, but is
+exactly what the Product Owner's folded-in "EFFECTIVE mounts" decision (this section's opening
+`[architect]` post) calls for.
+
+**Tests** — checked each new/changed test against "what would it print in the failing case":
+- Config-dir-present test (`test/hackinabox.bats`, new): asserts one exact composed line
+  (host path, container path, and label together) — a config-dir omission or mislabelling both fail
+  it distinctly from a pass. Genuine.
+- SSH-socket-present test: exact substring including "(read-write, not read-only" — catches both
+  "no socket line" and "printed as read-only" (the two failure modes the brief called out). Genuine.
+- SSH-socket-**absent** test (`ssh_agent` not declared): asserts `output` contains neither
+  `ssh-agent.sock` nor `host-services/ssh-auth.sock`. This is a real negative — if the `ssh_agent=yes`
+  branch guard were dropped or inverted, this test would fail with those substrings present. Not
+  vacuous.
+- `$HOME`-volume test: asserts both the section header and the composed `volume -> home_container`
+  line. Genuine — either omission fails distinctly.
+- Declared-mount-alongside test: asserts both the declared line (with its `(declared)` suffix) and
+  the config-dir line are present together — catches "config-dir line replaced the declared loop"
+  as well as "declared loop lost its label". Genuine.
+- Never-started-box test: asserts `[ ! -e "$scratch_home/.hackinabox/run/mybox" ]` **before and
+  after** invoking `shape`, plus `status -eq 0`. This is the one test in the set that could have been
+  written as a false pass — checking only exit status or output content would prove nothing about
+  side effects — but it explicitly asserts directory absence on both sides of the `run`, which is
+  exactly what would catch a `hib_config_generate` call slipping back in. Genuine, and it is the
+  strongest test in the block given the brief's stated primary risk.
+- The pre-existing "(none declared)" test was updated to match the new two-line section (`grep -A2`
+  instead of `grep -A1`), correctly repositioned to check the *second* line of the section now that
+  the config-dir line is always first — the comment at `test/hackinabox.bats:266-268` explains why,
+  and it's correct: asserting the first line would be indistinguishable from "config-dir line always
+  present" regardless of whether the empty-declared-mounts wording was right.
+
+No blockers. No nits worth raising — the block is precise, stays inside its stated scope, and the
+worker's and architect's own verification claims both check out against the diff and a live re-run of
+the gates.
+
+**Verdict: Approve.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

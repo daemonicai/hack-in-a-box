@@ -260,14 +260,94 @@ log_has() { grep -qF -- "$1" "$docker_log"; }
   [[ "$output" == *"container: $scratch_home/proj"* ]]
 }
 
-@test "hackinabox shape prints '(none declared)' for a box with no mounts and no MCP servers" {
+@test "hackinabox shape prints '(no other read-only mounts declared)' and '(none declared)' for a box with no readonly_mounts and no MCP servers" {
   write_shape "mybox" 'project="$HOME/proj"'
   run env HOME="$scratch_home" "$entry" shape mybox
   [ "$status" -eq 0 ]
-  mounts_line=$(printf '%s\n' "$output" | grep -A1 '^Read-only mounts:' | tail -1)
-  [[ "$mounts_line" == *"(none declared)"* ]]
+  # The config-directory line is always first now (task 1 below), so the
+  # "nothing else declared" line is the SECOND line of the section, not
+  # the first -- asserting the first would make this indistinguishable
+  # from the config-dir line always being present.
+  mounts_line=$(printf '%s\n' "$output" | grep -A2 '^Read-only mounts:' | tail -1)
+  [[ "$mounts_line" == *"(no other read-only mounts declared)"* ]]
   mcp_line=$(printf '%s\n' "$output" | grep -A1 '^Host MCP servers:' | tail -1)
   [[ "$mcp_line" == *"(none declared)"* ]]
+}
+
+# --- §6 block B: shape reports EFFECTIVE mounts, not just declared ones ----
+# Measured against a real daemon: `docker inspect` shows FOUR mounts where
+# `hackinabox shape` printed two. Each test below states what it would
+# print in the failing case, per the block brief.
+
+@test "hackinabox shape prints the generated config directory even when readonly_mounts is empty" {
+  # Failing case: the config-dir line is absent entirely, or only appears
+  # once readonly_mounts is non-empty -- either would mean the config
+  # directory is being reported as a declared mount rather than an
+  # always-present one.
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$scratch_home/.hackinabox/run/mybox -> /run/hackinabox  (generated config directory; every box, not declared)"* ]]
+}
+
+@test "hackinabox shape prints the SSH agent socket, read-write, only when ssh_agent=yes" {
+  # Failing case (positive direction): no socket line at all when
+  # ssh_agent=yes, or the socket printed as read-only -- lib/box.sh:223
+  # mounts it without :ro deliberately.
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/run/host-services/ssh-auth.sock -> /ssh-agent.sock  (read-write, not read-only"* ]]
+}
+
+@test "hackinabox shape omits the SSH agent socket line when ssh_agent is not declared" {
+  # Failing case (negative direction): the socket line appears even
+  # though the box was never declared ssh_agent=yes -- the same "only one
+  # direction pinned" gap this project keeps getting caught by.
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"ssh-agent.sock"* ]]
+  [[ "$output" != *"host-services/ssh-auth.sock"* ]]
+}
+
+@test "hackinabox shape prints the \$HOME volume, read-write, for every box" {
+  # Failing case: no volume line at all, or the volume printed without
+  # the read-write label -- lib/box.sh mounts it plain, not :ro.
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Home volume, container HOME (read-write, every box, not declared):'* ]]
+  [[ "$output" == *"hackinabox-mybox-home -> /home/hib"* ]]
+}
+
+@test "hackinabox shape still prints a declared readonly_mounts entry alongside the config directory" {
+  # Failing case: the declared mount line is missing, or the config-dir
+  # line replaces it instead of standing alongside it.
+  touch "$scratch_home/.gitconfig"
+  write_shape "mybox" '
+project="$HOME/proj"
+readonly_mounts=( "$HOME/.gitconfig" )
+'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$scratch_home/.gitconfig -> $scratch_home/.gitconfig  (declared)"* ]]
+  [[ "$output" == *"/run/hackinabox  (generated config directory; every box, not declared)"* ]]
+}
+
+@test "hackinabox shape works on a box that has never been started, with no config directory on disk" {
+  # Failing case: shape fails, or creates the config directory as a side
+  # effect -- shape must stay read-only and must not call
+  # hib_config_generate.
+  write_shape "mybox" 'project="$HOME/proj"'
+  [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"/run/hackinabox"* ]]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
 }
 
 @test "hackinabox shape enumerates every read-only mount and every host MCP server" {
