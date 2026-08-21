@@ -63,12 +63,18 @@ EOF
 # and is shown here; FAILING on one is 5.1's preflight job, not this
 # command's.
 #
-# §6 block B: this prints every mount the box actually receives
-# (hib_box_create's full argument list — measured against a real daemon as
-# FOUR mounts where this used to report two), not only the ones a shape
-# file declares. The generated config directory and the $HOME volume are
-# added by the launcher on every box; the SSH agent socket is added only
-# when ssh_agent=yes. All three are pure string/path accessors
+# §6 block B: this prints the mounts a box CREATED NOW, from the CURRENT
+# shape file, would receive (hib_box_create's full argument list), not
+# only the ones a shape file declares. Per ADR-0006, mounts and env are
+# frozen at `docker create`, so after a shape edit this and `docker
+# inspect` on an existing container diverge until `rebuild` — this
+# reports the shape file's intent, not the running container's state.
+# The ssh_agent=no case was measured against a real daemon on spike50 as
+# FOUR mounts where this used to report two; the ssh_agent=yes branch
+# below has not been compared against a real container. The generated
+# config directory and the $HOME volume are added by the launcher on
+# every box; the SSH agent socket is added only when ssh_agent=yes. All
+# are pure string/path accessors
 # (hib_config_dir, hib_config_container_dir, hib_box_volume_name,
 # hib_box_home_container, hib_box_ssh_socket_host/container) — none calls
 # docker or hib_config_generate, so this stays read-only and works on a
@@ -113,10 +119,15 @@ print_shape() {
   printf '\n'
   printf 'SSH agent forwarded: %s\n' "$HIB_SHAPE_SSH_AGENT"
   if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]; then
-    local ssh_host ssh_container
+    local ssh_host ssh_container known_hosts_host known_hosts_container
     ssh_host=$(hib_box_ssh_socket_host) || die "could not resolve the SSH agent socket's host path"
     ssh_container=$(hib_box_ssh_socket_container) || die "could not resolve the SSH agent socket's container path"
     printf '  %s -> %s  (read-write, not read-only; connecting to the socket needs write access)\n' "$ssh_host" "$ssh_container"
+    known_hosts_host=$(hib_config_known_hosts_path "$box") || die "could not resolve known_hosts's path for box '$box'"
+    known_hosts_container=$(hib_config_known_hosts_container_path) || die "could not resolve the container known_hosts path"
+    printf '  %s (inside the config directory above) -> %s\n' "$known_hosts_host" "$known_hosts_container"
+    printf '    a copy of the host'"'"'s ~/.ssh/known_hosts, regenerated every start; public host keys only, no private key material\n'
+    printf '    consumed via GIT_SSH_COMMAND, set to use this file for git over ssh\n'
   fi
   printf '\n'
   printf 'Home volume, container HOME (read-write, every box, not declared):\n'

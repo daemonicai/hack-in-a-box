@@ -314,6 +314,34 @@ ssh_agent=yes
   [[ "$output" != *"host-services/ssh-auth.sock"* ]]
 }
 
+@test "hackinabox shape prints the known_hosts opening and GIT_SSH_COMMAND only when ssh_agent=yes" {
+  # Failing case (positive direction): no known_hosts line at all when
+  # ssh_agent=yes -- the file is copied into the config directory
+  # (lib/config.sh:286-298) and consumed via GIT_SSH_COMMAND
+  # (lib/box.sh:225-227), but neither was named by shape's output before
+  # this fix.
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$scratch_home/.hackinabox/run/mybox/known_hosts"* ]]
+  [[ "$output" == *"/run/hackinabox/known_hosts"* ]]
+  [[ "$output" == *"GIT_SSH_COMMAND"* ]]
+}
+
+@test "hackinabox shape omits the known_hosts opening and GIT_SSH_COMMAND when ssh_agent is not declared" {
+  # Failing case (negative direction): the known_hosts line appears even
+  # though the box was never declared ssh_agent=yes -- the same
+  # "only one direction pinned" gap this project keeps getting caught by.
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"known_hosts"* ]]
+  [[ "$output" != *"GIT_SSH_COMMAND"* ]]
+}
+
 @test "hackinabox shape prints the \$HOME volume, read-write, for every box" {
   # Failing case: no volume line at all, or the volume printed without
   # the read-write label -- lib/box.sh mounts it plain, not :ro.
@@ -347,6 +375,23 @@ readonly_mounts=( "$HOME/.gitconfig" )
   run env HOME="$scratch_home" "$entry" shape mybox
   [ "$status" -eq 0 ]
   [[ "$output" == *"/run/hackinabox"* ]]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
+}
+
+@test "hackinabox shape works on a box declaring ssh_agent=yes that has never been started, with no config directory on disk" {
+  # Failing case: shape fails, or creates the config directory (or the
+  # known_hosts file inside it) as a side effect -- the remediation's new
+  # known_hosts/GIT_SSH_COMMAND lines in the ssh_agent=yes branch call two
+  # more accessors, and this pins that they stay pure string/path
+  # composition rather than sliding into hib_config_generate.
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"known_hosts"* ]]
   [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
 }
 
