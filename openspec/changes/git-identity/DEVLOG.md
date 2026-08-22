@@ -730,6 +730,132 @@ require every quoted command in §3 to name its container.
 
 → @architect
 
+## 2. The bootstrap seeds a writable identity
+
+**[architect]** Base: `c634fec` — the bootstrap seeds a writable `$HOME/.gitconfig` from the
+mounted copy, above a marker, preserving everything below it.
+
+**[architect]** **STOPPED before briefing this section — the spec is wrong, and this is a Product
+Owner call (§4).** Not a blocked task or an ambiguity I can resolve: the mechanism design.md
+picks cannot satisfy a scenario the spec states unqualified.
+
+`regenerate_with_tail` (`image/bootstrap.sh:136-157`) rewrites everything **above** the marker on
+every start and preserves everything below it verbatim. `git config --global` does **not** append
+— it edits **in place**, and where it writes depends on whether the key's section already exists
+in the file. Since the head is a wholesale copy of the host's config, any key the host already
+sets is edited *in the head*, which the next start overwrites.
+
+Measured on the host against a fixture built from the real `~/.gitconfig` plus a marker plus an
+`[alias]` section below it, so all three cases were exercised against one file. Run twice — the
+first run is not quoted because `mktemp -d` was denied by the sandbox, so it executed in the repo
+root rather than a scratch directory; it produced identical line numbers, and its stray `gc` was
+removed (`git status` clean) before the quoted run:
+
+```
+$ # fixture: host ~/.gitconfig + '# ---- MARKER ----' at line 19 + [alias] below it, 21 lines
+$ GIT_CONFIG_GLOBAL=$W/gc git config --global alias.newone "log --oneline"
+alias.newone       written at line 22  (marker 19)  BELOW marker  -> SURVIVES rebuild
+$ GIT_CONFIG_GLOBAL=$W/gc git config --global user.name "SessionChanged"
+user.name          written at line 4   (marker 19)  ABOVE marker  -> LOST on rebuild
+$ GIT_CONFIG_GLOBAL=$W/gc git config --global commit.gpgsign false
+commit.gpgsign     written at line 24  (marker 19)  BELOW marker  -> SURVIVES rebuild
+```
+
+A **new** section or a key whose section lives only below the marker is appended below it and
+survives. A key the **host config already sets** is rewritten in place, above the marker, and is
+gone at the next start. `user.name` is both the likeliest thing a session would override and the
+worst case, because the loss is silent — the box keeps working, under the wrong identity.
+
+**Against the spec:** *"WHEN a session sets a global git option inside the box THEN the option is
+set rather than refused AND it is still set after the box is rebuilt"* — unqualified, and false
+for the override case under this design. Note the *first* clause is satisfied either way: the
+write always succeeds. It is only durability that fails, which is why no "does `git config
+--global` work?" test would catch it — 3.2 exists precisely because read-only delivery would pass
+a commit test, and this is the same shape one layer in.
+
+**Worth stating plainly, because it makes one option better than it looks:** git's own precedence
+is last-value-wins, and the tail is last. A session value sitting *below* the marker already
+**overrides** the host's copy above it at read time. The mechanism's precedence is right; what is
+wrong is only that git chooses to edit in place rather than append.
+
+Options put to the Product Owner — awaiting the decision, nothing implemented.
+
+**[architect]** **Product Owner's decision: switch to `[include]`.** `$HOME/.gitconfig` is seeded
+as a small **writable** file whose head is an `[include]` of the read-only mounted copy, with the
+marker below it and the session's own content below that. The wholesale host copy stays exactly
+as §1 built it; what changes is that the box-side file references it instead of embedding it.
+
+Why this closes the gap: `$HOME/.gitconfig` then contains **no host sections at all**, so there
+is nothing above the marker for `git config --global` to edit in place — every session write
+appends below the marker and survives regeneration. Git's last-value-wins precedence then makes
+that session value override the included host one, which is the behaviour we want anyway. Host
+edits now reach a running box **live** rather than at next start, because the include is read
+through the mount at every git invocation.
+
+**Verified before briefing, not after — and the first attempt nearly killed the correct design.**
+
+My opening probe read the seeded file with `git config --global user.name` and got an **empty**
+string, which reads exactly like "the include delivers nothing". It was the *probe* that was
+wrong: `--global` restricts the read to the global **file** and deliberately does not follow
+`include` directives. Plain `git config user.name` — which is what git itself uses when it needs
+an identity — resolves through the include correctly. `--show-origin` settles it and shows the
+precedence in one view:
+
+```
+$ git config --list --show-origin
+file:.../inc/mounted   user.name=Rendle             <- from the mounted host copy
+file:.../inc/mounted   user.email=rendle@gmail.com
+file:.../inc/mounted   push.autosetupremote=true
+file:.../inc/home      user.name=SessionChanged     <- session's own, later, wins
+```
+
+This is entry 12's shape again — *the instrument is evidence and nothing reviews it* — pointed
+the other way. Entry 12 was an instrument that made a defect **disappear**; this one was an
+instrument that **invented** one, and it would have sent §2 back to a design the Product Owner had
+just rejected for good reason. A negative reading needs a positive control as much as a positive
+reading needs a negative one, and mine had none until I asked *why* it was empty.
+
+**The decisive test — `git commit` with no `-c`, identity reaching git only through the include:**
+
+```
+$ cat $HOME/.gitconfig          # the seed, with no session content yet
+[include]
+	path = .../inc/mounted
+# ---- your own git config goes below this line ----
+$ git commit -q -m "via include"
+COMMIT_EXIT:0
+$ git log -1 --pretty=format:'author = %an <%ae>'
+author = Rendle <rendle@gmail.com>
+```
+
+Against §0's negative control — the identical command exiting **128** — that is the whole change,
+demonstrated on the mechanism before a line of it is briefed.
+
+**A session's override, end to end:** with the seed above, `git config --global user.name
+"SessionChanged"` exits 0, lands at line 5 (marker at line 3, so **below** it), and a subsequent
+read returns `SessionChanged`. It survives regeneration by construction, because regeneration only
+rewrites above the marker.
+
+**A missing include target is a silent no-op**, not an error — `git config --list` and `git
+status` both exit 0 against an `[include]` pointing at a nonexistent path. That is robustness in
+reserve only: §2.3 still requires seeding **nothing** when the host has no `~/.gitconfig`, so this
+path should never be reached. Recorded because it means a stale seed left behind by some future
+bug would degrade quietly rather than break a box — which cuts both ways.
+
+**Two limits this mechanism introduces, both to be documented in §4 rather than fixed:**
+
+- `git config --global --list` and `git config --global <key>` **do not show host values** — they
+  read the file, not the include. Plain `git config <key>` and `git config --list` do. Nothing
+  functional depends on it, but it will read as "my config is missing" to anyone who checks the
+  obvious way, and it is exactly the reading that misled me above.
+- `git config --global --unset` of a **host** value fails, because the value lives in the
+  read-only include. Setting it to something else works fine; removing it outright does not.
+
+**Scope note:** the copy is the host's `~/.gitconfig` only. `credential.helper=osxkeychain`
+showed up in a `--list` during this probe and comes from the **macOS system** git config, which is
+not copied and must not be — design.md's "the host config is portable" claim is about
+`~/.gitconfig`, and remains true of it.
+
 ## NEXT
 
 **Section 1 is closed** — supervisor `Approve`, round 2, on `b96a404..HEAD` (`725332f` +

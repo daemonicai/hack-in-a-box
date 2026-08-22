@@ -24,10 +24,17 @@ commit is the least normal thing a development environment can do.
 - The launcher **copies the host's `~/.gitconfig` into the generated config directory** on every
   start, exactly as it already does for `known_hosts`, and mounts it read-only at
   `/run/hackinabox/`.
-- `image/bootstrap.sh` **seeds `$HOME/.gitconfig` from that copy above a marker line**, preserving
-  everything below the marker verbatim — the mechanism `.bashrc` and `~/.claude/CLAUDE.md` already
-  use. The result is a **writable** `$HOME/.gitconfig`, so `git config --global` works inside a
-  session and a session's own additions survive a rebuild.
+- `image/bootstrap.sh` **seeds `$HOME/.gitconfig` as an `[include]` of that copy, above a marker
+  line**, preserving everything below the marker verbatim — the mechanism `.bashrc` and
+  `~/.claude/CLAUDE.md` already use. The result is a **writable** `$HOME/.gitconfig`, so `git
+  config --global` works inside a session and a session's own additions survive a rebuild.
+
+  **The `[include]` form, rather than embedding the copy's content, is load-bearing** (design
+  decision 1, amended by the Product Owner 2026-08-22). `git config --global` edits in place, so
+  with the host's content embedded in the head, a session overriding a host-set key — `user.name`
+  most likely of all — writes *above* the marker and loses it at the next start, silently. With an
+  include there are no host sections in the file to edit in place, so every session write lands
+  below the marker, and git's last-value-wins precedence makes it override the host value.
 - The config is copied **wholesale**, not filtered. `git-lfs` and `git-xet` are absent from the base
   image and the host config's `[filter "lfs"]` carries `required = true`, so an LFS repo will fail in
   a box until the **project's own Dockerfile** installs `git-lfs` — which is what this project's

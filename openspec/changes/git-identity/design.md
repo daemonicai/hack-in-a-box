@@ -36,11 +36,32 @@ preserved verbatim.
 
 ## Decisions
 
-**1. Copy into the generated config directory; seed `$HOME/.gitconfig` from it above a marker.**
-The launcher writes `~/.hackinabox/run/<box>/gitconfig`; the bootstrap regenerates
-`$HOME/.gitconfig`'s head from `/run/hackinabox/gitconfig` and preserves everything below the marker.
-Two mechanisms already proven in this repo, composed. The result is a real, writable
-`$HOME/.gitconfig`.
+**1. Copy into the generated config directory; seed `$HOME/.gitconfig` as an `[include]` of that
+copy, above a marker.** The launcher writes `~/.hackinabox/run/<box>/gitconfig`; the bootstrap
+regenerates `$HOME/.gitconfig`'s head as an `[include]` of `/run/hackinabox/gitconfig` and preserves
+everything below the marker. Two mechanisms already proven in this repo, composed. The result is a
+real, writable `$HOME/.gitconfig`.
+
+**Amended 2026-08-22, by the Product Owner, after §1 landed and before §2 was briefed.** This
+decision originally said the bootstrap regenerates the head *from* the copy — i.e. embedded its
+content. That cannot satisfy the spec's *"A session can extend its own git configuration"*
+scenario. `git config --global` edits **in place**, not by appending: a key whose section already
+exists is rewritten where that section sits. With the host's content embedded in the head, any
+session override of a host-set key — `user.name` above all — is written above the marker and
+silently discarded at the next start. Measured, not reasoned: `alias.newone` and `commit.gpgsign`
+landed below the marker and survive; `user.name` landed at line 4, above it, and does not.
+
+The `[include]` form fixes this structurally rather than by care: `$HOME/.gitconfig` holds **no
+host sections**, so there is nothing above the marker for git to edit in place, and every session
+write appends below it. Git's last-value-wins precedence then lets the session's value override
+the included host one. Verified end to end before §2 was briefed — `git commit` with no `-c`
+overrides, identity arriving only through the include, authored `Rendle <rendle@gmail.com>`
+against §0's negative control of exit 128.
+
+Two consequences, documented in §4 rather than fixed: `git config --global --list` and `git config
+--global <key>` do not follow includes, so they do not show host values (plain `git config` does);
+and `git config --global --unset` of a host value fails, because that value lives in the read-only
+include. Setting it to something else works.
 
 **2. Rejected — bind-mounting the host `~/.gitconfig` at `/home/hib/.gitconfig`.** The obvious
 one-liner, and it is **near-miss #9**: `git config --global` on the host writes via lock-file plus
@@ -52,6 +73,14 @@ worst possible failure mode, since the box would appear to work.
 deliver the settings, but `git config --global` in a box then fails. **Judge this design against the
 sentence that prompted it: a box should feel like it's running as normal as much as possible.** A
 global config you cannot write is not normal.
+
+**Still rejected after decision 1's amendment, and the distinction matters** — both now involve the
+box reading the mounted copy in place rather than a copy of its bytes, so they can be mistaken for
+each other. The difference is what `$HOME/.gitconfig` *is*. Under this rejected option it is not a
+file at all: `GIT_CONFIG_GLOBAL` points the global config directly at the read-only mount, so every
+`git config --global` write fails. Under decision 1 the global config is a real, writable file that
+merely *references* the mount, so writes succeed and land below the marker. Read-only delivery is
+what is rejected; reading the host's settings through a read-only file never was.
 
 **4. Copy wholesale; do not filter tool stanzas.** An LFS repo will fail in a box until the project's
 Dockerfile installs `git-lfs`. That is the toolchain rule working, not a defect, and it fails loudly.

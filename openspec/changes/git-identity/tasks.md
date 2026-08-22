@@ -12,19 +12,24 @@
 
 ## 2. The bootstrap seeds a writable identity
 
-- [ ] 2.1 Seed `$HOME/.gitconfig` in `image/bootstrap.sh` from `/run/hackinabox/gitconfig` above a
-      marker line, preserving everything below it verbatim — the mechanism `.bashrc` and
-      `~/.claude/CLAUDE.md` already use. **State in the DEVLOG which top-level call site it was wired
-      at and why**: the file has no `main()` and executes at seven sites, and a regression test here
-      has already failed because two people independently got the order wrong
+- [ ] 2.1 Seed `$HOME/.gitconfig` in `image/bootstrap.sh` as an **`[include]` of**
+      `/run/hackinabox/gitconfig` above a marker line, preserving everything below it verbatim — the
+      mechanism `.bashrc` and `~/.claude/CLAUDE.md` already use. **The head must reference the
+      mounted copy, never embed its content** (design decision 1, amended 2026-08-22): embedding it
+      puts host sections above the marker, where `git config --global`'s in-place edit silently
+      loses a session's override of any host-set key. **State in the DEVLOG which top-level call site
+      it was wired at and why**: the file has no `main()` and executes at seven sites, and a
+      regression test here has already failed because two people independently got the order wrong
 - [ ] 2.2 Handle the three marker states as the existing consumers do, and in particular **state 3**
       (file present, marker absent): the existing content is the tail to **preserve**, never to
       discard. This mechanism has had exactly that bug once already
 - [ ] 2.3 No source file present (host had no `~/.gitconfig`) → seed nothing, touch nothing, exit 0
 - [ ] 2.4 Extend `test/image/bootstrap.bats`: seeds on first run; second run changes nothing; content
       below the marker survives regeneration; a changed host config reaches an already-bootstrapped
-      box; absent source is a clean no-op. **Break each guard individually and observe the specific
-      test redden**, then restore
+      box; absent source is a clean no-op; and — the case that drove 2.1's amendment — **a session's
+      override of a host-set key (`user.name`) lands below the marker and survives regeneration**,
+      which is the assertion that would have caught the embedding design. **Break each guard
+      individually and observe the specific test redden**, then restore
 
 ## 3. Verify against a real box
 
