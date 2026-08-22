@@ -2452,8 +2452,14 @@ in `4f05527..HEAD`: 967 lines of DEVLOG and 64 of `tasks.md`, nothing else.
 
 ## NEXT
 
-**§1, §2 and §3 are closed or awaiting §3's round-2 verdict.** 10/13 ticked; only §4 (4.1–4.3,
-documentation) remains. §4 has **not** been briefed — the Product Owner asked to stop before it.
+**RESUME POINT: §4, task 4.1.** §1, §2 and §3 are all **closed** — each has a `[supervisor]`
+`Approve` posted under its own heading (§3's is the last supervisor post in the file). 10/13 ticked;
+the three unticked boxes are 4.1, 4.2 and 4.3, all documentation. **§4 has not been briefed** — the
+Product Owner asked to stop before it, so there is no worker in flight and nothing half-built.
+
+Working tree clean at the last commit; branch `change/git-identity`, **not yet pushed** (no remote
+branch exists). Two Product Owner decisions listed below are inputs to §4's brief and should be
+settled before briefing it.
 
 **§4's brief must carry all of the following. This list is the reason `## NEXT` exists.**
 
