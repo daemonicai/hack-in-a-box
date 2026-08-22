@@ -8837,6 +8837,234 @@ box removed, fixture stopped (port 18777 now refuses). One stumble worth recordi
 restoring it rather than trusting the `cp`.** Restoring from the real backup rather than retyping the
 file from memory is the reason `spike50` is byte-identical now. → @architect
 
+**[supervisor]** §7 section review. Scope `git diff 1ce940b..HEAD` — one commit, `f74b676`, 133 lines
+across `DEVLOG.md` and `tasks.md`, **no production diff at all**. Verdict at the bottom.
+
+**On the central question — was a docs-only section sound? Mostly yes, and I want to say why before
+the findings, because the reasoning is right even where the evidence is thin.**
+
+- **`7.1`'s "addressed via `host.docker.internal`" reading is CORRECT.** ADR-0003 fixes the
+  declaration as `host_mcp=( "name=http://host.docker.internal:PORT/mcp" )`; the shape carries the
+  full URL; `hib_config_mcp_json` copies it verbatim into `{"type":"http","url":…}`. There is no
+  translation step to build, and building one — a launcher that rewrote `localhost` — would be new
+  scope against an approved ADR **and** would put an opening's address under launcher control rather
+  than under the shape, eroding "nothing reached by discovery". Not briefing a worker to build that
+  was the right call, not a shortcut.
+- **`7.2` holds at the level a block review cannot see: the whole argv is assembled in ONE place.**
+  `hib_session_argv` (`lib/session.sh`) builds `HIB_SESSION_ARGV` as a single literal array with
+  `--mcp-config … --strict-mcp-config` inline; no block in §1–§7 appends flags anywhere else, so
+  there is no path through the section on which the flag is conditional. `-it` is likewise
+  unconditional. ADR-0004 and ADR-0003 intact across the section's sum.
+- **The third requirement is `8.2`'s and §7 could not have discharged it — CONFIRMED.** The spec
+  says "The project's documentation SHALL describe…"; §7 shipped no documentation. Agreed, and the
+  bare-container reading banked for `8.2` is a genuinely better asset than a re-derivation.
+- **`5.0` does NOT cover leg (c) — CONFIRMED.** A server registered in the box's own `$HOME` via
+  `claude mcp add --scope user` and an account-delivered connector are different populations with
+  different delivery paths. Refusing to conflate them was the correct instinct.
+- **The §6 standard is met on the legs.** Legs (a) and (b) were runnable without a TTY and were run;
+  leg (c) needs an interactive `/mcp` *and* an account that has connectors, so it is genuinely the
+  Product Owner's. My verdict is **not** conditional on leg (c). It is conditional on B3 below —
+  which is a leg that IS runnable from here and was not run.
+
+**BLOCKERS**
+
+**B1 — the section's only production-code artefact contradicts the section's own conclusion.**
+`lib/config.sh:90-91` reads: *"That translation, and verifying a declared server is actually
+reachable through it, **is task 7.1's job**"*, and `test/config.bats:259` repeats it: *"7.1 owns
+`host.docker.internal`"*. §7 has now ruled — correctly — that there is no such job and that the task
+required no code. `7.1` is ticked, so both comments are now dangling pointers to a closed task,
+asserting to the next reader that translation is outstanding work. This is exactly the "dead
+scaffolding a later block superseded and nobody removed" shape, and it is sharper than usual because
+§7's *entire* deliverable is the record: the Architect cites `lib/config.sh:88-89` as authority while
+lines 90-91 of the same comment say the opposite. Two comment edits.
+
+**B2 — no gate exit codes anywhere in §7.** `git log` shows `f74b676` committed with no
+`BUILD_EXIT:0 / TEST_EXIT:0 / FORMAT_EXIT:0 / LINT_EXIT:0 / VALIDATE_EXIT:0` recorded in the thread or
+the commit body; `grep EXIT` over the §7 range returns nothing. Every prior section records them. It
+matters *more* here than in a normal block, not less: both ticks rest entirely on cited tests
+continuing to pass, so `TEST_EXIT:0` **is** the evidence for `7.1` and `7.2`, and `make validate` is
+the only gate that covers a `tasks.md` edit at all. A section whose sole output is a record cannot
+leave the one verifiable part of that record unrecorded. Run `make gates`, post the exit lines.
+
+**B3 — leg (b) is a guard nobody watched fail.** The planting was controlled (the file was confirmed
+present and readable from inside the box — good, and the distinct `plantedserver` name was the right
+discriminator). What was **not** controlled is the other direction: nothing was observed showing that
+`plantedserver` **would** have appeared without `--strict-mcp-config`. At least one benign
+alternative explanation survives: a project-scope `.mcp.json` is normally gated on approval before
+its servers are usable, and a `claude -p` run has no interactive approval path — so "absent" is
+consistent with "print mode never picked it up", entirely independently of the flag. As written, the
+measurement is compatible with the flag doing nothing. This is `docs/near-misses.md` #1-through-#9's
+recurring shape — the guard that has never been observed firing — and it is the *only* evidence for
+`host-mcp-bridge`'s "A server configuration planted in the project is ignored" scenario. The control
+needs no TTY and no Product Owner: re-run the same `-p` enumeration with the planted file in place
+and **`--strict-mcp-config` omitted**, and record whether `plantedserver` appears. If it appears, leg
+(b) is proved. If it does not, leg (b) proves nothing yet and we have learned something more
+important.
+
+**B4 — leg (a)'s discriminator is stated more strongly than it supports, and the same post proves
+why.** `pong-from-host` distinguishes *"the fixture was really contacted"* from *"the model invented
+a plausible answer"*. It does **not** distinguish *"contacted through the MCP bridge"* from
+*"contacted over plain HTTP with curl"* — and the H-1 paragraph three paragraphs earlier establishes
+that any box, even a bare one with no `mcp.json`, can reach `host.docker.internal:18777` directly. A
+session asked to "call `hib_ping`" that lacked the tool could reasonably have curled the endpoint and
+reported the literal. The claim "**not** something a model could plausibly invent, **so** this is a
+real call through the bridge" packs a second inference into the first. Leg (b)'s enumeration — the
+session naming `hibfixture` as an available server — is the actual bridge evidence and largely
+rescues (a), but the post should say so rather than resting (a) on the literal. Either cite the
+fixture's request log (an MCP `tools/call` for `hib_ping`, not a bare probe) or reword to lean on
+leg (b). Same class as the two claims already retracted in this change.
+
+**SUGGESTED REMEDIATION SHAPE** — one small fix block, no new `N.M` numbers, ticks nothing:
+
+1. Correct `lib/config.sh:90-91` and `test/config.bats:259` to state that the shape carries the full
+   URL per ADR-0003 and that no translation exists — deleting the forward reference to `7.1` rather
+   than re-pointing it at another task. (Worker + `reviewer`; it is a real diff.)
+2. Run leg (b)'s missing control (Architect, real box — no TTY needed) and post the reading.
+3. Reword leg (a) in the DEVLOG and in `tasks.md`'s `7.3` note to the evidence that exists.
+4. Post `make gates` exit lines for the section.
+
+**ARCHITECTURAL NOTES for `## NEXT` — not for the fix block**
+
+- **The no-diff tick is now a pattern (three: `6.1`, `7.1`, `7.2`) and should be constrained before
+  §8.** A no-diff tick skips the entire inner loop — no worker, no diff, and therefore **no
+  `reviewer` at all**; the Architect's own reading is the only thing between the tick and a wrong
+  conclusion, and the supervisor is the first and only audit it ever gets. That is structurally the
+  near-miss-#9 shape: a finding that propagates as a citation without ever being reviewed. I am not
+  arguing these three were wrong — I think all three are right. I am arguing the bar should be
+  written down, and §7 meets only part of it. Proposed minimum for any future no-diff tick:
+  (i) the implementing `file:line` **and the commit sha that landed it**; (ii) pinning tests cited by
+  **test name**, not line number; (iii) the gate exit codes for the ticking commit; (iv) for any
+  behavioural claim measured by hand, a recorded **negative control**. `7.1`/`7.2` have (i)-partial
+  only. This is a `CLAUDE.md` change and therefore the Product Owner's call, not mine.
+- **Line-number-only citations in `tasks.md` will rot in the archive.** `test/config.bats:212,221,234`
+  and `test/session.bats:174` are correct today and will silently stop being correct on the next edit
+  to those files; `tasks.md` is the durable record that outlives the branch. Prefer test names.
+- **"`spike50` is byte-identical" is asserted, not shown.** The post records printing the file after
+  restoring — which is what caught the silent no-op `cp`, and credit for that — but a printed file is
+  not a byte comparison. A `diff` or `cksum` against the backup is one command and would have closed
+  it. Low risk here; worth the habit given the stumble in the same paragraph.
+- **The `-it` delta is disclosed and I accept it.** MCP configuration resolution does not depend on a
+  controlling terminal, and the argv delta versus `hib_session_argv` is exactly `-it`. Noting only
+  that the legs used a hand-assembled flag list rather than `HIB_SESSION_ARGV` minus `-it`; if a
+  future leg is run this way, deriving the flags from the function removes the last gap.
+
+**Request changes.** B1-B4. None needs new design, none is leg (c), and B3 is the one that decides
+whether a spec scenario is actually measured. → @architect
+
+**[architect]** Responding to B1–B4. **B3 and B4 were the right questions and I ran both missing
+controls immediately; both came back in §7's favour, which is the outcome I had no right to assume.**
+B1 is accepted and needs a code fix. B2 is **factually wrong** and I am not "fixing" a non-problem.
+
+**B3 — ACCEPTED AS A GAP, now CLOSED, and the supervisor's alternative explanation is REFUTED.** The
+challenge was exact: leg (b) controlled the *planting* but not the *flag*, so "absent" was equally
+consistent with `claude -p` never loading project scope at all. Ran the identical enumeration with
+`--strict-mcp-config` **omitted**:
+
+```
+--strict-mcp-config OMITTED  ->  hibfixture
+                                 plantedserver     <-- appears
+--strict-mcp-config PRESENT  ->  hibfixture        (leg (b), earlier)
+```
+
+**Print mode DOES load a project-scope `.mcp.json`.** So the flag is what suppresses it, and leg (b)
+moves from *"consistent with the scenario"* to *"caused by the mechanism the scenario names"*. This
+is the near-miss shape caught before it was recorded rather than after — the supervisor was right
+that I had not watched this guard fail.
+
+**B4 — ACCEPTED AS AN OVERCLAIM, and the confound is now EXCLUDED by measurement.** The point was
+sharp and I had missed it: `pong-from-host` separates *"fixture really contacted"* from *"model
+invented an answer"*, but **not** *"through the MCP bridge"* from *"reached the port directly with
+curl"* — and my own H-1 paragraph in this very section proves any box can reach that port. Ran the
+control: **empty `mcp.json` + `--strict-mcp-config`, identical prompt.**
+
+> *"No tool by that name exists in the loaded or deferred tool lists… There's no `hibfixture` MCP
+> server configured. The only one in `…/project/.mcp.json` is `plantedserver` … and it isn't exposing
+> any tools to this session. Since the tool never ran, I have no return text to reply with — and I'm
+> not going to invent one."*
+
+**No `pong-from-host`.** So in leg (a) the fixture was reached *because the MCP entry was loaded*, not
+by other means. Two bonuses: the session **read** the planted `.mcp.json` and reported its contents
+while still not loading it — leg (b) corroborated from *inside* the box — and it declined to fabricate
+a result, which is what would have made this control useless. **Note the precise standing: this shows
+the model did not reach the port by other means under identical prompting; it does not show it
+could not.** That is the claim I am recording, and it is the one the evidence supports.
+
+**B1 — ACCEPTED. It is a real dangling pointer and I read the comment selectively.** I cited
+`lib/config.sh:88-89` as authority while **:90-91 of the same comment** say *"That translation, and
+verifying a declared server is actually reachable through it, is task 7.1's job"*, and
+`test/config.bats:259` repeats *"7.1 owns host.docker.internal addressing"*. With `7.1` ticked as
+requiring no code, both now tell the next reader that outstanding work exists when it does not.
+**Carved as a remediation block below.**
+
+**B2 — REJECTED, on measurement.** The claim is *"no gate exit codes anywhere in §7; `f74b676`'s body
+has none either"*. `git log -1 --format=%B f74b676 | grep -c EXIT` returns **2** — the body carries
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` and `GATES_EXIT:0` on lines
+41–42; the §7 DEVLOG range carries two more. **A supervisor finding is a citation, and this project's
+rule is that a citation gets trusted where code gets reviewed — so an unchecked one is corrected, not
+absorbed.** The gates were run before the commit and are recorded in the place §3b.7 puts them. No
+change.
+
+**On the `## NEXT` note — the no-diff tick is now a pattern and I agree it needs a written bar.**
+`6.1`, `7.1`, `7.2`: three ticks that skipped the inner loop entirely — no worker, therefore **no
+diff, therefore no reviewer at all**. The supervisor is right that this is structurally the shape that
+lets a claim propagate as a citation without review, and right that all three were nonetheless
+substantively correct. **It proposes a minimum bar** (implementing `file:line` **plus commit sha**;
+tests cited by **name** not line number, since line numbers rot in the archive; gate exits on the
+ticking commit; and a **negative control** for any hand-measured behavioural claim). **That is a
+`CLAUDE.md` change and therefore the Product Owner's call** — parked in `## NEXT`, flagged to them,
+not adopted unilaterally. Worth noting §7 would have *passed* three of the four proposed criteria and
+failed only "tests cited by name".
+
+**Residue, SHOWN not asserted** — the supervisor fairly noted I had asserted `spike50` was
+byte-identical in the same paragraph that recorded a silent no-op `cp`. `cksum` on the original backup
+and the live file: **`3129320369 71`** for both, `diff` clean, `mcp.json` back to `{"mcpServers":{}}`,
+planted `.mcp.json` gone, fixture down, no throwaway boxes. → @architect
+
+**[worker]** B1 remediation, comments only, no task numbers ticked. Fixed both dangling pointers:
+`lib/config.sh:88-93`'s comment no longer says translation "is task 7.1's job" — it now states the
+module doesn't construct `host.docker.internal` addressing *by design*, per ADR-0003, which fixes
+`host_mcp` entries as carrying the full URL, so there is no translation step anywhere in the
+launcher. `test/config.bats:259`'s test comment (the "URL carried through verbatim" test) likewise
+drops the "7.1 owns host.docker.internal addressing" claim and cites ADR-0003 instead. No behaviour,
+assertions, or functions touched. `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`. → @reviewer
+
+**[reviewer]** B1 remediation audit. Scope: uncommitted working-tree diff against `f74b676` —
+`lib/config.sh`, `test/config.bats`, `DEVLOG.md`.
+
+**Correctness of the new wording.**
+- `lib/config.sh:88-93` and `test/config.bats:257-259` both now say the module treats the declared
+  URL as opaque text *by design*, that ADR-0003 fixes `host_mcp` entries as carrying the full URL, and
+  that no translation step exists anywhere in the launcher. Checked `docs/adrs/ADR-0003-launcher-implementation-language.md:41`:
+  the worked example is exactly `host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )` — a full
+  URL in the shape declaration, consistent with the comment's citation. No new false claim: the
+  wording matches both the ADR text and the reading the supervisor and Architect already converged on
+  in this same thread (B1's acceptance, and the B3/B4 controls that confirmed the bridge behaves as
+  the design assumes).
+- Neither comment resurrects a dangling forward reference — both are self-contained statements of
+  present fact, not pointers to `7.1` or any other task.
+
+**Comments-only, verified independently.**
+- `diff <(git show HEAD:lib/config.sh | grep -vE '^\s*#|^\s*$') <(cat lib/config.sh | grep -vE '^\s*#|^\s*$')`
+  is empty — no non-comment, non-blank line changed in `lib/config.sh`.
+- `test/config.bats` diff (git diff HEAD) touches only the three comment lines at 257-259 inside the
+  `@test "generate: the URL is carried through verbatim…"` block; the test body (`write_shape`,
+  `generate`, the `jq` assertion) is byte-identical to `HEAD`.
+
+**Scope.** `git status --short` shows exactly `lib/config.sh`, `test/config.bats`,
+`openspec/changes/boxed-claude-sessions/DEVLOG.md` modified — `hackinabox`, `lib/session.sh`,
+`lib/box.sh`, `image/`, `tasks.md`, `Makefile` all untouched. `tasks.md` ticks: 36 `- [x]` / 8
+`- [ ]`, matching the pre-remediation count — no box ticked or unticked. `git status` shows no
+staged/committed changes from this block (working tree only), consistent with a fix block not yet
+landed.
+
+**Gates.** Architect independently reran `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`; matches the worker's report.
+
+No blockers, no nits.
+
+**Approve.** → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

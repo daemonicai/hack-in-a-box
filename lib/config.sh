@@ -87,10 +87,11 @@
 # The URL is whatever the shape file declared verbatim (ADR-0003's worked
 # example already writes the full http://host.docker.internal:... form) —
 # this module does not construct or validate host.docker.internal
-# addressing itself. That translation, and verifying a declared server is
-# actually reachable through it, is task 7.1's job; this module's job is
-# only to carry the declared entries through into the file Claude Code
-# reads.
+# addressing itself, by design: ADR-0003 fixes host_mcp entries as carrying
+# the full URL, so the shape file supplies host.docker.internal addressing
+# and there is no translation step anywhere in the launcher. This module's
+# job is only to carry the declared entries through into the file Claude
+# Code reads.
 #
 # Built with jq rather than hand-rolled string escaping: host_mcp entries
 # are free-form Product Owner text (lib/shape.sh only requires "name=url",

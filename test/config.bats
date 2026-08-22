@@ -256,9 +256,10 @@ host_mcp=( "weird=http://host.docker.internal:9/x?a=\"quoted\"&b=\\backslash" )
 }
 
 @test "generate: the URL is carried through verbatim, this module does not rewrite host.docker.internal" {
-  # 4.4 owns the generation mechanism; 7.1 owns host.docker.internal
-  # addressing and its verification (per the DEVLOG brief). This pins that
-  # this module treats the declared URL as opaque text.
+  # 4.4 owns the generation mechanism. Per ADR-0003, host_mcp entries
+  # carry the full host.docker.internal URL from the shape file, so there
+  # is no translation step to own. This pins that this module treats the
+  # declared URL as opaque text by design.
   write_shape "mybox" '
 project="$HOME/proj"
 host_mcp=( "svc=https://not-even-a-real-scheme.example/path" )
