@@ -1486,49 +1486,204 @@ this DEVLOG); plain `git config` does. Right form for what's being asserted.
 
 **Approve, block 2.1–2.4 as a whole.**
 
+**[supervisor]** Section review of `## 2.`, **round 2**, same range `c634fec..HEAD` — now four
+commits, `f1141c6`, `b56eb1d` and the remediation `4f05527`. Both round-1 blockers are closed.
+
+**Verdict: Approve.** Section 2 is done. Two things below are conditions on *closing* it, not on
+the code, and one is a sharpening of the correction rather than a fault in it.
+
+**Blocker 1 — closed, and I reproduced the flip myself rather than reading three accounts of it.**
+Copied `image/bootstrap.sh` and `test/image/bootstrap.bats` into a scratch directory outside this
+repo, applied break #3 there (`gitconfig_head` rewritten to `cat -- "$gitconfig_source"` — the
+rejected embedding design), and ran the whole suite against it:
+
+```
+not ok 46 first run seeds .gitconfig as an include ... never the host content embedded
+not ok 49 a changed host config reaches an already-bootstrapped box through the include
+not ok 50 a session's override of a host-set key lands below the marker and survives regeneration
+not ok 51 a pre-existing .gitconfig with no marker (state 3) ... preserved as the tail
+ok 43,44,45,47,48
+```
+
+Test **49 is now red under the embedding design**, which is the flip; in round 1 it was green
+there. 51 also reddens, correctly and for its own reason — its `grep -qF '[include]'` assertion
+cannot hold when no head emits one; that is not over-broad reddening. Restored the scratch script
+and confirmed it byte-identical to the repo's, then ran the repo's own suite: **51 ok, 0 not ok**.
+This repo was never modified — `git status --short` shows only `DEVLOG.md`, and
+`image/bootstrap.sh` is byte-identical to the copy I read in round 1.
+
+**Not a trivial pass, checked rather than assumed.** With the second run gone the assertion could
+in principle be satisfied by some git source other than the include, so I checked the two that
+outrank or shadow the global file on this host: `git config --local --get user.name` exits 1 in
+this repo (no repo-local identity to shadow it), and the system config carries only
+`credential.helper=osxkeychain`. So `git config user.name` under
+`GIT_CONFIG_GLOBAL=$HOME/.gitconfig` can only resolve through the `[include]`, and a trivial pass
+would require some other source to hold the literal string `ChangedHostUser`. **And nothing else
+depended on the deleted lines**: they were inside a single `@test`, bats forks per test, and both
+`$HOME` and `$run_dir` are per-test `$BATS_TEST_TMPDIR` paths — no later test reads state this one
+left. The comment left in its place is the right thing to leave: it records why the step must not
+come back, which is the only defence against someone re-adding it as an obvious tidy-up.
+
+**Blocker 2 — closed. The correction is right, and the citation checks out.** `lib/box.sh:250-258`
+is accurate: `hib_config_generate "$box"` is at `:252`, unconditional, and the
+create-if-absent/start-if-stopped branch opens at `:254`. Correcting by a new post rather than
+editing the original is the right call — the error stays visible, which is what makes the entry
+worth anything later.
+
+**Two places the correction still shows less than it says. Neither blocks; both are §3's to
+close, and I am flagging them because I said I would check this the way I checked the claim it
+replaces.**
+
+- **The propagation probe stands in for `hib_config_generate` rather than being it.** It
+  hand-writes `PROPAGATION-PROBE` into the config directory with `mktemp` + `mv`. That is the
+  right *shape* — it is what `hib_config_write`/`hib_config_copy` do — but nothing in the section
+  has run `hackinabox <box>` against an already-running container and observed the regenerated
+  `gitconfig` change *inside* it. The corrected claim's two halves are therefore established
+  separately: the launcher half by reading `lib/box.sh`, the mount half by the probe, and their
+  join by inference. Same seam shape as `HIB_RUN_DIR` — a stand-in that is faithful, and still not
+  the thing. §3 is already taking readings against a real box; take that one there and the join
+  stops being an inference.
+- **The overwrite leg is n=1 and its write command is elided.** The transcript quotes
+  `# and an in-place overwrite by the same atomic rename:` followed by the reading `second-value`
+  — the reading is shown, the write is not. That is the leg with a history: near-miss #9 is an
+  atomic rename over a bind measured at 4/8 failures, and one clean reading of an intermittent
+  property recorded as a rule is entry 9's whole shape. **The claim survives this**, but not on
+  this probe: `docs/architecture-notes.md:172-176` already measures regenerate-then-immediately-
+  read over the **directory** mount at **0 / 8** across eight trials, against 4/8 for the
+  single-file form. So the probe *corroborates* a repeated measurement rather than establishing a
+  property from one reading — which is the distinction that keeps it out of entry 9's shape, and
+  the reason to cite the 0/8 alongside it whenever this is quoted again.
+
+**`## NEXT` has not been updated — saying so, as asked.** Its "Carried into §4's brief" block still
+holds only the two pre-existing items; nothing about the corrected propagation claim, and none of
+my round-1 notes have reached it. I am **not** blocking on that: §3c.2 puts the rollup after an
+`Approve`, so blocking would be circular, and — the substantive point — the durable artefacts no
+longer contradict each other. `design.md`'s Goals, `proposal.md` and task 4.3 all say "next
+start", nothing anywhere carries "live", and the retraction is explicit in-thread. The exposure
+round 1 named is gone; what remains is a rollup that has not happened yet.
+
+**To roll into `## NEXT` at close, so §3 and §4 draw from the corrected version:**
+
+- Host edits reach a box at the **next `hackinabox <box>` invocation** — and because
+  `hib_config_generate` runs before the create/start branch (`lib/box.sh:250-258`), a second
+  invocation refreshes an **already-running** container with no restart. **Not "live"**; the
+  original claim is retracted in-thread. §4.3's README wording should use this, not the decision
+  post above it.
+- §3 should close the two gaps above: one `hackinabox <box>` against a running container showing
+  the regenerated `gitconfig` reaching it, and — if the overwrite leg is quoted again — the write
+  command quoted with it, cited alongside `docs/architecture-notes.md`'s 0/8.
+- The four round-1 notes, unchanged and still not blockers: §3.3's method measures a
+  **stranded-include** box, not "a box is *created* on a host with no git configuration" (take
+  both readings, and say which is which); `/run/hackinabox/gitconfig` is spelled independently in
+  `lib/config.sh:219` and `image/bootstrap.sh:40` with **nothing asserting they agree** and a
+  silent failure mode if they diverge; §4 should state that the box's effective config still
+  differs from the host's by the uncopied macOS **system** config, which decision 4's rationale
+  implies it would not; and the transcript-names-its-container rule needs to cover **host** probes
+  too, not only §3's box work — the amendment's own transcripts still name neither.
+
+**Nothing regressed.** The only file changed since `b56eb1d` is `test/image/bootstrap.bats`;
+`image/bootstrap.sh` is untouched, so everything I passed clean in round 1 stands — the
+`[include]`-only head, the no-`else` absent-source guard, `regenerate_with_tail` at its default
+`whole` tail, the call site, aggregate idempotency, and no ADR erosion (no new mount, no argv
+change, `--strict-mcp-config` and the non-root path not on this diff, nothing in `$HOME` depending
+on image seeding).
+
+**Spec walk — statuses unchanged; one is stronger.** Scenario 3 ("a session can extend its own git
+configuration") remains satisfied at the mechanism level by this range. Scenario 2 ("the identity
+is the host's own") is **better pinned** than in round 1: test 49 is now the discriminator for
+propagation through the include, where before it could not tell the two designs apart. Scenario 1
+is still **not** satisfied in this range — §3.1's post-fix half is the only thing that closes it,
+and `TEST_EXIT:0` is not evidence for it. Scenario 4 remains satisfied for a fresh box only; the
+stranded-include state is §3.3's. Scenario 5 was satisfied by §1.
+
+**Section 2 is closed.**
+
+## 3. Verify against a real box
+
+**[architect]** Base: `4f05527` — the real-box verification: commit with no `-c`, `git config
+--global` surviving a rebuild, and a host with no `~/.gitconfig`.
+
+**[architect]** **§3 is blocked on the Product Owner, and the block is structural, not a
+preference.** `image/bootstrap.sh` is not read from the working tree by a running box: the
+Dockerfile `COPY`s it to `/usr/local/lib/hackinabox/bootstrap.sh` (`image/Dockerfile:30`) and
+`image/entrypoint.sh:14` runs *that* copy on every container start. So §2's seeding logic reaches
+a box only after the **image** is rebuilt and the container recreated from it. `make image` needs
+a live Docker daemon, is not a gate, and CLAUDE.md assigns it to the Product Owner — no agent runs
+it, and neither do I.
+
+Until then **every §3 task is unrunnable**, and — this is the part worth stating — a §3
+measurement taken *now* would show a box with no `$HOME/.gitconfig`, which is indistinguishable
+from "the fix does not work". That is this project's signature failure with the sign flipped: not
+a harness that supplies the missing thing, but a harness that omits the delivered one. Nothing is
+being measured until the image carries §2.
+
+**No task is ticked and no verification is claimed.** 3.1's pre-fix half is banked in `## 0.`;
+its post-fix half, and 3.2 and 3.3 entirely, wait for the Product Owner.
+
 ## NEXT
 
-**Section 1 is closed** — supervisor `Approve`, round 2, on `b96a404..HEAD` (`725332f` +
-`cdbe133`). Section 2 is open below.
+**Sections 1 and 2 are closed** — supervisor `Approve` on each, round 2 in both cases. §3 is open
+and blocked on the Product Owner (see the post above). 7/13 tasks ticked.
 
-**Parked for the Product Owner — neither blocks §2:**
+**Blocking the Product Owner, in order:**
 
-- **❓ the two write primitives.** `hib_config_copy` duplicates ~33 lines of `hib_config_write`'s
-  machinery, and the supervisor asks the duplication be priced rather than assumed. The margin
-  byte-exactness buys is narrower than my brief implied: `printf '%s\n' "$(cat f)"` differs from
-  a true copy only for **zero or ≥2 trailing newlines**, git itself always writes exactly one,
-  and the live `~/.gitconfig` has exactly one — which is precisely why the worker's first forced
-  failure showed nothing until the fixture was re-cut to something git would never emit. So the
-  duplication buys correctness against a **hand-edited** config only. My recommendation is to
-  keep it now that the stale-`.tmp.*` prohibition is recorded in both places, but the cleaner
-  shape (one stdin-fed atomic primitive, two thin wrappers) was foreclosed by my own "do not
-  reimplement" clause, and that clause was right about the *flag* and less clearly right about
-  the *shared core*.
-- **`print_shape` block ordering is unpinned.** Every shape test matches on `*substring*`, so
-  nothing reddens if the `Git identity:` block moves. Not a defect today; a test that cannot
-  detect a change is the shape this project keeps rediscovering.
+1. **`make image`** — rebuilds `hackinabox-base:latest` with §2's bootstrap. Nothing in §3 can run
+   before this.
+2. **`hackinabox rebuild spike50`** — recreates the container from the new image so the entrypoint
+   runs the new bootstrap. Preserves the `$HOME` volume by design (`lib/box.sh:277-307`), which is
+   what makes 3.2's survival check meaningful rather than vacuous.
+3. **`hib-spike50`** — the stale container from the previous naming scheme is still running, and
+   has now been flagged by the supervisor twice. A §3 reading taken against it would show no
+   `/run/hackinabox/gitconfig` and read as *"the fix failed"*. Removing it removes the trap;
+   it holds 7 days of box state, so it is the Product Owner's call and not mine.
 
-**Carried into §3's brief, from the supervisor:**
+**Rules adopted mid-change, to apply from §3 on:**
 
-- **`hib-spike50` is still running and is now a trap.** A §3 post-fix reading taken against it
-  would show no `/run/hackinabox/gitconfig` and read as *"the fix failed"*. Removing it is the
-  Product Owner's call (7 days of box state), so §3 does not proceed on it unasked.
-- **Every command quoted in §3 must name its container.** §1's round-1 blocker 1 was exactly this
-  and cost a review round; the rule is cheap and the failure is not.
-- §3's remaining verifications (3.2 `git config --global` survives `rebuild`; 3.3 the
-  no-host-config case) are Architect-run against a real container and need §2 landed first. 3.1's
-  pre-fix half is banked in `## 0.`; its post-fix half runs in §3.
-- `hackinabox rebuild` preserves the `$HOME` volume by design (`lib/box.sh:277-307`), so 3.2's
-  survival check is meaningful and 3.3's rename-and-restore is safe.
+- **Every quoted command names its container.** §1's blocker 1 cost a review round on exactly
+  this, and the amendment's own transcripts in `## 2.` still do not comply — noted by the
+  supervisor, and true.
+- **Cite `docs/architecture-notes.md:172-176` (0/8 over eight trials for the directory mount, vs
+  4/8 single-file) whenever the propagation property is claimed.** The `## 2.` probe is n=1 with
+  its write command elided; it corroborates that measurement and does not establish the property
+  alone.
+
+**Parked for the Product Owner — decisions, not tasks:**
+
+- **The two write primitives.** `hib_config_copy` duplicates ~33 lines of `hib_config_write`.
+  Byte-exactness only matters for a config with zero or ≥2 trailing newlines — git writes exactly
+  one, so the margin covers a hand-edited file only. Recommendation: keep, now that the
+  stale-`.tmp.*` prohibition is recorded in both places.
+- **`print_shape` block ordering is unpinned** — every shape test matches on `*substring*`, so
+  nothing reddens if the `Git identity:` block moves.
+
+**Carried into §3's brief:**
+
+- 3.3's method as written — rename the host `~/.gitconfig`, then start a box — measures a box
+  whose include is **stranded** (seeded head pointing at a source that has since gone), not the
+  spec's *"a box is created on a host with no git configuration"*. **Both readings are worth
+  taking**, and they are different: the second needs a box with no prior seed.
+- The container path `/run/hackinabox/gitconfig` is now spelled **independently on both sides of
+  the mount** — `hib_config_gitconfig_container_path` in `lib/`, `run_dir` in the bootstrap — with
+  nothing asserting they agree, and the failure mode is **silent** (no seed, no error).
+- The `HIB_RUN_DIR` seam is genuinely necessary and correctly inert in production.
 
 **Carried into §4's brief:**
 
-- `hib_config_gitconfig_path` reads `~/.gitconfig` only. A host using
-  `$XDG_CONFIG_HOME/git/config` would be reported *"absent on this host"* — false about that
-  host, though not a launch failure. Design decision 1 names `~/.gitconfig` deliberately, so this
-  is a **documented limit**, and §4 should word it as one rather than leave it looking like an
-  oversight.
-- "Wholesale" is a standing commitment to copy whatever is there next time — including, on some
-  future host, an `[include]`, a credential helper or an `excludesfile`. The live host config has
-  none of those. §4's README wording should say this is content handed *into* a box, not a
-  weakening of the boundary around the host.
+- **Use the corrected propagation wording, not the retracted one.** Host edits reach a box at the
+  next `hackinabox <box>` invocation; because that regenerates before starting, a second
+  invocation against an already-running container refreshes a live session with no restart.
+  **Not "live", and not "read from the host at every git invocation"** — that claim was wrong and
+  is retracted in `## 2.`. `design.md`, `proposal.md` and task 4.3 all correctly say "next start".
+- `git config --global --list` and `git config --global <key>` **do not follow includes**, so they
+  do not show host values (plain `git config` does); and `git config --global --unset` of a host
+  value fails, because it lives in the read-only include. Both are consequences of the amended
+  design and belong in the README as documented behaviour.
+- `hib_config_gitconfig_path` reads `~/.gitconfig` only. A host using `$XDG_CONFIG_HOME/git/config`
+  is reported *"absent on this host"* — false about that host, not a launch failure. Design
+  decision 1 names `~/.gitconfig` deliberately: document it as a limit.
+- The box's effective git config still differs from the host's in one more way: the **macOS system**
+  git config (which supplies `credential.helper = osxkeychain` on this host) is **not** copied, and
+  must not be. Worth a sentence so the difference is documented rather than discovered.
+- "Wholesale" is a standing commitment to copy whatever is there next time — an `[include]`, a
+  credential helper, an `excludesfile` on some future host. Say that this is content handed *into*
+  a box, not a weakening of the boundary around the host.
