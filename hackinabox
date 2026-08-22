@@ -79,6 +79,12 @@ EOF
 # hib_box_home_container, hib_box_ssh_socket_host/container) — none calls
 # docker or hib_config_generate, so this stays read-only and works on a
 # box that has never been started (its config directory need not exist).
+#
+# The git-identity opening (session-git-access spec) reports the same way:
+# hib_config_gitconfig_path/hib_config_gitconfig_container_path are pure
+# accessors, and presence/absence is a plain `[[ -f "$HOME/.gitconfig" ]]`
+# filesystem check — no docker, no hib_config_generate, so it too works on
+# a box that has never been started.
 print_shape() {
   local box=$1
   hib_shape_resolve "$box"
@@ -128,6 +134,18 @@ print_shape() {
     printf '  %s (inside the config directory above) -> %s\n' "$known_hosts_host" "$known_hosts_container"
     printf '    a copy of the host'"'"'s ~/.ssh/known_hosts, regenerated every start; public host keys only, no private key material\n'
     printf '    consumed via GIT_SSH_COMMAND, set to use this file for git over ssh\n'
+  fi
+  printf '\n'
+  local gitconfig_host gitconfig_container
+  gitconfig_host=$(hib_config_gitconfig_path "$box") || die "could not resolve gitconfig's path for box '$box'"
+  gitconfig_container=$(hib_config_gitconfig_container_path) || die "could not resolve the container gitconfig path"
+  printf 'Git identity:\n'
+  printf '  %s (inside the config directory above) -> %s\n' "$gitconfig_host" "$gitconfig_container"
+  printf '    a wholesale copy of the host'"'"'s ~/.gitconfig, regenerated every start\n'
+  if [[ -f "$HOME/.gitconfig" ]]; then
+    printf '    present on this host\n'
+  else
+    printf '    absent on this host -- no file is written, and a box commits with no identity until one is set\n'
   fi
   printf '\n'
   printf 'Home volume, container HOME (read-write, every box, not declared):\n'

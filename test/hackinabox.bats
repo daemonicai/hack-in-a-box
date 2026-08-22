@@ -342,6 +342,48 @@ ssh_agent=yes
   [[ "$output" != *"GIT_SSH_COMMAND"* ]]
 }
 
+# --- git-identity opening (block 1.1-1.3, session-git-access spec) ---------
+# Unlike known_hosts, the Git identity block is unconditional (no
+# ssh_agent gating) and states presence/absence on THIS host.
+
+@test "hackinabox shape prints the Git identity opening, present, when the host has a ~/.gitconfig" {
+  # Failing case: no "Git identity:" section at all, or it fails to state
+  # presence -- identity is independent of ssh_agent, so this must appear
+  # with no ssh_agent declared at all.
+  printf '[user]\n\tname = Rendle\n' >"$scratch_home/.gitconfig"
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Git identity:"* ]]
+  [[ "$output" == *"$scratch_home/.hackinabox/run/mybox/gitconfig"* ]]
+  [[ "$output" == *"/run/hackinabox/gitconfig"* ]]
+  [[ "$output" == *"present on this host"* ]]
+}
+
+@test "hackinabox shape prints the Git identity opening, absent, when the host has no ~/.gitconfig" {
+  # Failing case: the section is silently omitted for a host with no
+  # ~/.gitconfig, rather than declaring the opening as absent.
+  [ ! -e "$scratch_home/.gitconfig" ]
+  write_shape "mybox" 'project="$HOME/proj"'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Git identity:"* ]]
+  [[ "$output" == *"absent on this host"* ]]
+}
+
+@test "hackinabox shape's Git identity opening does not depend on ssh_agent" {
+  # Failing case: the block is nested inside the ssh_agent=yes branch (the
+  # known_hosts analogy) and disappears for a box that never declares it.
+  printf '[user]\n\tname = Rendle\n' >"$scratch_home/.gitconfig"
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=no
+'
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Git identity:"* ]]
+}
+
 @test "hackinabox shape prints the \$HOME volume, read-write, for every box" {
   # Failing case: no volume line at all, or the volume printed without
   # the read-write label -- lib/box.sh mounts it plain, not :ro.
@@ -375,6 +417,19 @@ readonly_mounts=( "$HOME/.gitconfig" )
   run env HOME="$scratch_home" "$entry" shape mybox
   [ "$status" -eq 0 ]
   [[ "$output" == *"/run/hackinabox"* ]]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
+}
+
+@test "hackinabox shape's Git identity opening works on a box that has never been started, with no config directory on disk" {
+  # Failing case: shape fails, or creates the config directory (or the
+  # gitconfig file inside it) as a side effect -- print_shape must stay
+  # read-only for the git-identity opening too, no hib_config_generate.
+  printf '[user]\n\tname = Rendle\n' >"$scratch_home/.gitconfig"
+  write_shape "mybox" 'project="$HOME/proj"'
+  [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Git identity:"* ]]
   [ ! -e "$scratch_home/.hackinabox/run/mybox" ]
 }
 

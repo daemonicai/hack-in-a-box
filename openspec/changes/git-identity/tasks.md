@@ -1,12 +1,12 @@
 ## 1. The launcher publishes the host's git configuration
 
-- [ ] 1.1 Copy the host's `~/.gitconfig` into the generated config directory as `gitconfig`, in
+- [x] 1.1 Copy the host's `~/.gitconfig` into the generated config directory as `gitconfig`, in
       `hib_config_generate`, alongside `settings.json`, `mcp.json` and `known_hosts` — same atomic
       write, same read-only directory mount, regenerated on every start so host edits arrive at the
       next start. **A host with no `~/.gitconfig` writes no file and is not an error.**
-- [ ] 1.2 Surface the git-identity opening in `hackinabox shape`, and state whether it is present or
+- [x] 1.2 Surface the git-identity opening in `hackinabox shape`, and state whether it is present or
       absent on this host — `shape` is the enumeration of what reaches a box, and this is new
-- [ ] 1.3 Cover both in `test/config.bats` and `test/shape.bats`: present, absent, and that the
+- [x] 1.3 Cover both in `test/config.bats` and `test/shape.bats`: present, absent, and that the
       generated copy matches the host's content. **Force each assertion to fail before trusting it** —
       per near-miss 11, proving one guard fires says nothing about the guard beside it
 
