@@ -25,6 +25,18 @@ server the shape didn't declare — measured directly. `--strict-mcp-config` is 
 authenticated account's own claude.ai connectors the same way; that half is a design intent, not yet
 an observed outcome — it needs an interactive session and has not been checked.
 
+**What a box receives is wider than the shape file, and `hackinabox shape` is honest about that in its
+own printed output.** A shape declares mounts, host MCP servers, and `ssh_agent`, but two things reach
+every box by a route the shape never declares: the **generated config directory** (`settings.json` and
+`mcp.json`, mounted read-only) is handed to every box regardless of what it declares, and a box with
+`ssh_agent=yes` also receives a **copy of the host's entire `~/.ssh/known_hosts`** — see the "does not
+protect" bullet below for what that copy contains. Run `hackinabox shape <box>` to see the box's full,
+resolved set of openings, undeclared ones included, rather than treating the shape file itself as the
+complete list. `shape` labels a third line "not declared" too — the `$HOME` volume — but that one
+carries nothing in from the host: it's a Docker named volume holding the box's own state, not host
+content reaching the box, and it's already covered under "A box's `$HOME` volume holds its Claude Code
+credentials" below.
+
 **Does not protect: anything handed into the box.** The boundary is the container wall, not a sandbox
 inside it, and inside that wall a box's own `$HOME` is freely writable — that's what lets a session
 install a tool in one run and have it resolve in the next. Concretely:
@@ -37,9 +49,17 @@ install a tool in one run and have it resolve in the next. Concretely:
   that box*, not merely whatever privileges the invoking user had — a further amplifier of "anything
   handed into the box."
 - **A box that declares `ssh_agent=yes` gets use of every key the host's SSH agent holds**, for as
-  long as the box runs — not a key scoped to the one project it was started for. No private key
-  material is copied into the box (the agent's *socket* is forwarded, not the keys), but anything
-  able to run a command in the box can ask that agent to sign with any identity it holds.
+  long as the box runs — not a key scoped to the one project it was started for. Only the agent's
+  *socket* is mounted, never `~/.ssh` itself, so as far as the mount list goes no private key material
+  is copied into the box; that has not yet been swept with a key actually loaded in the host agent, so
+  treat it as well-founded rather than measured. Regardless, anything able to run a command in the box
+  can ask that agent to sign with any identity it holds.
+- **A box declaring `ssh_agent=yes` also receives a copy of the host's entire `~/.ssh/known_hosts`**
+  (see "Host prerequisites" below for the mechanism and why it exists) — measured at 9 entries, 5
+  distinct hosts, unhashed: plaintext hostnames of machines this Mac has connected to, readable by
+  anything running in any `ssh_agent=yes` box, including one started for an unrelated project. These
+  are public host keys, not private key material, so the point above still holds — but they are an
+  opening the shape file never declares, which is exactly what this section exists to surface.
 - **A declared host MCP server bounds what Claude Code *loads*, not what the box can *reach* over the
   network.** `--strict-mcp-config` stops an undeclared server from being added to the session's tool
   list. It does not stop the box reaching other host ports: `host.docker.internal` resolves to the
@@ -59,8 +79,10 @@ to the already-running container in seconds.
 ```
 hackinabox <box> [claude-args...]   start (or attach to) the box and launch Claude Code in it
 hackinabox shell <box>              open a plain interactive shell in the box, alongside a session
-hackinabox shape <box>              print the box's resolved shape: mounts, host MCP servers, SSH
-                                     agent forwarding, and anything declared but missing on the host
+hackinabox shape <box>              print the box's resolved shape: declared mounts, host MCP
+                                     servers and SSH agent forwarding, anything declared but missing
+                                     on the host, and the undeclared openings every box (or every
+                                     ssh_agent=yes box) gets regardless of what it declares
 hackinabox stop <box>               stop the box's container (state is kept)
 hackinabox rebuild <box>            reset the container from its image, keeping the $HOME volume
 hackinabox reset <box>              destroy the box's $HOME volume — credentials and history with it
@@ -85,7 +107,10 @@ but only a human rebuild (`hackinabox rebuild`) applies a change to it.
 
 `hackinabox rebuild` resets `/` to the image and keeps the `$HOME` volume, so a session's own installed
 tools and shell customisations under `$HOME` survive; `hackinabox reset` is the only command that
-removes that volume, and asks for an explicit `yes` before it does.
+removes that volume, and asks for an explicit `yes` before it does. This is about what a *session*
+installs into `$HOME` at runtime, ad hoc — it is not licence to install a *project's* toolchains there
+in the `Dockerfile`; see "Adding project toolchains" below for why those two are different and why the
+rule for the latter is the opposite.
 
 ## Host prerequisites
 
@@ -98,10 +123,14 @@ removes that volume, and asks for an explicit `yes` before it does.
   not found`.
 - **An SSH agent loaded with the key you intend to use, if the box declares `ssh_agent=yes`.**
   A *running* agent is not enough — `AddKeysToAgent`/`UseKeychain` are not set by default on macOS, so
-  an agent can be reachable and hold no identities. `hackinabox` checks this before creating anything:
-  it runs `ssh-add -l` against the host's own agent and, for an empty or unreachable agent, dies with a
-  message naming the problem and the fix ("run `ssh-add`" / "is one running?") — no container, volume,
-  or config directory gets created on that path.
+  an agent can be reachable and hold no identities. Starting a session checks this before creating
+  anything: it runs `ssh-add -l` against the host's own agent and, for an empty or unreachable agent,
+  dies with a message naming the problem and the fix ("run `ssh-add`" / "is one running?") — no
+  container, volume, or config directory gets created on that path. **`hackinabox rebuild` is the one
+  exception** — it deliberately skips this check, because whether the host agent holds an identity is
+  a launchability question, not one that bears on recreating a container from a shape that's already
+  in use; a `rebuild` on an `ssh_agent=yes` box with an empty agent still regenerates the config
+  directory and creates the container, with no agent diagnostic.
 - **`~/.ssh/known_hosts`, if the box declares `ssh_agent=yes`.** A box with `ssh_agent=yes` receives a
   copy of the host's whole `~/.ssh/known_hosts`, regenerated on every start, so the box's first
   connection to a host you've already verified from this Mac just works. **If the host has no

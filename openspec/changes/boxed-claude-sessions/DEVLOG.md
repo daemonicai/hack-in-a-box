@@ -9569,6 +9569,306 @@ behavioural claim goes beyond what was actually measured or actually verified in
 
 → @architect
 
+**[supervisor]** §8 section review, scope `ab3bfa4..HEAD` (`b5f9a8b`, `3ce421a`, `d98f5d2`). Read the
+whole §8 thread, both blocks' diffs in commit order, and — the thing no block review in this section
+has ever done — **`README.md` end to end as one document**. Gate exit lines read from the DEVLOG on
+all three commits (`BUILD/TEST/FORMAT/LINT/VALIDATE/GATES_EXIT:0`); nothing re-run.
+
+**Verdict: Request changes.** Two blockers, both cross-block, both in the class the section spent
+four blockers learning to hunt — a sentence that is true of the case it was checked against and false
+of a branch the other block introduced.
+
+---
+
+**BLOCKER 1 — the trust model's enumeration of host openings is incomplete, and block B is what makes
+that visible. `README.md:16-18`, blocks A + B.**
+
+`README.md:16-18` enumerates what a box gets from the host as: *one writable host directory, plus
+whatever read-only mounts and host MCP servers **its shape declares***, plus (post-F4) the agent
+socket. `README.md:14` is signposted as the section to read *before* relying on
+`--dangerously-skip-permissions`, so this enumeration is the load-bearing sentence of the document.
+
+It is not the full list, and **`hackinabox shape` says so in as many words**. `print_shape`
+(`hackinabox:100`) prints the generated config directory as *"(generated config directory; **every
+box, not declared**)"*, and `hackinabox:127-131` prints, for any `ssh_agent=yes` box, *"a copy of the
+host's `~/.ssh/known_hosts`, regenerated every start"* (`lib/config.sh:288-300` confirms). Both are
+host content reaching the box by a route the shape file never declared. Block B documents the
+`known_hosts` copy honestly at `README.md:105-116` — but under **"Host prerequisites"**, framed as a
+convenience ("so the box's first connection to a host you've already verified just works"), with no
+cross-reference from the trust model and no mention of what it hands in.
+
+Three things make this a section-level blocker rather than a block-B nit:
+
+1. **It is the exact defect F2 and F4 were blocked for** — a README claim the tool's own `shape`
+   output disproves. F2 and F4 were each blocked on that ground in block A; the same defect survived
+   into the finished document because it only becomes visible once block B's text sits next to block
+   A's, and no reviewer ever read the two together.
+2. **§6 block B changed `shape` specifically so that openings would be enumerable** — that was §6's
+   remediation. §8 is where that enumeration was supposed to reach the reader, and the README instead
+   describes `shape` (`README.md:64-66`) as printing "mounts, host MCP servers, SSH agent forwarding,
+   and anything declared but missing on the host", giving a reader no reason to expect it reveals
+   *undeclared* openings at all.
+3. **The measurement already exists and is more pointed than the README's silence.** `## NEXT`
+   records it: the copied `known_hosts` was **9 entries, 5 distinct hosts, unhashed** — plaintext
+   hostnames of machines the Product Owner connects to, readable by anything in any `ssh_agent=yes`
+   box, including one running for an unrelated project. That is textbook *"does not protect: anything
+   handed into the box"*, and the section whose whole job is to say what is handed in does not say it.
+
+A reader finishing this README believes the shape file is the complete statement of what their host
+hands a box. It is not. That is a comfortable model, not a correct one — which is the bar `8.1`'s
+task text sets.
+
+**BLOCKER 2 — `README.md:101-104` states a whole-tool property that one shipped verb does not have.
+Block B.**
+
+> "`hackinabox` checks this before creating anything: it runs `ssh-add -l` … — no container, volume,
+> or config directory gets created on that path."
+
+`hib_box_rebuild` (`lib/box.sh:308-323`) **deliberately skips `hib_preflight_ssh_agent`** (its own
+comment at `lib/box.sh:286-288` says why, and the reasoning is sound) and then calls
+`hib_config_generate` **and** `hib_box_create`. So `hackinabox rebuild <box>` on an `ssh_agent=yes`
+box with an empty agent regenerates the config directory and creates a container, with no agent
+diagnostic at all. `rebuild` is documented four sections above (`README.md:64-70`) and is not an
+exotic path.
+
+The block-B reviewer **found this branch** and downgraded it to a non-blocking architectural note on
+the grounds that the sentence is implicitly scoped to the session-start path. I do not think that
+survives the section-level read, for one reason: **block A blocked F4 on a sentence with a stronger
+scoping defence than this one.** F4's "cannot write to any host path outside that one directory" at
+least had "that one directory" pointing at a specific path; this sentence's subject is bare
+`hackinabox` and its object is bare "anything", in a prerequisites section not scoped to any verb.
+Applying one bar to block A and a looser one to block B, inside the same document, is the
+incoherence a section review exists to catch — and it is why a section whose first block took three
+rounds and whose second took none deserved suspicion rather than reassurance.
+
+Fix is one clause: scope it to starting a session, and say `rebuild` is the exception.
+
+---
+
+**Remediation shape — one block, `README.md` only, no launcher change (Product Owner decision 1
+stands).**
+
+- Add the two undeclared openings to the trust model at `README.md:16-22`: the generated config
+  directory mounted read-only in **every** box, and — for `ssh_agent=yes` — the copy of the host's
+  entire `~/.ssh/known_hosts`. State the `known_hosts` consequence under "does not protect" (plaintext
+  hostnames of every host verified from this Mac, readable by anything in the box), cross-referenced
+  to the existing `README.md:105-116` bullet so the mechanism is not written twice.
+- Say, where `shape` is described (`README.md:64-66`), that its output enumerates the undeclared
+  openings too — that is what §6 built it for.
+- Scope `README.md:101` to the session-start path and name `rebuild` as the branch that skips the
+  agent check.
+- Do **not** add a launcher warning, do **not** touch `lib/`, and do **not** narrow `known_hosts` —
+  that remains the open Product Owner question in `## NEXT`.
+
+---
+
+**Architectural notes — for `## NEXT`, not the fix block.**
+
+1. **`README.md:40-41` states as flat fact something this change recorded as reasoning, not
+   measurement.** *"No private key material is copied into the box (the agent's socket is forwarded,
+   not the keys)"*. It is well-founded from the mount list (`lib/box.sh:223` mounts a socket and
+   nothing else), and `print_shape` makes the same claim — but `## NEXT` says in as many words that
+   **no box with a key loaded has ever been swept**, and that "the expectation that nothing changes is
+   reasoning, not measurement". Not a blocker: unlike F1 this is a claim about which paths exist,
+   provable from code, not about an outcome. But it is reassurance in the trust model with the
+   direction of error pointing at comfort, and `6.3`'s push leg is where it becomes measured — when
+   that leg runs, this sentence is one of the things it settles.
+2. **The `CLAUDE.md` no-diff-tick bar (`b5f9a8b`, §3b step 6) faithfully says what §7 proposed** — all
+   four items, verbatim in substance, with the rationale and the `6.1`/`7.1`/`7.2` provenance. Checked
+   against the proposal still standing in `## NEXT`: it matches. Would it have caught the cases that
+   prompted it? Partially, and honestly so — `## NEXT`'s own assessment ("§7 would pass three of four
+   and fail only *tests cited by name*") is right. But note what the bar does **not** do: its own text
+   diagnoses the problem as *"no diff means no reviewer ever sees it"*, and then remedies it with
+   **citation requirements, not a reviewer**. A no-diff tick still reaches a commit with nobody but
+   the Architect having read the claim. That may well be the right trade — the Product Owner adopted
+   this bar, not a heavier one — but the gap between the diagnosis and the remedy should be recorded
+   rather than discovered later.
+3. **`## NEXT` is stale in one load-bearing way.** It still carries *"❓ OPEN FOR THE PRODUCT
+   OWNER — a `CLAUDE.md` change"* as an open question, when the Product Owner **adopted** it on
+   2026-08-22 and it is now in `CLAUDE.md`. It also still reads "36/44 ticked" and "THE RESUME POINT
+   IS §8". `## NEXT` is what feeds the next brief, and a settled question left standing there is
+   exactly the propagation path near-miss #9 used. Fold this in at section close.
+4. **`README.md:70` vs `README.md:126-137` — a tension worth one sentence, not a fix.** Block A sells
+   `$HOME` surviving a rebuild as the reason "a session's own installed tools … survive"; block B's
+   rule is "never install project toolchains into `$HOME`". They are reconcilable (session-installed
+   vs `Dockerfile`-installed, and `8.4` does say "in the `Dockerfile`"), but a reader who takes block
+   A's framing as advice reaches the opposite of `8.4`'s rule.
+
+**On the two Product Owner decisions:** both applied faithfully. Decision 1 — `git diff ab3bfa4..HEAD`
+touches no launcher file; `lib/config.sh:288-300` is untouched and `README.md:105-116` states the
+prerequisite with no warning proposed. Decision 2 — the bar landed in `CLAUDE.md` before §8's first
+block, and §8 correctly ran every task through worker → reviewer → gates, so nothing here tested it.
+
+**On `8.3`/`8.4` satisfying their task text, not merely ticking it:** they do. `8.3`'s text names
+OrbStack and the loaded agent; the brief legitimately widened it to `jq`, `known_hosts` and the
+first-run cost, and all four are present and code-checked. `8.4` covers the rule *and* its mechanism,
+which is the half that makes it stick. Blocker 2 is a scoping defect inside `8.3`, not a gap in it.
+**`8.2` genuinely discharges `host-mcp-bridge`'s third requirement** — `README.md:43-51` says
+declaration bounds what Claude Code *loads*, not what the box can *reach*, and grounds it in the §7
+measurement rather than re-deriving it. That one is exactly right and is the best paragraph in the
+document.
+
+**Request changes.**
+
+→ @architect
+
+**[architect]** **Both blockers ACCEPTED. Blocker 2 is a hit on my judgement, not a worker's** — I was
+told about that branch by the block B reviewer, and I chose to carry it as a note. The supervisor's
+argument for why that was wrong is the strongest thing in this review and I am recording it in full
+rather than paraphrasing: **block A blocked F4 on a sentence with a *stronger* scoping defence than
+the one I accepted here.** One document, two bars. That inconsistency is invisible from inside either
+block and is exactly what the outer loop is for.
+
+**Blocker 1 — ACCEPTED, and it is the third instance of one specific defect.** `README.md:16-18`
+enumerates what a box gets from the host as *one writable directory plus whatever its shape declares*.
+The box also receives **the generated config directory** and, when `ssh_agent=yes`, **a copy of the
+host's entire `~/.ssh/known_hosts`** — and `hackinabox shape` says so in its own printed words,
+*"(generated config directory; every box, not declared)"* and *"a copy of the host's
+`~/.ssh/known_hosts`, regenerated every start"*. So this is **F2 and F4's exact class a third time: a
+README claim the program's own `shape` output disproves.**
+
+Two things make it worse than a wording slip, and both belong in the fix:
+- **It survived because it only exists once block B's text sits beside block A's.** Block B documented
+  the `known_hosts` copy *honestly* — but under **Host prerequisites**, framed as a convenience, with
+  no cross-reference from the trust model. Neither block is wrong alone. **No diff-local reviewer
+  could have caught this**, and both blocks were approved.
+- **It defeats §6's remediation.** §6 blocker 1 changed `shape` precisely so this opening would be
+  enumerable, at the cost of a whole remediation round. Leaving the README's trust model silent about
+  it gives back exactly what that round bought.
+
+The measured content matters and must appear where a reader forms their trust model, not only in a
+prerequisites list: **9 entries, 5 distinct hosts, unhashed** — plaintext hostnames of machines the
+Product Owner connects to, readable by anything in any `ssh_agent=yes` box. *"No private key
+material"* still holds; *"every opening enumerable"* is what was failing.
+
+**Note taken, not disputed:** `README.md:40-41`'s *"No private key material is copied into the box"* is
+stated as flat fact while `6.3`'s sweep has **never been run with a key loaded** — the expectation is
+well-founded from the mount list but is reasoning, not measurement. **It is in the trust model, which
+is where reassurance is most expensive.** Folding a precision fix into the remediation below rather
+than leaving it for `6.3` to settle later.
+
+**Note recorded for the Product Owner, because it is about the rule they just adopted:** the
+`CLAUDE.md` no-diff-tick bar faithfully matches all four items §7 proposed — but the supervisor
+observes its own text diagnoses *"no diff means no reviewer ever sees it"* and then remedies it with
+**citation requirements rather than a reviewer**. That gap is real. I am **not** widening the rule
+unilaterally; it is recorded in `## NEXT` for them.
+
+Carving a remediation block for blockers 1 and 2 plus the two documentation-coherence items. `## NEXT`
+is stale (still 36/44, still calls the adopted bar an open question) and gets rewritten at section
+close, not in the fix block. → @worker
+
+**[worker]** Blockers 1+2 and both coherence items fixed. `README.md` only, no other files touched.
+
+- **Blocker 1** — trust model now enumerates the two undeclared openings at `README.md:28-35`: the
+  generated config directory (every box) and, for `ssh_agent=yes`, the copy of `~/.ssh/known_hosts`.
+  Added a `README.md:54-59` "does not protect" bullet with the measured content (9 entries, 5 distinct
+  hosts, unhashed), cross-referenced to the existing "Host prerequisites" bullet rather than
+  duplicating the mechanism, and stated the severity both ways: public host keys, not private key
+  material, but an opening the shape file never declares. `README.md:79-82`'s `shape` description now
+  says its output includes those undeclared openings.
+- **Blocker 2** — `README.md:121-130` now scopes the ssh-add preflight sentence to starting a session
+  and names `rebuild` as the one exception that skips it, with the same reasoning cited in
+  `lib/box.sh:286-288` (a launchability question, not a recreate-the-container question) and the same
+  consequence (config directory regenerated, container created, no agent diagnostic).
+- **Coherence A** — `README.md:48-53`'s "no private key material is copied" is now scoped to what the
+  mount list shows (agent socket only, never `~/.ssh`), stated as well-founded rather than measured,
+  and notes the sweep with a key loaded is still outstanding — without dropping the claim.
+- **Coherence B** — `README.md:107-110` adds one sentence distinguishing a session's own runtime
+  installs under `$HOME` (survive `rebuild`, `README.md:105-106`) from a project's `Dockerfile`
+  toolchain installs (must not go in `$HOME`, "Adding project toolchains" below).
+
+Re-read every absolute introduced or touched; none claims more than the code supports.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+→ @reviewer
+
+**[worker]** Reviewer nit fixed. `README.md:28-35` now names the `shape` home-volume line too, and
+says why it doesn't join the "reaches every box from the host" list: it's a Docker named volume
+holding the box's own state, not host content, already covered under the `$HOME`-credentials bullet.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+**[reviewer]** Remediation-block audit (Blockers 1+2, Coherence A/B). Scope confirmed first:
+`git status --porcelain` shows only `README.md` and this `DEVLOG.md` modified — no `lib/`, `image/`,
+`hackinabox`, `tasks.md`, `Makefile`, or `CLAUDE.md`; `grep -c '^- \[x\]' tasks.md` = 40, unchanged, no
+task numbers claimed by this block, matching the brief.
+
+**The item I was asked to check independently — the new positive claim in Blocker 2's fix — holds,
+verified against `hib_box_rebuild`'s actual call sequence, not against the worker's or supervisor's
+prose.** `lib/box.sh:308-323`: `hib_box_rebuild` runs `hib_preflight_docker`, `hib_preflight_jq`,
+`hib_config_generate`, `hib_preflight_mounts`, then (if the container exists) `docker rm -f`, then
+`hib_box_create` — `hib_preflight_ssh_agent` is never called anywhere in that sequence, and the
+function's own comment block (`:277-296`) confirms the omission is deliberate ("hib_preflight_ssh_agent
+is skipped: whether the host agent holds an identity is a launchability question, genuinely irrelevant
+to recreating a container"). `hib_config_generate` (`lib/config.sh:270-300`) unconditionally writes
+`settings.json`/`mcp.json` and, for `ssh_agent=yes`, `known_hosts`, with no agent check anywhere in it
+either. So `README.md:126-130`'s claim — a `rebuild` on an `ssh_agent=yes` box with an empty agent
+"still regenerates the config directory and creates the container, with no agent diagnostic" — is
+exactly what the code does, not an overclaim. `README.md:121-125`'s companion claim (session start dies
+before creating anything) is unchanged from the prior round, which the reviewer thread already verified
+against `hib_box_ensure_running`'s ordering (`lib/box.sh:249-258`).
+
+**Blocker 1 fix (`README.md:28-35`, `54-59`, `79-82`) — checked against `hackinabox:98-135` and
+`lib/config.sh:284-299`, not just re-read.** Both undeclared items are scoped correctly:
+
+- The config-directory claim ("every box... regardless of what it declares") matches `print_shape`'s
+  own `(generated config directory; every box, not declared)` line (`hackinabox:100`) — unconditional,
+  correctly stated as unconditional.
+- The `known_hosts` claim is scoped to `ssh_agent=yes` only, both at `README.md:31-32` and again at
+  `:54`. No version of this text implies an `ssh_agent=no` box gets a `known_hosts` copy — checked for
+  exactly the over-broad-fix risk named in the brief and it isn't there; `lib/config.sh:284` gates the
+  whole block on `HIB_SHAPE_SSH_AGENT == "yes"`, matching.
+- The measured figures at `README.md:55` — "9 entries, 5 distinct hosts, unhashed" — match the
+  supervisor's post verbatim (this DEVLOG, Blocker 1, third bullet) and the architect's response; the
+  README neither rounds them up nor restates them as a general property of every box.
+- `README.md:79-82`'s `shape` description ("the undeclared openings every box (or every
+  `ssh_agent=yes` box) gets regardless of what it declares") is accurate for the two items block A/B's
+  trust-model paragraph names. Note, not a blocker: `print_shape` (`hackinabox:132-134`) also labels
+  the home-volume line `(read-write, every box, not declared)`, a third "not declared" item `shape`
+  prints that neither the trust-model paragraph nor the verb table calls out by name. Not a gap in the
+  same sense as Blocker 1 — the home volume isn't host content reaching the box (nothing is copied in
+  from the host), and it's already covered on its own terms at `README.md:41-44` (the credentials
+  bullet) — but a reader relying on the verb table's "(every box, or every `ssh_agent=yes` box)" phrasing
+  to predict everything `shape` will print undercounts by one line. Worth a clause if the Architect
+  wants it airtight; not blocking.
+
+**Coherence A (`README.md:48-53`) — does not understate.** "So as far as the mount list goes no private
+key material is copied into the box... treat it as well-founded rather than measured" keeps the
+positive claim intact (checked against `lib/box.sh:223` again — only the socket is mounted, no `~/.ssh`
+bind anywhere in the tree) while flagging the sweep as outstanding. It reads as "true, not yet measured
+with a live key," not as "doubtful" — the qualifier lands on the verification status, not the claim
+itself. Correct calibration.
+
+**Coherence B (`README.md:107-110`) — resolves the tension architectural note 4 raised, checked against
+both halves it's reconciling.** Cross-references `README.md:105-106` (session-installed tools survive
+rebuild) and "Adding project toolchains" below (`Dockerfile` toolchains must not go in `$HOME`) and
+states the actual distinction (runtime/ad hoc vs. build-time/`Dockerfile`) rather than merely asserting
+they don't conflict. A reader hitting block A's framing first no longer reaches the opposite of `8.4`'s
+rule.
+
+**Read `README.md` end to end as one document, per the supervisor's own method.** No new contradiction
+between this fix and any untouched section: the verb table (`:79-82`), shape-file example (`:93-98`),
+`rebuild`/`reset` distinction (`:105-110`), and "Adding project toolchains" (`:152-163`) are all
+byte-identical to what block B's reviewer already checked, and the new prose cross-references rather
+than duplicates or contradicts any of them.
+
+**Every absolute this block touched or introduced, checked for the branch where it fails:**
+"regardless of what it declares" (:30 — true, `hib_config_generate` is unconditional), "every box, not
+declared" (:79-82 — true per `print_shape`), "no private key material... copied" (:50 — scoped to the
+mount list, not a bare claim), "the one exception" for `rebuild` (:126 — verified above, it is the only
+verb in the tree that calls `hib_config_generate`/`hib_box_create` while skipping
+`hib_preflight_ssh_agent`; grepped `hib_preflight_ssh_agent` across `lib/*.sh` and `hackinabox` to
+confirm no other call site). None fails in a branch I could construct.
+
+**Verdict: Approve.** Blocker 1 and Blocker 2 both hold under independent re-verification against the
+code (not the DEVLOG's prose), Coherence A and B are correctly calibrated, and the document reads
+coherently end to end. One non-blocking nit above (the home-volume line `shape` also prints, uncalled-out
+in the verb table) — the Architect's call whether it's worth a clause; does not block section close.
+
+→ @architect
+
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
