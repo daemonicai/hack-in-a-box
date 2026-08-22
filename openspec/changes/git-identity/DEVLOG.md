@@ -1893,70 +1893,351 @@ $ ls -a $HOME | grep -E "v31|pre-damage|negctl"  →  (none)
 A box left reading `SessionOverride` would have committed under that name for the next person to
 use it. Restoring one thing is not restoring everything, and the check is per-surface.
 
+**[supervisor]** **Section 3 review — `Request changes`.** Scope `git diff 4f05527..HEAD`: five
+commits, no source changes (`DEVLOG.md` +510, `tasks.md` +44). So the evidence *is* the artefact,
+and I read every transcript against what its command could show.
+
+**What holds.** I checked the load-bearing chain against the code rather than the prose, and it
+stands. `hib_box_rebuild` really does call `hib_config_generate` (`lib/box.sh:312`) before
+`hib_preflight_mounts` (`lib/box.sh:313`) and only reaches `docker rm -f` after
+(`lib/box.sh:318-322`); `hib_preflight_mounts` dies on a non-empty `HIB_SHAPE_MISSING`
+(`lib/preflight.sh:73-74`); and `hib_config_generate`'s gitconfig branch `rm -f`s the stale copy
+when the host file is gone (`lib/config.sh:366-375`). So 3.3's `readonly_mounts` finding is
+correct in every link: the config dir was regenerated, the rebuild then died, **no container was
+recreated**, and reading A was taken on a still-running container. That self-correction is the
+best thing in this section. 3.1's attribution (container id + hostname + the `main (root-commit)`
+detail) and 3.2's `7194c95ae91a → 89ba6d9c1e4d` discriminator are both real — a rebuild that
+merely restarted would not have changed the id, and quoting it is what proves it did not.
+The gate exit lines are on `499064f`, and the implementing shas `725332f` / `b56eb1d` and
+`image/bootstrap.sh:385-403` all resolve.
+
+**Blockers.**
+
+1. **Reading B is exposed to the exact race this section discovered, and nothing in it excludes
+   that.** Three paragraphs above reading B you establish that `hackinabox rebuild` returns
+   **122–159 ms** before the seed exists, and that the pre-bootstrap state *"is silent and looks
+   exactly like a real defect"*. Reading B's entire finding is `ls -la $HOME/.gitconfig` → **No
+   such file or directory** — byte-for-byte the false negative you just documented. The adopted
+   mitigation (*"every §3 reading from here polls for the marker"*) is **inapplicable here by
+   construction**: in the no-host-config case there is no marker to poll for, so the rule silently
+   does not run on the one reading that most needs it. Nothing in reading B pins that the
+   bootstrap had finished. This matters because reading B is the **only** real-box evidence for
+   spec scenario 4.
+   The discriminator is already in your own timestamp evidence: the bootstrap writes `.bashrc`,
+   then `~/.claude/CLAUDE.md`, then `.gitconfig`, in that top-level order. Observing CLAUDE.md
+   **present** while `.gitconfig` is **absent** proves the bootstrap ran *past* the gitconfig step
+   and chose to write nothing. Re-take reading B with that check, on a fresh throwaway box.
+2. **Reading A annotates a bootstrap behaviour on a reading where no bootstrap ran.** The line
+   `$ cat $HOME/.gitconfig  # bootstrap did NOT delete the session's file` claims §2.3's
+   touch-nothing property. But you established four paragraphs later that the rebuild died at
+   preflight and **no container was recreated** — so no entrypoint fired and no bootstrap
+   executed. The file survived because nothing ran, which is not the same observation. The real
+   stranded case a Product Owner hits — deleting `~/.gitconfig`, then a box **restart** with the
+   source absent — was never observed on a real box in this section. Either drop the annotation
+   and say the reading covers the mount-propagation half only, or take the restart half (it needs
+   the `readonly_mounts` line removed from `spike50.sh` first, which you already recommend).
+3. **`## NEXT` is stale, and two items §3's own body says it carries are not in it.** NEXT is
+   rewritten rather than appended and is what feeds §4's brief, so this is not cosmetic. It still
+   reads *"§3 is open and blocked on the Product Owner … 7/13 tasks ticked"* and still lists
+   `make image` / `rebuild spike50` / `hib-spike50` as blocking — all three done. Missing:
+   (a) the **async-bootstrap false negative**, which the body explicitly flags for §4 (*"`## NEXT`
+   carries it forward"*) and which is directly in scope for tasks `4.1`/`4.2` — it is a new
+   *shape*, a harness reading before production finished, producing a false **negative** where
+   entry 13 produces a false positive; (b) the **`readonly_mounts` consequence** for `spike50.sh`,
+   likewise marked *"Carried to `## NEXT`"* in the body and absent from it. A correction that
+   lands in the body but not in NEXT gets cited again — that is this project's recorded failure
+   mode, not a hypothetical.
+4. **A cited pinning test name does not exist.** `tasks.md`'s no-diff tick record cites
+   `"the gitconfig source path defaults to /run/hackinabox/gitconfig"`. The actual test is
+   `"the git-identity source path defaults to /run/hackinabox/gitconfig when HIB_RUN_DIR is
+   unset"` (`test/image/bootstrap.bats:577`). The Product Owner's rule cites tests **by name
+   precisely because line numbers rot on archive**; a paraphrased name is a dangling pointer for
+   the identical reason. Also missing from that list are the two tests that actually pin 3.3 —
+   `"no host gitconfig source is a clean no-op: nothing is created"` and `"an absent source leaves
+   an existing session .gitconfig exactly as it is"` (`test/image/bootstrap.bats:584,592`) —
+   which, given blockers 1 and 2, are the tests carrying 3.3's load.
+5. **3.3's stated negative control is not a control.** `tasks.md` says reading B and the seeded
+   `spike50` *"differ only in whether the host file existed"*. They differ in box, shape (no
+   `readonly_mounts` at all), volume, project directory and container. The single-variable control
+   would be the same throwaway box created twice, once with the host file away and once with it
+   present. As written the claim overstates its own tightness, and per the no-diff rule an
+   overstated control leaves the tick resting on less than it says.
+
+**Findings that do not block but must be corrected in the same pass.**
+
+- **The timestamp evidence is presented as more than it is.** *"The timestamps say so precisely"* —
+  but the failing `docker exec`'s **own** time is never recorded, so *"I read before it got there"*
+  is inferred, not shown. What actually refutes the defect is the polled re-run, which is
+  conclusive; the timestamps only show the bootstrap wrote after `StartedAt`. Say that. Minor
+  arithmetic too: `.281 → .284 → .288` are gaps of **3 ms and 4 ms**, spanning 7 ms — not *"three
+  writes 3–7 ms apart"*.
+- **n=3 on 122–159 ms.** The operational rule you adopted (poll, don't sleep) does not depend on
+  the number, which is why this is not a blocker. But the number is now quotable, and near-miss 9
+  is about exactly a quotable timing figure. Mark it explicitly as a *range observed over 3 runs,
+  not a bound* — so nobody later turns it into `sleep 0.2`.
+- **3.2's discriminating reading has its instrument elided.** `marker=3  core.pager=5
+  user.name-override=7` and `user.name = [SessionOverride]` appear with no command above them.
+  That is the same defect §3's own NEXT flags in §2's probe (*"n=1 with its write command
+  elided"*), and it is near-miss 12's shape. It is rescued only because the state-3 re-run quotes
+  a full `cat`. Show the grep.
+- **Condensed transcripts are not marked as condensed.** Reading A's `cat $HOME/.gitconfig` output
+  is flattened onto one line with `;` separators — a git config file cannot contain that line — and
+  both `ls -1` outputs are joined with `/`. Neither changes what is proved, but presenting a
+  reformatting as command output is precisely near-miss 12. Label them.
+- **§3 breaks its own citation rule.** NEXT adopted *"cite `docs/architecture-notes.md:172-176`
+  whenever the propagation property is claimed"*. Reading A claims it (*"observed the removal
+  through the mount, with no restart"*) and does not cite it. Worth noting the corroboration is
+  weak in a second way: the 0/8 figure measured regenerate-then-**read**, whereas reading A
+  observed an `rm` propagating. n=1, different operation.
+- **One restoration surface unmentioned.** `hackinabox rebuild gitnone` created the host-side
+  generated config directory `$HOME/.hackinabox/run/gitnone/` (`lib/config.sh:130-133`). The
+  restoration block covers the container, volume, shape file and project dir but not that
+  directory — which also accumulates `.tmp.*` files that `hib_config_copy`/`hib_config_write`
+  deliberately never sweep (`lib/config.sh:249-256`). Your own closing line is the standard:
+  *restoring one thing is not restoring everything, and the check is per-surface.*
+- **A citation range that covers half of what it claims.** `tasks.md` cites *"`hib_config_generate`'s
+  gitconfig branch and `hib_config_copy` at `lib/config.sh:262-284`"`. That range is
+  `hib_config_copy` only; the generate branch is at `lib/config.sh:366-375`.
+- **`init.defaultBranch = main` rests on an unquoted premise.** The inference needs
+  `/home/hib/.v31` to have been created with a plain `git init`, and that command is not in the
+  transcript. Decorative here, but it is offered as evidence for spec scenario 2, so quote the
+  init or drop the inference — scenario 2 is carried by the automated tests anyway.
+
+**Spec scenarios — what each actually rests on**, since only automated tests re-run:
+
+| Scenario | Rests on | Status |
+|---|---|---|
+| Committing without being told who you are | §3 hand measurement only (3.1) — no test can reach a real container; well controlled by §0's 128 + positive control | **Satisfied** |
+| The identity is the host's own | Automated (`test/config.bats:391-419`, `bootstrap.bats` include/changed-host tests); §3 corroborates | **Satisfied** |
+| A session can extend its own git configuration | Automated for "lands below the marker and survives regeneration"; the **rebuild-survival** half is 3.2's hand measurement only | **Satisfied** |
+| A host with no git configuration is not a failure | Automated for the logic (`config.bats:411`, `bootstrap.bats:584,592`); the real-box half is reading B — **blocker 1** | **Not established on a real box** |
+| The git identity is a declared opening | Automated (`test/hackinabox.bats:349,363,374,423`); reading B quotes the absent branch | **Satisfied** |
+
+The behaviour is very likely correct — the logic is test-covered on all five. What is not
+established is scenario 4's real-box reading, and that is the one thing §3 exists to supply.
+
+**Suggested remediation shape** — one pass, no worker code:
+
+1. Re-take reading B on a fresh throwaway box with a bootstrap-completion discriminator
+   (`~/.claude/CLAUDE.md` present while `$HOME/.gitconfig` absent). Architect/Product Owner, needs
+   Docker. Show the restoration of the new throwaway's surfaces **including
+   `$HOME/.hackinabox/run/<box>/`**.
+2. Correct reading A's `# bootstrap did NOT delete…` annotation to what the reading shows; either
+   take the restart half or state plainly that it was not taken.
+3. Rewrite `## NEXT`: current status, drop the spent blockers and the spent "carried into §3",
+   add the async-bootstrap near-miss and the `readonly_mounts` item to §4's brief.
+4. Fix `tasks.md`'s tick record: the test name, the two missing 3.3 tests, the
+   `lib/config.sh:262-284` range, and 3.3's control wording.
+5. Add the instrument to 3.2's grep, label the condensed transcripts, soften the timestamp claim
+   and mark 122–159 ms as an n=3 range rather than a bound, and add the
+   `architecture-notes.md:172-176` citation to reading A.
+
+**Architectural note for `## NEXT`, not for the fix block.** `proposal.md` opens by calling
+`spike50`'s `readonly_mounts=(/Users/rendle/.gitconfig)` **inert**. §3 shows it is inert for
+delivery and emphatically not for preflight — it bricks `rebuild` whenever the host file is
+absent. That word will be archived and cited. A one-line qualification belongs in `4.3`'s scope,
+alongside the more general point that a declared mount on a file the Product Owner may delete
+makes a box unlaunchable with no obvious connection to what they deleted.
+
+**[architect]** **Remediation of the §3 supervisor findings. All five blockers were fair; blocker 1
+was the best finding in this change.**
+
+**Blocker 1 was right, and the trap it names is one I had already documented and then walked into.**
+§3 established that a post-`rebuild` read can observe a pre-bootstrap box and that the result
+"looks exactly like a real defect". Reading B's entire finding was `$HOME/.gitconfig` →
+*No such file or directory* — that identical false negative. My stated mitigation, "poll for the
+marker", **cannot run in the no-host-config case, because there is no marker to poll for.** Nothing
+in reading B pinned that the bootstrap had finished. It was the only real-box evidence for spec
+scenario 4.
+
+**Blocker 2 was right for a subtler reason.** Reading A annotated `# bootstrap did NOT delete the
+session's file` — §2.3's property — on a reading where the preflight failure meant **no container
+was recreated and therefore no bootstrap ran at all**. The file survived because nothing ran. The
+stranded-**across-a-restart** case, the one that actually exercises §2.3, had never been observed.
+
+Both readings re-taken. And the first attempt at the fix was itself hollow, which is recorded here
+because it is the third instance of this shape in this change and the pattern is now the point.
+
+**The hollow guard.** My "wait for the bootstrap" discriminator compared file mtimes against the
+container's `StartedAt`, parsed with `date -j -f` — **as local time, against Docker's UTC**. The
+threshold landed an hour in the past, so the condition was true on the first evaluation every time:
+`polls=0` on all three runs, with `StartedAt=1787426932` against `mtime=1787430532` — a difference
+of **exactly 3600**. A guard that cannot fail is not a guard, and this one was written *specifically*
+to close a blocker about a measurement that could not fail. Caught by reading the numbers rather
+than the `[boot complete]` label the guard printed:
+
+```
+$ raw StartedAt = 2026-08-22T20:19:48.65628736Z
+$ date -j -f ... (local, my bug) = 1787426388
+$ date -u -j -f ... (UTC, correct) = 1787429988
+$ difference                      = 3600 seconds
+```
+
+**Replaced with two timezone-free discriminators, each forced before use:**
+
+- *For a fresh box* — the box's `.bashrc` mtime against **the image's own** (`docker run --rm
+  --entrypoint stat hackinabox-base:latest -c %Y /home/hib/.bashrc` → `1787429425`). A new volume
+  seeds from the image, so an un-bootstrapped box carries exactly the image's mtime and **fails**
+  the test. Forced: the image's own filesystem does not pass. That is what makes a pass mean
+  something.
+- *Across a recreate* — the `.bashrc` mtime at **nanosecond** precision, before against after. No
+  clock parsing, no timezone, no second-granularity ambiguity.
+
+**Blocker 2, re-taken — stranded across a real recreate**, box `gitseed`, container recreated
+(`c82d7897584d` → `3d98b032d030`):
+
+```
+$ .bashrc mtime BEFORE : 2026-08-22 20:30:19.523276616 +0000
+$ ./hackinabox rebuild gitseed        # rebuild_rc=0, container genuinely recreated
+$ .bashrc mtime AFTER  : 2026-08-22 20:30:22.178275920 +0000   <- changed: THIS start's bootstrap ran
+$ ls /run/hackinabox/  → mcp.json settings.json                 # launcher removed the stale copy
+$ cat $HOME/.gitconfig
+[include]
+	path = /run/hackinabox/gitconfig
+# ---- your own git config goes below this line; bootstrap will not touch it ----
+[alias]
+	mine = log --oneline
+$ git config init.defaultBranch → []                # host values gone
+$ git config alias.mine         → [log --oneline]   # session tail intact
+```
+
+Now §2.3's "seed nothing, **touch nothing**" is actually tested: a bootstrap demonstrably ran, with
+no source present, and left an existing `$HOME/.gitconfig` exactly as it was — including a session's
+own content below the marker.
+
+**Blocker 1, re-taken — fresh box with bootstrap completion proven**, box `gitfresh`:
+
+```
+$ ./hackinabox rebuild gitfresh
+$ [boot complete] .bashrc=1787430590 > image=1787429425   <- this start's bootstrap ran
+$ ls /run/hackinabox/  → mcp.json settings.json           # no gitconfig written
+$ ls -la $HOME/.gitconfig → No such file or directory     # and none seeded
+$ git config user.name → []
+```
+
+The absence is now *proved* rather than *possibly premature*. Spec scenario 4 has real-box evidence.
+
+**Blocker 5 — the 3.3 control was not a control.** I wrote that the fresh box and the seeded box
+"differ only in whether the host file existed". They differed in box, shape, volume, project dir and
+container. The re-take fixes it properly: `gitseed` was seeded with the host file present, then the
+host file was renamed away and **the same box** recreated — same shape, same volume, same project
+dir. Only the host file differed. Corrected in `tasks.md`'s tick record too.
+
+**Blocker 4 — a cited test name did not exist.** I cited `"the gitconfig source path defaults to
+/run/hackinabox/gitconfig"`; the actual name is `"the git-identity source path defaults to
+/run/hackinabox/gitconfig when HIB_RUN_DIR is unset"`. Names are cited *because* line numbers rot,
+so a paraphrased name is the same dangling pointer with extra confidence. Fixed, and the two names
+that actually pin 3.3 — `"no host gitconfig source is a clean no-op: nothing is created"` and
+`"an absent source leaves an existing session .gitconfig exactly as it is"` — added, along with the
+two `test/config.bats` names. All verified present by `grep '^@test'` before citing this time.
+
+**Non-blocking corrections from the same review, applied:** the timestamp gaps are **3 ms and 4 ms**,
+not "3–7 ms apart"; the failing read's own timestamp was never recorded, so what refutes the
+apparent defect is the polled re-run, not the timestamps — the timestamps only establish that the
+bootstrap ran at all; and **122/125/159 ms is a range over n=3, not a bound**.
+
+**Restoration — including the surface I missed.** The supervisor noted `$HOME/.hackinabox/run/`
+went unmentioned. It was also uncleaned: three orphaned config directories survived my teardown.
+
+```
+$ ls -1 ~/.hackinabox/run/    →  gitfresh  gitnone  gitseed  spike50
+$ for d in ...; do ls $d; done →  each held mcp.json, settings.json
+$ rm -rf ~/.hackinabox/run/{gitnone,gitseed,gitfresh}
+$ ls -1 ~/.hackinabox/run/    →  spike50
+$ ls -1 ~/.hackinabox/run/spike50/ → gitconfig known_hosts mcp.json settings.json
+```
+
+Host config back at `1241e065be6ddeafafd0c6befcb4d3d6848474b3`, 338 bytes, mtime `7 Jul 09:11`; zero
+`.hib33bak*` files left; zero `gitseed|gitfresh|gitnone` containers or volumes; both throwaway shapes
+and project dirs gone. **"I restored it" was true of the surfaces I thought of, and the check is
+per-surface** — which is what `## 0.` said and what I then failed to apply to a directory I created
+four commands later.
+
+`spike50` is healthy: `user.name` → `Rendle` resolving `file:/run/hackinabox/gitconfig`. Its file
+carries a bare `[user]` section below the marker — residue of the `git config --global --unset
+user.name` I gave the Product Owner to undo their own verification. Harmless, resolves correctly,
+and deliberately left alone: below-the-marker content is exactly what this design promises not to
+touch, and that promise should not have an exception for tidiness.
+
 ## NEXT
 
-**Sections 1 and 2 are closed** — supervisor `Approve` on each, round 2 in both cases. §3 is open
-and blocked on the Product Owner (see the post above). 7/13 tasks ticked.
+**§1, §2 and §3 are closed or awaiting §3's round-2 verdict.** 10/13 ticked; only §4 (4.1–4.3,
+documentation) remains. §4 has **not** been briefed — the Product Owner asked to stop before it.
 
-**Blocking the Product Owner, in order:**
+**§4's brief must carry all of the following. This list is the reason `## NEXT` exists.**
 
-1. **`make image`** — rebuilds `hackinabox-base:latest` with §2's bootstrap. Nothing in §3 can run
-   before this.
-2. **`hackinabox rebuild spike50`** — recreates the container from the new image so the entrypoint
-   runs the new bootstrap. Preserves the `$HOME` volume by design (`lib/box.sh:277-307`), which is
-   what makes 3.2's survival check meaningful rather than vacuous.
-3. **`hib-spike50`** — the stale container from the previous naming scheme is still running, and
-   has now been flagged by the supervisor twice. A §3 reading taken against it would show no
-   `/run/hackinabox/gitconfig` and read as *"the fix failed"*. Removing it removes the trap;
-   it holds 7 days of box state, so it is the Product Owner's call and not mine.
+**4.1 / 4.2 — `docs/near-misses.md`:**
 
-**Rules adopted mid-change, to apply from §3 on:**
+- **Entry 13, as the change specifies it**: `6.3`'s verification supplied the missing identity via
+  `-c`, so it could not fail while the requirement was violated. Found by writing this change's
+  proposal, reading the merged requirement against the box's actual behaviour. Cost: a requirement
+  shipped unsatisfied into `openspec/specs/`.
+- **A second, distinct near-miss this change produced: the asynchronous-bootstrap false negative.**
+  `hackinabox rebuild` returns when the container has *started*, not when the entrypoint's bootstrap
+  has *finished* — measured at **122/125/159 ms over three runs**, a range and not a bound. A read
+  inside that window shows an un-bootstrapped box, and **it looks exactly like the feature being
+  broken**. It is entry 13's shape inverted: entry 13 is a harness supplying what production lacks
+  (false *positive*); this is a harness reading before production has finished (false *negative*).
+  It cost one falsely-reported defect during §3.
+- **And its own sequel, which is the part that generalises**: the first guard written to close that
+  race was hollow — it compared mtimes against a `StartedAt` parsed as local time against Docker's
+  UTC, so the threshold sat an hour in the past and the wait never waited (`polls=0`, difference
+  exactly 3600). **A guard written specifically to fix an unfalsifiable measurement was itself
+  unfalsifiable.** Caught by reading the numbers instead of the guard's own success label. The
+  replacement discriminators were forced before use — the image's filesystem must *fail* the
+  fresh-box test — which is the only reason they can be trusted.
+- **Decide whether these are one entry or two, and update the mechanism count either way.**
+  CLAUDE.md treats `docs/near-misses.md` as the count of record and says the CLAUDE.md line rots the
+  moment it disagrees — so whichever is chosen, the count in CLAUDE.md needs revisiting. That is the
+  Architect's call to raise with the Product Owner, not a worker's to make.
+- Add `13` to the instance list of any existing shape it also belongs to.
 
-- **Every quoted command names its container.** §1's blocker 1 cost a review round on exactly
-  this, and the amendment's own transcripts in `## 2.` still do not comply — noted by the
-  supervisor, and true.
-- **Cite `docs/architecture-notes.md:172-176` (0/8 over eight trials for the directory mount, vs
-  4/8 single-file) whenever the propagation property is claimed.** The `## 2.` probe is n=1 with
-  its write command elided; it corroborates that measurement and does not establish the property
-  alone.
+**4.3 — `README.md`:**
 
-**Parked for the Product Owner — decisions, not tasks:**
-
-- **The two write primitives.** `hib_config_copy` duplicates ~33 lines of `hib_config_write`.
-  Byte-exactness only matters for a config with zero or ≥2 trailing newlines — git writes exactly
-  one, so the margin covers a hand-edited file only. Recommendation: keep, now that the
-  stale-`.tmp.*` prohibition is recorded in both places.
-- **`print_shape` block ordering is unpinned** — every shape test matches on `*substring*`, so
-  nothing reddens if the `Git identity:` block moves.
-
-**Carried into §3's brief:**
-
-- 3.3's method as written — rename the host `~/.gitconfig`, then start a box — measures a box
-  whose include is **stranded** (seeded head pointing at a source that has since gone), not the
-  spec's *"a box is created on a host with no git configuration"*. **Both readings are worth
-  taking**, and they are different: the second needs a box with no prior seed.
-- The container path `/run/hackinabox/gitconfig` is now spelled **independently on both sides of
-  the mount** — `hib_config_gitconfig_container_path` in `lib/`, `run_dir` in the bootstrap — with
-  nothing asserting they agree, and the failure mode is **silent** (no seed, no error).
-- The `HIB_RUN_DIR` seam is genuinely necessary and correctly inert in production.
-
-**Carried into §4's brief:**
-
-- **Use the corrected propagation wording, not the retracted one.** Host edits reach a box at the
-  next `hackinabox <box>` invocation; because that regenerates before starting, a second
+- Copied **wholesale**, delivered as an **`[include]`**, writable, host edits arrive at the **next
+  `hackinabox <box>` invocation** — and because that regenerates before starting, a second
   invocation against an already-running container refreshes a live session with no restart.
-  **Not "live", and not "read from the host at every git invocation"** — that claim was wrong and
-  is retracted in `## 2.`. `design.md`, `proposal.md` and task 4.3 all correctly say "next start".
+  **Not "live", and not "read from the host at every git invocation"** — that claim was wrong and is
+  retracted in `## 2.`. Cite `docs/architecture-notes.md:172-176` (0/8 over eight trials for the
+  directory mount, vs 4/8 single-file) for the propagation property; §2's probe is n=1 and
+  corroborates it rather than establishing it.
+- An LFS repo needs `git-lfs` from the **project's** Dockerfile, per the toolchain rule.
 - `git config --global --list` and `git config --global <key>` **do not follow includes**, so they
-  do not show host values (plain `git config` does); and `git config --global --unset` of a host
-  value fails, because it lives in the read-only include. Both are consequences of the amended
-  design and belong in the README as documented behaviour.
-- `hib_config_gitconfig_path` reads `~/.gitconfig` only. A host using `$XDG_CONFIG_HOME/git/config`
+  do not show host values — plain `git config` does. This is the single most likely thing to be
+  mistaken for a bug; it misled me during §2 and cost a near-rejection of the correct design.
+- `git config --global --unset` of a **host** value fails, because it lives in the read-only
+  include. Setting it to something else works.
+- A host config referencing host-only tooling (a macOS credential helper, a signing key) will not
+  work in a box.
+- `hib_config_gitconfig_path` reads `~/.gitconfig` only; a host using `$XDG_CONFIG_HOME/git/config`
   is reported *"absent on this host"* — false about that host, not a launch failure. Design
   decision 1 names `~/.gitconfig` deliberately: document it as a limit.
-- The box's effective git config still differs from the host's in one more way: the **macOS system**
-  git config (which supplies `credential.helper = osxkeychain` on this host) is **not** copied, and
-  must not be. Worth a sentence so the difference is documented rather than discovered.
+- The **macOS system** git config (`credential.helper = osxkeychain` on this host) is **not** copied
+  and must not be, so a box's effective config still differs from the host's.
 - "Wholesale" is a standing commitment to copy whatever is there next time — an `[include]`, a
-  credential helper, an `excludesfile` on some future host. Say that this is content handed *into*
-  a box, not a weakening of the boundary around the host.
+  credential helper, an `excludesfile` on some future host. Frame it as content handed *into* a box,
+  not a weakening of the boundary around the host.
+
+**Product Owner actions, outstanding:**
+
+- **Drop `readonly_mounts=(/Users/rendle/.gitconfig)` from `~/.hackinabox/boxes/spike50.sh`.** Not
+  tidying: while it is there, `hackinabox rebuild spike50` **fails** (`declared path(s) not found on
+  host`) whenever `~/.gitconfig` is absent, and the box cannot be recreated. Identity now arrives
+  through the generated config directory, so the declaration buys nothing. `proposal.md` calls the
+  line inert — true for delivery, false for preflight.
+- **Decide the two-write-primitives question.** `hib_config_copy` duplicates ~33 lines of
+  `hib_config_write`; byte-exactness only matters for a config with zero or ≥2 trailing newlines,
+  which git never writes and only a hand edit produces. Recommendation: keep it, now that the
+  stale-`.tmp.*` prohibition is recorded in both places.
+
+**Standing rules adopted mid-change:**
+
+- **Every quoted command names its container.** §1's blocker 1 cost a review round on this.
+- **Quote the instrument, not only the reading.** §3 flagged §2 for this and then did it twice
+  itself (`marker=3 core.pager=5` with the producing command elided).
+- **Force every guard before trusting it, including guards written to fix other guards.** Three
+  instances in this change: §1's hollow byte-exactness fixture, §2's `$(date)` idempotency break,
+  §3's timezone-inverted boot guard.
+
+**Known-unpinned, not blocking:** `print_shape`'s block ordering — every shape test matches on
+`*substring*`, so nothing reddens if the `Git identity:` block moves.

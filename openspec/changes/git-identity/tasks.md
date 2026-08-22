@@ -58,9 +58,13 @@ carries its own evidence.
   `"a session's override of a host-set key lands below the marker and survives regeneration"`;
   `"a changed host config reaches an already-bootstrapped box through the include"`;
   `"a pre-existing .gitconfig with no marker (state 3) has its entire content preserved as the tail"`;
-  `"the gitconfig source path defaults to /run/hackinabox/gitconfig"` — all in
-  `test/image/bootstrap.bats`; plus the `hib_config_generate` gitconfig tests in `test/config.bats`
-  and the `Git identity` shape tests in `test/hackinabox.bats`.
+  `"the git-identity source path defaults to /run/hackinabox/gitconfig when HIB_RUN_DIR is unset"`;
+  `"no host gitconfig source is a clean no-op: nothing is created"`;
+  `"an absent source leaves an existing session .gitconfig exactly as it is"` — all in
+  `test/image/bootstrap.bats`; `"generate: an absent host ~/.gitconfig writes NO file (not an empty
+  one)"` and `"generate: gitconfig content matches the host's ~/.gitconfig byte-for-byte"` in
+  `test/config.bats`; and the `Git identity` shape tests in `test/hackinabox.bats`. The last two
+  bootstrap names above are what actually pin 3.3.
 - **Gate exit lines on this ticking commit:** recorded in the commit body.
 - **Negative controls, one per hand-measured claim** — the measurement replaces the reviewer here,
   so an uncontrolled one leaves the tick resting on nothing:
@@ -71,16 +75,32 @@ carries its own evidence.
   - *3.2* — "survived a rebuild" is vacuous if the bootstrap never ran, so the control is the
     state-3 damage test: the head was destroyed and demonstrably regenerated, with the tail
     preserved. That control initially read as a failure and was itself wrong (see below).
-  - *3.3* — reading B (fresh box: nothing seeded) is controlled against the ordinary seeded box
-    in the same session (`gitconfig` present in the config dir, identity resolving); the two
-    differ only in whether the host file existed.
-- **A measurement error found and corrected**, recorded because a tick resting on measurements
-  must disclose the ones that went wrong: 3.2's control appeared to show state 3 failing on a real
-  box. It was the read racing the entrypoint's bootstrap, which completes **122–159 ms** (three
-  runs) after `hackinabox rebuild` returns. All subsequent readings poll for the marker.
+  - *3.3* — controlled **within one box**, not across two. `gitseed` was created while the host
+    config existed (seeded, `user.name` resolving to `Rendle`), then the host file was renamed away
+    and the *same* box recreated: same shape, same volume, same project dir. Only the host file
+    differed. An earlier version of this record claimed the fresh box and the seeded box "differ
+    only in whether the host file existed" — false, they differed in box, shape, volume, project
+    dir and container, and it was not a control at all. Corrected after the section 3 supervisor
+    review.
+- **Measurement errors found and corrected** — plural, and recorded because a tick resting on
+  measurements must disclose the ones that went wrong:
+  1. 3.2's control appeared to show state 3 failing on a real box. It was the read racing the
+     entrypoint's bootstrap, which on three runs completed **122 ms, 125 ms and 159 ms** after
+     `hackinabox rebuild` returned. Treat that as an observed **range over n=3, not a bound**.
+  2. The first fix for (1) was itself hollow. A "wait for bootstrap" guard parsed Docker's UTC
+     `StartedAt` as local time, putting the threshold an hour in the past so the wait never waited
+     — `polls=0` on every run, a difference of exactly 3600. Caught by reading the numbers rather
+     than the guard's own "boot complete" label. Replaced with a timezone-free discriminator
+     (the box's `.bashrc` mtime against the **image's** own, and a nanosecond before/after
+     comparison across a recreate), and **forced**: the image's filesystem fails the guard, so it
+     discriminates.
 - **Scope caveat on 3.3**, since the task text under-describes what it measures: reading A
   (stranded) and reading B (fresh box) are different states, and only A is what the task's method
-  produces. Both were taken; the spec's scenario is B.
+  produces. Both were taken; the spec's scenario is B. Both were **re-taken** after the section 3
+  supervisor review, because the first pass proved neither: reading B's finding is "the file is
+  absent", which is indistinguishable from reading the box before its bootstrap finished, and
+  reading A was taken on a container that a failed preflight had prevented from being recreated,
+  so no bootstrap ran to test §2.3's "touch nothing" against.
 
 ## 4. Record and document
 
