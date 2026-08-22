@@ -9988,10 +9988,19 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-22):** §1–**§8 CLOSED**, each with a supervisor `Approve`. §6, §7 **and §8** each
-passed on **round two** of two, after one remediation block apiece. **40/44 ticked.** Branch
+**State (2026-08-22):** §1–**§8 CLOSED**, each with a supervisor review. §6, §7 **and §8** each passed
+on **round two** of two, after one remediation block apiece. **40/44 ticked.** Branch
 `change/boxed-claude-sessions`, working tree clean, all six gates green
 (`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`).
+**50 commits ahead of local `main`; no upstream, never pushed** — see the branch-state warning below
+before reporting any count.
+
+**⚠️ §5's supervisor review RAN (two rounds) but its round-2 post carries NO explicit `Approve`
+token** — its verdict is prose: *"§5 satisfies `session-launcher` and `box-state` as far as anything
+short of a real box can establish"*, followed by `→ @architect`. Every other section has the literal
+word. **Do not re-run the §5 review, and do not record it as missing** — it happened, it is positive,
+and a remediation block (`990f7b4`) landed between the two rounds. Noted because a mechanical grep for
+`Approve` finds §5 empty, which reads exactly like a section that was never reviewed.
 
 **§8's lesson, because it is the most concentrated instance in this change.** A section with **no
 executable code** produced **five nearly-true claims** — F1–F4 in block A plus the section-level
