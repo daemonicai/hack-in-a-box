@@ -66,6 +66,17 @@ install a tool in one run and have it resolve in the next. Concretely:
   host for any process inside the box, declared or not, and a service bound to `127.0.0.1` on the
   host answers a box exactly the same as it answers anything else on the host — loopback binding is
   not a boundary here.
+- **Concretely: an unauthenticated host MCP gateway is available to *every* box, not just the one
+  that declared it.** Wrapping a stdio server for a box — say `chrome-devtools-mcp` behind
+  `supergateway` on `127.0.0.1:8931` — publishes that capability to all of them. The undeclared box
+  doesn't have the tools in its list, and doesn't need them: it has a shell, `curl`, and passwordless
+  root. What sits behind that particular gateway is wider than anything a shape declares —
+  `evaluate_script` runs arbitrary JavaScript in the host's real, logged-in Chrome, `upload_file`
+  reads host paths, and `navigate_page` reaches anything on host loopback or the LAN from the host's
+  network position. Running one gateway per box does not fix this: it stops boxes sharing a browser,
+  but every gateway stays reachable from every box, because none of them authenticates and (see
+  above) `host_mcp` could not declare a token if they did. This is a host-side thing to manage —
+  `hackinabox` has no position from which to constrain what a process inside a container connects to.
 
 Nothing here defends against a deliberate container escape, filters egress, or scopes credentials
 per-project. Those are accepted trade-offs, not oversights — see `openspec/changes/` for the
@@ -108,7 +119,25 @@ ssh_agent="yes"
 ```
 
 That file is never mounted into the box and is not writable from inside one, so a session cannot
-widen its own shape. A box's **contents** — the toolchains available inside it — come from a
+widen its own shape.
+
+**A `host_mcp` entry must be a Streamable HTTP MCP server, and it cannot carry an `Authorization`
+header.** The launcher generates exactly `{"type": "http", "url": "<url>"}` per entry, so a host
+server that speaks the older SSE transport cannot be declared, and neither can one that
+authenticates. Two consequences worth knowing before you go looking for the bug elsewhere:
+
+- The failure mode for a transport mismatch is quiet — the server loads and then contributes no
+  tools, rather than erroring. If a declared server's tools don't appear, check the transport first.
+- Many useful MCP servers are stdio-only and need a host-side HTTP wrapper (`supergateway` and
+  friends). That works, but read `docs/stdio-mcp-servers-over-http.md` before doing it: the wrapper
+  is unauthenticated, and the bullet on host MCP servers under "Does not protect" applies to it in
+  full.
+
+The entry is split on its *first* `=`, so a URL may contain further ones — a server that accepts a
+query-parameter token (`name=http://host…/mcp?token=…`) can therefore be declared today, and
+`hackinabox shape` will print that URL verbatim.
+
+A box's **contents** — the toolchains available inside it — come from a
 `Dockerfile` in the project itself, built `FROM hackinabox-base`; a session can edit that file freely,
 but only a human rebuild (`hackinabox rebuild`) applies a change to it.
 
