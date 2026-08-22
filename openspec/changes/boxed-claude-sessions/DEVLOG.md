@@ -8733,6 +8733,110 @@ to the push leg.
 Scaffolding removed: throwaway shape file, generated config directory, no container or volume ever
 created. `spike50` untouched throughout. → @architect
 
+## 7. Host MCP bridge
+
+**[architect]** Base: `1ce940b` — a session reaches exactly the HTTP MCP servers its box declares on
+the host, and nothing else: no discovery, no `.mcp.json` planted in the project, no connectors from
+the authenticating account.
+
+**[architect]** Pre-brief survey, before any block is carved. **§7 looks like it may be almost
+entirely VERIFICATION, with little or no code to write** — the same shape as `6.1`, and worth
+establishing before a worker is briefed to build what already exists.
+
+- **`7.1` appears IMPLEMENTED.** `hib_config_mcp_json` (`lib/config.sh:250-265`) already turns each
+  `HIB_SHAPE_MCP_NAME`/`URL` pair into `{"type": "http", "url": …}` under `mcpServers`, built with
+  `jq` rather than hand-rolled escaping. Tested both directions and in bulk: `test/config.bats:212`
+  (no `host_mcp` → empty `mcpServers`), `:221` (one entry → one), `:234` (every entry present, none
+  dropped).
+- **`7.1`'s "addressed via `host.docker.internal`" is NOT the launcher's job**, and the task text
+  reads as though it might be. **ADR-0003 fixes the declaration format as
+  `host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )`** — the shape carries the *full* URL,
+  and `lib/config.sh:88-89` says explicitly that the module neither constructs nor validates
+  `host.docker.internal`. So there is no translation step to build, and adding one would be new
+  scope against an approved ADR. **Do not read `7.1` as "make the launcher rewrite localhost".**
+- **`7.2` appears IMPLEMENTED and already pinned as unconditional.** `lib/session.sh:151` carries
+  `--mcp-config … --strict-mcp-config` in the launch line, and `test/session.bats:174` is precisely
+  the never-conditional test: it asserts the flag is present **even when `host_mcp` servers ARE
+  declared**, which is the case a conditional implementation would get wrong.
+- **`5.0` already measured the runtime behaviour**, so `7.2` was verification before this section
+  opened: `{"mcpServers": {}}` is accepted, and `--strict-mcp-config` suppressed a server a session
+  had registered in its own `$HOME` via `claude mcp add --scope user` — the host-side fixture logged
+  **nothing at all**, so it was never contacted.
+- **"Declared servers are enumerable" is already satisfied** by `hackinabox:110`'s `Host MCP servers:`
+  section, which §6's block B left in place.
+
+**One scope boundary, so the §7 supervisor does not fault the section for it:** `host-mcp-bridge`'s
+third requirement — *"The extent of the host MCP boundary is stated honestly"* — is **documentation**,
+and its task is **`8.2`**, not anything in §7. §7 cannot discharge it. `## NEXT` already records that
+`image/bootstrap.sh:312` currently conflates network reach with MCP exposure in the in-box
+`CLAUDE.md`, and that fixing it there does not discharge `8.2`.
+
+**A fixture exists and is the right tool for the runtime legs:** `docs/spike/mcp-fixture.py`, a
+minimal streamable-HTTP MCP server, which `docs/spike/README.md` records as having proved H-1 end to
+end from inside a box and as the fixture for the original `--strict-mcp-config` tests. Reuse it;
+do not write a second one.
+
+Measuring now to confirm the survey rather than brief from it. → @architect
+
+**[architect]** **The survey is CONFIRMED: §7 has NO CODE TO WRITE.** Everything `7.1` and `7.2`
+require is implemented and pinned; what was missing was evidence, exactly as with `6.1`. Measured
+2026-08-22 against real containers and the real `docs/spike/mcp-fixture.py`. **No worker was briefed,
+because there is nothing to build** — briefing one would have produced either a no-op or new scope
+against ADR-0003.
+
+**H-1, re-measured end to end.** `host.docker.internal` resolves inside a box to `0.250.250.254`,
+matching `docs/architecture-notes.md:226`. The fixture binds **`127.0.0.1:18777`**, so this is also a
+live re-test of ADR-0004's finding that **binding a host service to loopback is not a boundary**:
+from a box, `tools/list` over `host.docker.internal:18777` returned `hib_ping`. It still is not a
+boundary.
+
+**That same reading is the evidence for `8.2`, and it is worth recording now while it is fresh:** the
+fixture was reached from a **bare container with no shape, no `mcp.json`, and no declaration of any
+kind**. So *"declared host MCP servers bound what Claude Code loads, not what the box can reach over
+the network"* (`host-mcp-bridge`'s third requirement) is now **measured, not asserted**. `8.2` should
+cite this rather than re-deriving it.
+
+**`7.1` — generation, verified.** A box declaring
+`host_mcp=( "hibfixture=http://host.docker.internal:18777/mcp" )` produced exactly:
+`{"mcpServers":{"hibfixture":{"type":"http","url":"http://host.docker.internal:18777/mcp"}}}`, and
+`hackinabox shape` enumerated it (`hibfixture = http://…`), satisfying *"Declared servers are
+enumerable"*. Restoring the shape regenerated `{"mcpServers": {}}` and `(none declared)` — **both
+directions observed on the real filesystem**, not only in the stub suite.
+
+**`7.3` LEGS (a) AND (b) ARE DONE — and they did NOT need a TTY, so they were not the Product Owner's.**
+`claude -p` runs non-interactively inside a box, so the session path is reachable through `docker
+exec` **without** `-it`. Only leg (c) needs an interactive session.
+
+- **LEG (a) — "a declared server's tool is callable": PASS.** Launched with the launch line's exact
+  flags (`--dangerously-skip-permissions --settings … --mcp-config … --strict-mcp-config`), asked to
+  call `hib_ping`, and got back **`pong-from-host`**. That string is the discriminator: it is the
+  fixture's own literal, **not something a model could plausibly invent**, so this is a real call
+  through the bridge and not a confident-sounding answer. Note the mount doing the work here — the
+  regenerated `mcp.json` reached the **already-running** container through the existing directory
+  mount, with **no rebuild**, which is precisely why ADR's "regenerate on every start" design holds.
+- **LEG (b) — "a `.mcp.json` planted in the project is ignored": PASS, with the planting itself
+  controlled.** Wrote `{"mcpServers":{"plantedserver":…}}` into the writable project directory and
+  confirmed **from inside the box** that the file exists and is readable (`-rw-r--r-- 1 hib hib 100
+  .mcp.json`) — without that check, "not loaded" would be indistinguishable from "never written".
+  Asked the session to name every MCP server available to it. Answer: **`hibfixture`** alone.
+  `plantedserver` never appeared. The distinct *name* is what makes this discriminating; pointing the
+  planted entry at the same fixture URL would otherwise have been invisible.
+
+**LEG (c) — "the account's connectors do not appear" — OUTSTANDING, and genuinely the Product
+Owner's.** It needs an **interactive** session and `/mcp`, and it depends on the authenticating
+account actually having connectors — neither of which is reachable from here. **Do not conflate it
+with `5.0`'s finding**: `5.0` measured `--strict-mcp-config` suppressing a server registered *in the
+box's own `$HOME`* via `claude mcp add --scope user`. That is C-5 and a different population from the
+*account's* connectors. The spec asks for both, and only one is measured.
+
+**Scaffolding fully removed and verified:** planted `.mcp.json` deleted, `spike50`'s shape restored
+from backup **and its `mcp.json` regenerated back to `{"mcpServers": {}}`**, the throwaway `mcpcheck`
+box removed, fixture stopped (port 18777 now refuses). One stumble worth recording: the first restore
+`cp` silently no-oped because the backup had gone to `$TMPDIR` rather than the scratchpad, and the
+"restored" output still showed `hibfixture` — **caught only because I printed the file after
+restoring it rather than trusting the `cp`.** Restoring from the real backup rather than retyping the
+file from memory is the reason `spike50` is byte-identical now. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

@@ -159,11 +159,36 @@
 
 ## 7. Host MCP bridge
 
-- [ ] 7.1 Translate declared host MCP servers into the generated `mcp.json`, addressed via
-      `host.docker.internal`
-- [ ] 7.2 Ensure `--strict-mcp-config` is always in the launch path, never conditional
+- [x] 7.1 Translate declared host MCP servers into the generated `mcp.json`, addressed via
+      `host.docker.internal` — **required no new code**: `hib_config_mcp_json` (`lib/config.sh:250-265`)
+      already builds one `{"type":"http","url":…}` entry per declared pair with `jq`, pinned both
+      directions and in bulk by `test/config.bats:212,221,234`. **The `host.docker.internal` address
+      is NOT constructed by the launcher** — ADR-0003 fixes the declaration as
+      `host_mcp=( "name=http://host.docker.internal:PORT/mcp" )`, so the shape carries the full URL
+      and `lib/config.sh:88-89` states the module neither builds nor validates it; adding a
+      translation step would be new scope against an approved ADR. **Ticked on tests PLUS real
+      measurement** (2026-08-22): a declared entry produced exactly the expected `mcp.json`, `shape`
+      enumerated it, and restoring the shape regenerated `{"mcpServers": {}}` — both directions on the
+      real filesystem. `host.docker.internal` resolves in a box to `0.250.250.254`. See DEVLOG §7
+- [x] 7.2 Ensure `--strict-mcp-config` is always in the launch path, never conditional — **required no
+      new code**: `lib/session.sh:151` carries it unconditionally, and `test/session.bats:174` is the
+      never-conditional pin — it asserts the flag is present **even when `host_mcp` servers ARE
+      declared**, which is the case a conditional implementation gets wrong. Runtime behaviour was
+      already measured by `5.0`: `{"mcpServers": {}}` is accepted, and a server registered inside the
+      box via `claude mcp add --scope user` was suppressed, the host fixture logging nothing at all
 - [ ] 7.3 Verify: a declared server's tool is callable; a `.mcp.json` planted in the project is
-      ignored; the account's connectors do not appear in an interactive session
+      ignored; the account's connectors do not appear in an interactive session — **two of three legs
+      verified by the Architect 2026-08-22**; neither needed a TTY, since `claude -p` runs
+      non-interactively via `docker exec` without `-it`. **(a) Declared tool callable: PASS** — with
+      the launch line's exact flags, calling the fixture's `hib_ping` returned `pong-from-host`, the
+      fixture's own literal and not a string a model could invent; the regenerated `mcp.json` reached
+      the already-running container through the existing directory mount with no rebuild.
+      **(b) Planted `.mcp.json` ignored: PASS** — a `.mcp.json` declaring `plantedserver` was written
+      into the writable project and confirmed present and readable **from inside the box**, yet the
+      session named only `hibfixture`. **OUTSTANDING: leg (c)**, the account's connectors, which needs
+      an interactive session and `/mcp` and is the Product Owner's. **Do not treat `5.0` as covering
+      it** — `5.0` measured a server registered in the box's own `$HOME` (C-5), a different population
+      from the account's connectors. See DEVLOG §7
 
 ## 8. Documentation
 
