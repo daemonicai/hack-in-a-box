@@ -55,6 +55,10 @@ SHELL := /bin/bash
 
 CHANGES := $(notdir $(patsubst %/,%,$(filter-out %/archive/,$(wildcard openspec/changes/*/))))
 
+# $(strip) for the same reason it is load-bearing below: `validate` guards on
+# `[ -z "$(SPECS)" ]`, and a lone space would make that guard silently false.
+SPECS := $(strip $(wildcard openspec/specs/*/spec.md))
+
 # $(strip) is load-bearing: two empty results still leave the literal space
 # between them, and `[ -z " " ]` is false — the guards below would never fire and
 # the gates would silently read stdin instead.
@@ -138,15 +142,28 @@ lint:
 
 # --- spec ----------------------------------------------------------------------
 
-# Validates every active change (archive excluded). No active change is a failure,
-# not a silent pass — an empty run would otherwise report VALIDATE_EXIT:0 while
-# having validated nothing.
+# Validates the main specs, plus every active change (archive excluded).
+#
+# The original rule made "no active change" a hard failure, on the correct
+# reasoning that an empty run must never report VALIDATE_EXIT:0 while having
+# validated nothing. Archiving the first change exposed the hole in it: with
+# everything shipped and nothing in flight — a legitimate state, and the state
+# this repo is in between changes — the gate went red with no defect present.
+#
+# The intent is kept rather than weakened. Specs are validated on every run, so
+# there is always something under test; changes are validated when any exist;
+# and if the repo has neither, that IS a vacuous run and still fails.
 validate:
 	@fail=0; \
-	if [ -z "$(CHANGES)" ]; then \
-		echo "no active change found under openspec/changes/"; fail=1; \
+	if [ -z "$(SPECS)" ] && [ -z "$(CHANGES)" ]; then \
+		echo "nothing to validate: no specs under openspec/specs/ and no active change"; fail=1; \
 	else \
-		for c in $(CHANGES); do openspec validate $$c --strict || fail=1; done; \
+		if [ -n "$(SPECS)" ]; then openspec validate --specs --strict || fail=1; fi; \
+		if [ -n "$(CHANGES)" ]; then \
+			for c in $(CHANGES); do openspec validate $$c --strict || fail=1; done; \
+		else \
+			echo "no active change in flight; validated main specs only"; \
+		fi; \
 	fi; \
 	echo "VALIDATE_EXIT:$$fail"; exit $$fail
 
