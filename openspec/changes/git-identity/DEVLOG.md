@@ -1662,6 +1662,125 @@ improvisation, and so the restoration is planned rather than remembered:
 
 **Nothing above has been run.** No task is ticked and no reading is claimed.
 
+**[architect]** Preconditions confirmed before measuring. Product Owner ran `docker rm -f
+hib-spike50`, `make image`, `hackinabox rebuild spike50`. Verified rather than assumed:
+`hib-spike50` is gone (`docker ps -a` lists no such container, so §1's blocker-1 trap no longer
+exists); `hackinabox-base:latest` was rebuilt at `2026-08-22 21:10:25 BST`; and **the image
+carries §2's bootstrap** — `docker run --rm --entrypoint sh hackinabox-base:latest -c 'grep -n
+... /usr/local/lib/hackinabox/bootstrap.sh'` shows `run_dir=${HIB_RUN_DIR:-/run/hackinabox}` at
+`:40` and the `[include]` head at `:389`. That last check matters: §2's code being correct in the
+working tree says nothing about what a box runs.
+
+**[architect]** **3.1 — PASS.** Container `hackinabox-spike50`, id
+`7194c95ae91a524c09693bd980409a83a286bb79067d5980e7033df7ac6cf452`, hostname `7194c95ae91a` — the
+id is quoted because §1's blocker 1 was exactly this omission. Throwaway repo `/home/hib/.v31`,
+user `hib`.
+
+The seed the bootstrap actually wrote, referencing and not embedding:
+
+```
+$ docker exec -u hib hackinabox-spike50 sh -c 'ls -la $HOME/.gitconfig; cat $HOME/.gitconfig'
+-rw-r--r-- 1 hib hib 126 Aug 22 20:10 /home/hib/.gitconfig
+[include]
+	path = /run/hackinabox/gitconfig
+# ---- your own git config goes below this line; bootstrap will not touch it ----
+```
+
+Writable (`rw-` for the owner), 126 bytes — the host's 338-byte config is *referenced*, not copied
+in. Then the task 6.3 should have run:
+
+```
+$ docker exec -u hib hackinabox-spike50 sh -c 'cd /home/hib/.v31 && git commit -m "post-fix, no overrides"'
+[main (root-commit) e3581f2] post-fix, no overrides
+COMMIT_EXIT:0
+$ git log -1 --pretty=format:"%an <%ae>"
+Rendle <rendle@gmail.com>
+```
+
+**No `-c` overrides anywhere.** Against `## 0.`'s pre-fix reading of the identical command exiting
+**128** with `Author identity unknown`, in the same box, on the same host. That pair is the whole
+change.
+
+Two details worth keeping. `git config user.name` resolves to `Rendle` while the file itself
+contains no `[user]` section — the include is doing the work. And the commit landed on
+`main (root-commit)`, not `master`: `init.defaultBranch = main` came through the include too, so
+this is the spec's *"the session's git configuration carries the host's settings"* and not merely
+identity.
+
+**[architect]** **3.2 — PASS, and it is the task the amended design exists to satisfy.** Both
+kinds of write were exercised, because only one of them discriminates: a brand-new key
+(`core.pager`) would have survived under *either* design, while an override of a host-set key
+(`user.name`) is precisely what the rejected embedding design would have lost.
+
+```
+$ docker exec -u hib hackinabox-spike50 sh -c 'git config --global core.pager "less -FRX"'
+SET_NEWKEY_EXIT:0
+$ docker exec -u hib hackinabox-spike50 sh -c 'git config --global user.name "SessionOverride"'
+SET_OVERRIDE_EXIT:0
+marker=3  core.pager=5  user.name-override=7      <- both BELOW the marker
+user.name  = [SessionOverride]                    <- session wins over the included host value
+```
+
+Then `hackinabox rebuild spike50`, which recreated the container —
+`7194c95ae91a` → `89ba6d9c1e4d`, a different container, not a restart — and:
+
+```
+$ docker exec -u hib hackinabox-spike50 sh -c 'git config user.name; git config core.pager'
+SessionOverride
+less -FRX
+```
+
+**[architect]** **The positive control for 3.2, and the measurement error it exposed — mine.**
+
+"The value survived a rebuild" is worthless if the bootstrap never ran: survival would be trivial.
+So I damaged the seed into **state 3** (session content, no `[include]`, no marker) and rebuilt,
+expecting the head to be restored with the content preserved below it.
+
+**It appeared not to be.** The file came back byte-identical to the damaged version — no include,
+no marker. For a few minutes I had a real-box defect: the state-3 case §2 wrote a test for
+specifically, failing in production.
+
+**It was my measurement.** `hackinabox rebuild` returns when the container has *started*, not when
+the entrypoint's bootstrap has *finished*, and my `docker exec` landed inside that gap. The
+timestamps say so precisely — `StartedAt=…58.089`, then `.bashrc` at `…58.281`, `CLAUDE.md` at
+`…58.284`, `.gitconfig` at `…58.288`, three writes 3–7ms apart in exactly `bootstrap.sh`'s
+top-level call order. The bootstrap ran; I read before it got there.
+
+**Repeated until it was a number, rather than recording one lucky reading** (near-miss 9's lesson):
+across three rebuilds the gap between `rebuild` returning and the seed being present was
+**159ms / 122ms / 125ms**, needing 2–3 polls each time. Reproducible, not a fluke. Every §3
+reading from here polls for the marker instead of racing it. As a by-product, each of those three
+runs had `$HOME/.gitconfig` **deleted outright** beforehand and the bootstrap re-created it —
+which is the "an existing box receives newly added setup" case, on a real box.
+
+Re-run properly, waiting instead of racing, **state 3 passes on a real box**:
+
+```
+$ # before: [user]/[core]/[alias] only — no include, no marker
+$ ./hackinabox rebuild spike50   # then poll until the marker appears
+$ docker exec -u hib hackinabox-spike50 cat /home/hib/.gitconfig
+[include]
+	path = /run/hackinabox/gitconfig
+# ---- your own git config goes below this line; bootstrap will not touch it ----
+[user]
+	name = SessionOverride
+[core]
+	pager = less -FRX
+[alias]
+	whoami = config user.name
+include=1 marker=3 preserved-alias=9      <- include < marker < preserved content
+effective user.name = [SessionOverride]
+```
+
+Nothing discarded, everything relocated below a regenerated head, session value still winning.
+
+**This is a near-miss in its own right and I am flagging it for §4 rather than burying it here:**
+an asynchronous bootstrap means *any* post-`rebuild` reading can observe a pre-bootstrap box, and
+the failure is **silent and looks exactly like a real defect**. It is not the harness supplying
+what production lacks (entry 13's shape) — it is the harness reading before production has
+finished, and it produces a **false negative** where entry 13 produces a false positive. `## NEXT`
+carries it forward.
+
 ## NEXT
 
 **Sections 1 and 2 are closed** — supervisor `Approve` on each, round 2 in both cases. §3 is open
