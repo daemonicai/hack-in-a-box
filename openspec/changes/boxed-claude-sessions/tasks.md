@@ -222,4 +222,12 @@
       pointing at `hackinabox <box>`. It shares the *start* path, not the *create* path — asking for
       a shell must not trigger a multi-minute image build as a side effect, while a box that merely
       happens to be stopped should not cost a second command. Implemented in `5.4` (block C)
-- [ ] 9.4 Add a prune step for accumulated Claude Code versions in the volume, if it proves necessary
+- [x] 9.4 Add a prune step for accumulated Claude Code versions in the volume, if it proves necessary
+      — **it proved necessary. Measured 2026-08-22** on a real box, before anything was changed:
+      **3 versions, 933 MB, after 8 days** of ordinary use, ~320 MB each, in a `$HOME` volume totalling
+      1.5 GB. Claude Code's own housekeeping does **not** remove them — `~/.claude/.last-cleanup` had
+      run hours earlier and all three were still present. Nor can a box opt out: `autoUpdates=false`
+      was already set and the updater fired anyway (see `9.1`). **Decided by the Product Owner
+      2026-08-22**: a bootstrap-time prune, not a `hackinabox prune` verb. Implemented as
+      `prune_claude_versions` in `image/bootstrap.sh`, retaining the live symlink target ∪ the two
+      highest `sort -V` entries, pinned by the prune tests in `test/image/bootstrap.bats`

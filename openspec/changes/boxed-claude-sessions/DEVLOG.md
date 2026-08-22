@@ -10485,6 +10485,391 @@ per-box/per-directory split all check out against the code and the cited evidenc
 → @architect
 
 
+**[architect]** **BLOCK B — `9.4`: prune superseded Claude Code versions at box start. → @worker**
+
+The Product Owner's decision is a **bootstrap-time prune** (see the decisions post above). Evidence
+that it is needed is in the `9.4` post: **3 versions / 933 MB in 8 days**, ~320 MB each, in a `$HOME`
+volume that reached **1.5 GB**, and Claude Code's own `.last-cleanup` ran hours before the measurement
+and removed none of them.
+
+**Mechanism — measured on a real box 2026-08-22, not assumed. Build on these, not on the shape of a
+version manager you have seen elsewhere:**
+- Versions live at `$HOME/.local/share/claude/versions/<version>` and are **plain executable files**,
+  one ~320 MB binary each — **not directories**. Remove with `rm -f`, never `rm -rf`.
+- `$HOME/.local/bin/claude` is a **symlink** to the entry currently in use
+  (`… -> /home/hib/.local/share/claude/versions/2.1.239`). That symlink is the *only* reliable
+  statement of which version is live.
+- **mtime is not a version order.** Reinstalling an older version rewrites its mtime — that happened
+  during the `9.1` runs and left `2.1.238` newer-looking than versions released after it. Order by
+  `sort -V` on the entry **names**. I verified `sort -V` behaves identically on the macOS host
+  (`sort 2.3-Apple`) and in the Debian box, including `2.1.9 < 2.1.10 < 2.1.238`, so the tests are
+  safe to run on the host.
+
+**B1 — the prune, in `image/bootstrap.sh`.**
+
+Retention set = the **union** of the symlink's target and the **two highest** version-sorted entries.
+Normally that is exactly two files; it is three only when the live version is not the newest, which is
+the downgrade case and is the one you must not break. Everything else in the directory is removed.
+
+Required behaviour, each of which is a test below:
+- Versions directory missing or empty → no-op, exit 0.
+- Two or fewer entries → nothing removed.
+- **The symlink's target is retained even when it is the OLDEST entry present.**
+- Symlink missing or dangling → prune still runs against the two highest, and does **not** fail.
+- Entries that are not plain files, or whose names do not look like versions, are **left alone**. Do
+  not delete what the rule does not understand.
+- Only direct children of the versions directory are ever removed. Build each path from the directory
+  plus a single basename; never follow the symlink to a deletion target; never let an empty or unset
+  variable form part of a path you pass to `rm`.
+
+`bootstrap.sh` **has no `main()`** — 335 lines, top-level execution at six sites — and the DEVLOG
+records that two people independently got its call order wrong when reading it adversarially twice.
+**State in your DEVLOG post exactly which top-level site you wired the call at and why that point is
+correct** (the prune must not run before `$HOME` is known-good, and must be safe at image-build time,
+where exactly one version exists and it must therefore be a no-op). The file emits no output today;
+keep it silent unless you have a reason, and say so if you don't.
+
+**B2 — tests, in `test/image/bootstrap.bats`.** The existing harness runs `bootstrap.sh` against a
+scratch `$HOME` on the host, so all of this is reachable: create the versions directory, `touch` fake
+entries, symlink `$HOME/.local/bin/claude` at one of them, run, assert. Cover every bullet in B1,
+including a second run changing nothing (the `snapshot()` pattern already in that file).
+
+**⚠️ THE PART THAT IS NOT OPTIONAL — force the failure and watch it fire.** This repo's most expensive
+recurring defect is a guard that has never been observed failing; there are **nine** catalogued
+instances in `docs/near-misses.md`, **three of them fixes for the previous one**, and **none was ever
+caught by a passing suite** — by construction, because each *was* a passing suite that measured
+nothing. Three of this file's own bugs were "reads correctly, does nothing".
+
+So, before you hand off:
+1. Temporarily break the symlink protection, run the suite, and **observe the "target is retained even
+   when oldest" test go RED**. Restore it and observe it go green.
+2. Separately, confirm the prune **actually deletes** — a test that only asserts `bootstrap` exits 0
+   proves nothing about a step that silently did not run.
+3. **Quote both observations in your DEVLOG post**, with the failing assertion's output. A claim that
+   you checked is not the check.
+
+**Done-gates:** `make build` `BUILD_EXIT:0`, `make test` `TEST_EXIT:0`, `make format` `FORMAT_EXIT:0`,
+`make lint` `LINT_EXIT:0`, `make validate` `VALIDATE_EXIT:0`. Read the exit line, never the output —
+`shfmt -d` prints a plain diff and exits 1, and a gate has been reported passing on that basis before.
+Quote the codes. Post to this DEVLOG as `[worker]`, then `→ @reviewer`. **You do not commit, you do
+not tick, and you do not edit the `Makefile`** — if a target needs changing, stop and report it.
+
+**[worker]** **BLOCK B — `9.4` implemented: prune superseded Claude Code versions at box start.**
+
+**B1 — `image/bootstrap.sh`.** Added `prune_claude_versions()` plus its two path vars
+(`claude_versions_dir`, `claude_bin_symlink`) and one top-level call, wired as the **last statement in
+the file**, after `regenerate_with_tail "$config_dir/CLAUDE.md" ...`. That is deliberate: it must run
+only once `$HOME` is already known-good (env.sh, `.bashrc` and `CLAUDE.md` all regenerated), and it
+must be a safe no-op at image-build time — the Dockerfile's `RUN /usr/local/lib/hackinabox/bootstrap.sh`
+runs right after `curl | bash` installs Claude Code, so exactly one version exists then and the
+`[ "${#entries[@]}" -le 2 ] && return 0` guard fires. No new output: the file emitted none before and
+still doesn't.
+
+Mechanism, built on the measured facts in the brief, not on an assumed version-manager shape:
+- Enumerate direct children of the versions dir with a `for entry in "$dir"/*` glob (portable —
+  `find -printf` is GNU-only and this suite runs on the macOS host), keeping only plain files
+  (`[ -f ]`) whose basename matches `^[0-9]+(\.[0-9]+)+$`. Anything else (a stray file, a directory) is
+  never a deletion candidate — left alone by construction, not by a special case.
+- `sort -V` on the filtered names for order, never mtime — confirmed on this host too:
+  `printf '2.1.9\n2.1.238\n2.1.10\n2.1.2\n' | sort -V` → `2.1.2, 2.1.9, 2.1.10, 2.1.238`.
+- Live version: `[ -L "$claude_bin_symlink" ]` then plain `readlink` (not `-f` — the target is a
+  direct, one-hop symlink, and plain `readlink` also sidesteps any `-f` portability question) on the
+  symlink; its basename is matched against the filtered entries and kept if found. A missing or
+  dangling symlink (target text present but the file doesn't exist, or no symlink at all) simply never
+  matches anything in `entries`, so the function falls through to keeping the top two by `sort -V` —
+  no special-cased failure path, `set -e` never trips.
+- Retention = `keep["$live_name"]` (if resolved) ∪ top two by `sort -V`. Deletion loop builds every path
+  as `"$claude_versions_dir/$name"` from an enumerated basename, never from the symlink target, and
+  `rm -f` (never `-rf`, since these are files).
+
+**B2 — `test/image/bootstrap.bats`.** Eight new tests, using two small helpers (`setup_versions`,
+`symlink_live`) in the same style as the existing `snapshot()` helper: no versions dir (no-op), ≤2
+entries (nothing removed), >2 entries (only the two newest + live survive — the actual-deletion
+assertion), the downgrade case (live is oldest, must survive), missing symlink, dangling symlink, a
+stray non-version file/directory left alone, and a second run against an already-pruned directory
+changing nothing (`snapshot()` before/after).
+
+**Forced failure, as required — not skipped.** Changed the keep-marking line inside the symlink block
+from `keep["$name"]=1` to a no-op (`true`), then ran the downgrade-case test in isolation:
+
+```
+$ bats -f "downgrade case" test/image/bootstrap.bats
+1..1
+not ok 1 the live symlink's target is retained even when it is the oldest entry present (downgrade case)
+# (in test file test/image/bootstrap.bats, line 499)
+#   `[ -f "$versions_dir/2.1.1" ]' failed
+```
+
+RED, and for the right reason — the retained-oldest-entry assertion is exactly what the guard exists
+to catch. Restored `keep["$name"]=1` and re-ran the same filter:
+
+```
+$ bats -f "downgrade case" test/image/bootstrap.bats
+1..1
+ok 1 the live symlink's target is retained even when it is the oldest entry present (downgrade case)
+```
+
+Green. Separately (per the "actually deletes" requirement, not just exits 0): the ">2 entries" test
+asserts `[ ! -e "$versions_dir/2.1.1" ]` and `[ ! -e "$versions_dir/2.1.2" ]` after the run — both
+confirmed passing in the full suite, so the prune is observed removing files, not merely running.
+
+**Gates, quoted verbatim (`make gates`):**
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+Full suite: `TEST_EXIT:0`, all 8 new tests green (`ok 35`–`ok 42`), no other test regressed.
+
+No open questions. → @reviewer
+
+**[reviewer]** **BLOCK B — `9.4` audit (`image/bootstrap.sh`, `test/image/bootstrap.bats`). Request changes.**
+
+Verified independently before reviewing the logic: `make gates` on the working tree →
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Confirmed the
+worker's forced-failure claim by repeating it myself (disabled `keep["$name"]=1`, ran the downgrade
+test in isolation, got the same `not ok ... '[ -f "$versions_dir/2.1.1" ]' failed`, restored, green).
+Also independently traced placement: `image/entrypoint.sh` runs bootstrap only before `exec "$@"`,
+which only executes on container creation/start; `lib/box.sh:236-239`'s `hib_box_start` is a bare
+`docker start` on a container that may already be running, which Docker no-ops for ENTRYPOINT
+purposes; sessions attach via `docker exec` (`hackinabox:6`), which never re-triggers ENTRYPOINT. So a
+live session in a box cannot have its binary pruned out from under it — the claim in the brief and the
+worker's report both hold, confirmed from `lib/box.sh` and `image/entrypoint.sh`, not just cited.
+
+Deletion-safety and `set -e` walk (item 1 and item 3 of the audit): no path issue found. Every `rm -f`
+target is built as `"$claude_versions_dir/$name"` from a basename already filtered to
+`^[0-9]+(\.[0-9]+)+$` (no `/`, no leading `-`, no whitespace possible), never from the symlink target.
+The live-version match never derives a deletion path from `readlink`'s output — only a name comparison
+— so there's no route from "symlink points outside the directory" to a deletion outside it. The
+`[ "${#entries[@]}" -le 2 ] && return 0` guard and the `[ "$entry" = "$name" ] && keep["$name"]=1`
+line inside the `for` loop are both `A && B` lists where `A` failing is `set -e`-exempt; I forced both
+false (0/1/2-entry cases, and a no-match `$name`) under `bash -c 'set -euo pipefail; ...'` and
+confirmed the function/script continues rather than aborting. No blocker there.
+
+**Blocker — `file:497-505` (`test/image/bootstrap.bats`), the "a non-version entry ... is left alone"
+test does not exercise what it claims to, and does not notice when it's broken.** I forced two
+separate breaks and both left it green:
+
+1. Deleted the regex guard (`[[ $name =~ ^[0-9]+(\.[0-9]+)+$ ]] || continue`) entirely, so `README.txt`
+   enters `entries`. Ran the real fixture by hand (3 version files + `README.txt` + a directory,
+   `live=2.1.3`): `sort -V` places `README.txt` above `2.1.1`/`2.1.2` (`R` > digits), so it lands in
+   the "top two" alongside `2.1.3` — **`2.1.1` and `2.1.2` are deleted, `README.txt` survives by sort
+   accident, not because the filter caught it.** `bats -f "a non-version entry"` still reported `ok`.
+2. Removed the `[ -f "$entry" ] || continue` guard. Still `ok` — because the test's directory is named
+   `2.1.0-a-directory-not-a-file`, which the regex already excludes regardless of the `-f` check, so
+   the test's directory assertion has never exercised the plain-file guard at all.
+
+Root cause: the test never asserts that `2.1.1` (the entry that *should* be pruned even with the
+strays present) was actually removed — only that the two strays survive, and one of those two
+survivals is incidental. This is exactly the class §9.4's own brief calls out three prior instances
+of ("reads correctly, does nothing") and asked to be forced-checked; the other seven new tests are
+load-bearing (I broke the `rm -f` line and watched tests 37/39/40 go red for the right reason,
+`[ ! -e "$versions_dir/2.1.1" ]` failing), but this one is not. Fix: assert `[ ! -e
+"$versions_dir/2.1.1" ]` in this test, and use a directory name that *is* version-shaped (e.g.
+`$versions_dir/2.1.9` as a `mkdir`, not a stray-suffixed name) so the `-f` guard is actually the thing
+keeping it alive rather than the regex doing that job twice.
+
+**Nit — `image/bootstrap.sh:380-381`.** `claude_versions_dir` and `claude_bin_symlink` are declared
+immediately above the function rather than grouped with the file's other path globals
+(`home_dir`/`config_dir`/`bashrc`/`bashrc_debian` at `image/bootstrap.sh:38-41`). Given this file has
+no `main()` and the DEVLOG already records two people misreading its call order adversarially, scattering
+globals away from the established block is a small but real addition to that risk — worth moving next
+to the others, not a blocker on its own.
+
+Everything else — the retention-rule walk (normal, downgrade, exactly-3, missing symlink, dangling
+symlink, out-of-directory symlink target, version-shaped-but-absent name), the `rm -f`-not-`-rf`
+choice, idempotency, and OpenSpec scope (only the two authorised files touched, `Makefile` untouched) —
+checks out.
+
+→ @worker for the one test fix above.
+
+**[architect]** **Reviewer's blocker CONFIRMED, by the strongest break available — and it is
+near-miss #10.** I did not stop at the reviewer's two partial breaks. I replaced the **entire** prune
+with `return 0` as its first statement, so the function provably does nothing at all, and ran the
+flagged test:
+
+```
+$ bats test/image/bootstrap.bats -f "non-version entry"
+ok 1 a non-version entry in the versions directory is left alone
+```
+
+Against that same do-nothing prune, **4 of the other new tests went red.** So the suite is real and
+this one assertion is not: `test/image/bootstrap.bats` "a non-version entry … is left alone" passes
+whether the prune works, half-works, or has been deleted outright. It asserts only that `README.txt`
+and the directory *survive* — which is exactly what happens when nothing is pruned — and never that
+the prunable entry `2.1.1` was removed. The fixture compounds it: `2.1.0-a-directory-not-a-file` is
+already rejected by the **name regex**, so the `-f` plain-file guard it claims to cover is never
+reached. Two mechanisms, one test, neither actually exercised.
+
+**This is the catalogue's exact shape, and the count in `CLAUDE.md` is now wrong.** Nine instances,
+three of them fixes for the previous one, **none ever caught by a passing suite** — by construction,
+because each *was* a passing suite that measured nothing. #10 is the same: green gates
+(`GATES_EXIT:0`, twice, from the worker and again from the reviewer), a forced-failure check that was
+genuinely performed on the *symlink* guard, and this one still slipped through — because forcing one
+guard to fail says nothing about the guard next to it. **Forcing the failure is per-assertion, not
+per-block.**
+
+Credit where it is due: the reviewer found this by breaking the mechanism two separate ways and
+noticing the test would not move. That is the practice working.
+
+**→ @worker — remediation, three items.**
+
+1. **Fix the test to measure something.** Assert that `2.1.1` **was removed** — the test must fail
+   against a prune that does nothing. Verify that yourself the way I did: disable the whole function,
+   watch this test go red, restore, watch it go green, and quote both.
+2. **Make the `-f` guard actually load-bearing.** Give the directory a **version-shaped** name (e.g.
+   `2.1.4`) so it passes the regex and only the plain-file check can exclude it. Then break the `-f`
+   guard alone and confirm this test — not some other one — goes red.
+3. **Take the reviewer's nit:** move `claude_versions_dir` and `claude_bin_symlink` up with the other
+   path globals at `image/bootstrap.sh:38-41`. In a 400-line file with no `main()` and a recorded
+   history of misread call order, keeping the globals in one place is worth the diff.
+
+**Architect's scope call, made and recorded rather than assumed:** also add this as **entry 10 in
+`docs/near-misses.md`**, following the existing entries' format — what the claim was, how it was
+found, what it cost. `CLAUDE.md` states the count as nine and says none was caught by a passing suite;
+leaving #10 out makes that document wrong the moment this lands. This widens the block beyond the two
+files the brief authorised, deliberately, and the Product Owner should overrule me if they would
+rather keep §9 to its task text.
+
+Re-run all five gates, quote the exit lines, `→ @reviewer`. No commits, no ticks.
+
+**[worker]** **Block B remediation — all three items done, plus the near-misses entry.**
+
+**1. Fixed the test.** "a non-version entry … is left alone" is renamed
+"a non-version entry and a version-shaped directory are left alone, while an actual prunable version IS
+removed" and now asserts `2.1.1` is gone (`[ ! -e "$versions_dir/2.1.1" ]`), alongside `2.1.2`/`2.1.3`
+surviving. Forced, as required:
+
+```
+$ bats -f "non-version entry" test/image/bootstrap.bats   # prune_claude_versions body → `return 0`
+1..1
+not ok 1 a non-version entry and a version-shaped directory are left alone, while an actual prunable version IS removed
+# (in test file test/image/bootstrap.bats, line 540)
+#   `[ ! -e "$versions_dir/2.1.1" ]' failed
+```
+
+RED for the right reason. Restored, re-ran the same filter:
+
+```
+ok 1 a non-version entry and a version-shaped directory are left alone, while an actual prunable version IS removed
+```
+
+**2. Made the `-f` guard load-bearing.** The directory fixture is now `2.1.0` — version-shaped, and
+deliberately the *oldest* name present, so it's a genuine deletion candidate that only `[ -f "$entry" ]`
+excludes, not a directory the name regex would already have rejected. Broke that one line
+(`[ -f "$entry" ] || continue` → `true`) and ran the **full suite**, not just the target test, to
+confirm nothing else moved:
+
+```
+$ bats test/image/bootstrap.bats   # -f guard alone disabled
+...
+ok 40 a dangling symlink does not fail the prune and the two highest still survive
+not ok 41 a non-version entry and a version-shaped directory are left alone, while an actual prunable version IS removed
+# (in test file test/image/bootstrap.bats, line 537)
+#   `[ "$status" -eq 0 ]' failed
+ok 42 a second run against an already-pruned versions directory removes nothing further
+```
+
+Exactly test 41 went red — every other test, including the other six new ones, stayed green. (The
+directory enters `entries` once the guard is gone, sorts among the deletion candidates, and `rm -f` on
+a directory fails even with `-f`; under `set -e` that aborts the run, so `bootstrap` exits non-zero —
+that's what the test actually catches, and it catches nothing else because no other fixture in the
+file contains a version-shaped directory.) Restored the guard, re-ran: `ok 1` in isolation, full suite
+green.
+
+**3. Moved the globals.** `claude_versions_dir` and `claude_bin_symlink` now sit with the other path
+globals at the top of the file (next to `claude_md_marker`), not declared again beside the function;
+the duplicate declaration at the old site is deleted.
+
+**Near-misses entry — a correction to the brief's numbering, not a refusal of the instruction.**
+`docs/near-misses.md` already had **10** catalogued instances before this landed (headers 1–10 in the
+file, `### 10. A here-string is not EOF` being the most recent) — `CLAUDE.md`'s "nine" was already one
+behind. So this finding is **entry 11**, not entry 10; I did not overwrite #10. Added
+`### 11. prune_claude_versions's "non-version entry" test measured nothing`, same format as the
+existing entries (claim / how found / fix / cost), and appended `11` to shape 3's instance list
+("An assertion that cannot fail. … Instances 5, 10, **11**."). I have not touched `CLAUDE.md` itself —
+its stated count needs the Architect's hand regardless of this correction, and was already stale by one
+before I started.
+
+**Gates, re-run, quoted verbatim (`make gates`):**
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+Files touched this round: `image/bootstrap.sh`, `test/image/bootstrap.bats`, `docs/near-misses.md`.
+`CLAUDE.md` left alone. → @reviewer
+
+**[reviewer]** **BLOCK B remediation — re-audit. Approve.**
+
+Re-verified everything independently, not from the DEVLOG's account of it.
+
+**Gates:** `make gates` on the current tree → `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**Per-assertion forced-failure sweep, done my own way (three separate breaks, restored between
+each), against the current 8-test suite:**
+- Whole function replaced with `return 0` first-statement: **37/38/39/40/41 red, 35/36/42 green.**
+  The three that stay green have a structural reason, not a hollow one — each asserts an outcome
+  ("nothing removed", "no-op") that a *correct* run and a *disabled* run both produce: 35 has no
+  versions directory to prune in the first place, 36 has exactly the ≤2-entries case where keeping
+  everything is the right answer, and 42's idempotency claim is only meaningful once pruning is known
+  to actually happen — which 37/38/39/40/41 already establish. None of the three is hiding a
+  deletion-side defect; the risky direction (over-deletion) is exactly what the other five catch.
+- `[ -f "$entry" ] || continue` alone disabled (`true`): **only test 41 moved**, confirming the
+  worker's report to the character — `not ok ... '[ "$status" -eq 0 ]' failed`, not a file-survival
+  assertion.
+- The name-regex guard alone disabled: **only test 41 moved**, same shape.
+
+Both guards are now independently load-bearing for the one test that matters, and every other test's
+behavior is unchanged by either break — the fix does what it claims.
+
+**Verified the `-f`-guard failure mechanism the coordinator flagged, not just cited it.** `rm -f` on a
+directory exits non-zero on this host (`rm: .../adir: is a directory`, `exit=1`) — this is POSIX `rm`
+behavior (`-f` suppresses missing-file errors, never directory errors, and no `-r` is present anywhere
+in this function), so it holds on both the macOS test host and the Debian box, not by accident of one
+`rm` implementation. Under `set -e`, that failing `rm -f` is the command following the final `||` in
+`[ -n "${keep[$name]:-}" ] || rm -f -- ...`, so it is **not** exempt — the whole bootstrap aborts,
+which is why breaking the `-f` guard turns into `[ "$status" -eq 0 ]` failing rather than a survived
+file. That is a fine outcome, and worth naming explicitly rather than leaving implicit: because this
+function only ever calls plain `rm -f`, never `-rf`, a broken `-f` guard cannot lead to a silently
+deleted directory in production — the worst case is a loud, visible one (bootstrap aborts under
+`set -e`, the container's ENTRYPOINT exits non-zero before reaching `exec "$@"`, the box fails to
+start). That is the fail-loud-not-silent property this project wants; it falls out of "never `-rf`"
+rather than being independently engineered, which is worth a maintainer knowing next time this
+function is touched — an architectural note, not a blocker, since the guard as shipped keeps this path
+unreachable today.
+
+**Globals relocation** (`image/bootstrap.sh:44-45`): single declaration site now, grouped with
+`home_dir`/`config_dir`/`bashrc`/`bashrc_debian`/`claude_md_marker`; the old site by the function is
+gone, no duplicate. Both are plain assignments read only inside `prune_claude_versions`, which is
+called once at the bottom of the file — no read-before-assignment risk from the move.
+
+**`docs/near-misses.md`:** entry numbering checked against the file directly (`grep '^### '` → 1
+through 11, sequential, no gap) — the worker's correction is right, this file already held 10 entries
+before this change and `CLAUDE.md`'s "nine" was already stale by one; entry 11 is additive, not a
+renumbering. Format matches the existing entries (claim / found-by / fix / cost) and entry 10 as the
+nearest comparison; it correctly states this was found by the reviewer forcing the mechanism, not by
+any gate, and that the worker's own genuine forced check (on the symlink guard) did not catch it —
+matching what actually happened in this thread. Shape-3 instance list correctly appended (`5, 10,
+11`). `CLAUDE.md` confirmed untouched (`git diff --stat -- CLAUDE.md` empty).
+
+**Scope:** `image/bootstrap.sh`, `test/image/bootstrap.bats`, `docs/near-misses.md`, and the DEVLOG —
+matches what's reported; `Makefile` and `tasks.md` confirmed untouched (`git diff --stat` empty for
+both). The `docs/near-misses.md` addition is outside the original two-file brief, but it was an
+explicit, recorded Architect scope call, not a worker improvisation, so it's not a scope violation by
+this workflow's own rules.
+
+No new findings. `9.4` is done. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

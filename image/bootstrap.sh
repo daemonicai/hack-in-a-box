@@ -41,6 +41,8 @@ bashrc="$home_dir/.bashrc"
 bashrc_debian="$home_dir/.bashrc.debian"
 bashrc_marker='# ---- installers append below this line ----'
 claude_md_marker='<!-- ---- your own notes go below this line; bootstrap will not touch them ---- -->'
+claude_versions_dir="$home_dir/.local/share/claude/versions"
+claude_bin_symlink="$home_dir/.local/bin/claude"
 
 # atomic_write DEST — writes stdin to DEST via a temp file in DEST's own
 # directory, then `mv -f`, so a process killed between the write and the
@@ -360,3 +362,62 @@ CLAUDEMD
 
 mkdir -p "$config_dir"
 regenerate_with_tail "$config_dir/CLAUDE.md" claude_md_head "$claude_md_marker"
+
+# prune_claude_versions — 9.4. Claude Code's self-update leaves every prior
+# version behind as its own ~320 MB executable under
+# ~/.local/share/claude/versions/ (measured on a real box: 3 versions,
+# 933 MB, after 8 days of ordinary use — self-update never removes them).
+# Keeps the union of the live version — whatever
+# ~/.local/bin/claude currently resolves to, the only reliable statement of
+# which version is in use — and the two highest version-sorted entries, then
+# removes everything else. That's normally exactly two files; it's three
+# only when the live version isn't the newest (a deliberate downgrade), and
+# that entry must survive even though it sorts oldest.
+#
+# Entries are plain executable files, never directories — rm -f, never
+# rm -rf. mtime is not a version order (reinstalling an older version
+# rewrites its mtime), so ordering is by `sort -V` on the entry NAME.
+# Anything that isn't a plain file, or whose name doesn't look like a
+# version (digits and dots only), is left alone rather than guessed at.
+prune_claude_versions() {
+  local -a entries=()
+  local -A keep=()
+  local entry name live top
+
+  [ -d "$claude_versions_dir" ] || return 0
+
+  for entry in "$claude_versions_dir"/*; do
+    [ -f "$entry" ] || continue
+    name=$(basename -- "$entry")
+    [[ $name =~ ^[0-9]+(\.[0-9]+)+$ ]] || continue
+    entries+=("$name")
+  done
+  [ "${#entries[@]}" -le 2 ] && return 0
+
+  mapfile -t entries < <(printf '%s\n' "${entries[@]}" | sort -V)
+
+  if [ -L "$claude_bin_symlink" ]; then
+    live=$(readlink -- "$claude_bin_symlink" 2>/dev/null || true)
+    if [ -n "$live" ]; then
+      name=$(basename -- "$live")
+      for entry in "${entries[@]}"; do
+        [ "$entry" = "$name" ] && keep["$name"]=1
+      done
+    fi
+  fi
+
+  top=${#entries[@]}
+  keep["${entries[$((top - 1))]}"]=1
+  keep["${entries[$((top - 2))]}"]=1
+
+  for name in "${entries[@]}"; do
+    [ -n "${keep[$name]:-}" ] || rm -f -- "$claude_versions_dir/$name"
+  done
+}
+
+# Placed last: $HOME must already be known-good (env.sh, .bashrc and
+# CLAUDE.md regenerated above) before anything in it gets deleted. Safe at
+# image-build time (Dockerfile's `RUN bootstrap.sh`, right after the
+# installer): exactly one version exists then, so the `-le 2` guard makes
+# this a no-op.
+prune_claude_versions

@@ -447,3 +447,109 @@ snapshot() {
   grep -qF 'sudo' "$HOME/.claude/CLAUDE.md"
   grep -qF 'A note the Product Owner wrote before this box ever had a contract file.' "$HOME/.claude/CLAUDE.md"
 }
+
+# 9.4 — prune superseded Claude Code versions at box start. Versions dir
+# entries are plain files (not directories, per the real-box measurement);
+# the symlink at ~/.local/bin/claude is the only reliable statement of
+# which one is live.
+setup_versions() {
+  versions_dir="$HOME/.local/share/claude/versions"
+  mkdir -p "$versions_dir" "$HOME/.local/bin"
+  local v
+  for v in "$@"; do
+    printf 'fake claude binary %s\n' "$v" >"$versions_dir/$v"
+  done
+}
+
+symlink_live() {
+  ln -sf "$HOME/.local/share/claude/versions/$1" "$HOME/.local/bin/claude"
+}
+
+@test "no versions directory at all is a no-op" {
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.local/share/claude/versions" ]
+}
+
+@test "two or fewer version entries: nothing is removed" {
+  setup_versions 2.1.1 2.1.2
+  symlink_live 2.1.2
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ -f "$versions_dir/2.1.1" ]
+  [ -f "$versions_dir/2.1.2" ]
+}
+
+@test "with more than two entries, only the two newest and the live symlink target survive" {
+  setup_versions 2.1.1 2.1.2 2.1.3 2.1.4
+  symlink_live 2.1.4
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ ! -e "$versions_dir/2.1.1" ]
+  [ ! -e "$versions_dir/2.1.2" ]
+  [ -f "$versions_dir/2.1.3" ]
+  [ -f "$versions_dir/2.1.4" ]
+}
+
+@test "the live symlink's target is retained even when it is the oldest entry present (downgrade case)" {
+  setup_versions 2.1.1 2.1.2 2.1.3 2.1.4
+  symlink_live 2.1.1
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ -f "$versions_dir/2.1.1" ]
+  [ -f "$versions_dir/2.1.3" ]
+  [ -f "$versions_dir/2.1.4" ]
+  [ ! -e "$versions_dir/2.1.2" ]
+}
+
+@test "a missing symlink does not fail the prune and the two highest still survive" {
+  setup_versions 2.1.1 2.1.2 2.1.3
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ ! -e "$versions_dir/2.1.1" ]
+  [ -f "$versions_dir/2.1.2" ]
+  [ -f "$versions_dir/2.1.3" ]
+}
+
+@test "a dangling symlink does not fail the prune and the two highest still survive" {
+  setup_versions 2.1.1 2.1.2 2.1.3
+  ln -sf "$HOME/.local/share/claude/versions/2.1.99-not-installed" "$HOME/.local/bin/claude"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.local/bin/claude" ] || [ -L "$HOME/.local/bin/claude" ]
+  [ ! -e "$versions_dir/2.1.1" ]
+  [ -f "$versions_dir/2.1.2" ]
+  [ -f "$versions_dir/2.1.3" ]
+}
+
+@test "a non-version entry and a version-shaped directory are left alone, while an actual prunable version IS removed" {
+  # Two separate guards, both exercised against something they can actually
+  # exclude: README.txt fails the name regex; 2.1.0 is version-shaped but a
+  # directory, so only the plain-file check excludes it, and it's the
+  # OLDEST name present so it would otherwise be a deletion candidate, not
+  # a top-two survivor kept for an unrelated reason. 2.1.1 is a genuine
+  # prunable file, so its removal is what proves the prune ran at all.
+  setup_versions 2.1.1 2.1.2 2.1.3
+  printf 'stray file, not a version\n' >"$versions_dir/README.txt"
+  mkdir -p "$versions_dir/2.1.0"
+  symlink_live 2.1.3
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ -f "$versions_dir/README.txt" ]
+  [ -d "$versions_dir/2.1.0" ]
+  [ ! -e "$versions_dir/2.1.1" ]
+  [ -f "$versions_dir/2.1.2" ]
+  [ -f "$versions_dir/2.1.3" ]
+}
+
+@test "a second run against an already-pruned versions directory removes nothing further" {
+  setup_versions 2.1.1 2.1.2 2.1.3 2.1.4
+  symlink_live 2.1.4
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  before="$(snapshot)"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  after="$(snapshot)"
+  [ "$before" = "$after" ]
+}

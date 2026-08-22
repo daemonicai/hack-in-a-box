@@ -21,7 +21,8 @@ Five distinct mechanisms so far. Recognising the shape is faster than rediscover
    its scope was derived from what existed when it was written. Instances 1, 7.
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
-3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5, 10.
+3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
+   10, 11.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -223,6 +224,39 @@ existing test unmodified, watch it stay green — rather than reading the code a
 test kept and renamed to what it actually covers (a blank typed answer), a new test added for true EOF
 and confirmed, by forcing, to redden when `|| true` is removed while the blank-line test stays green.
 **Cost:** nil — caught in review, before commit.
+
+---
+
+### 11. `prune_claude_versions`'s "non-version entry" test measured nothing
+
+**Section 9, block B.** `prune_claude_versions` (9.4) keeps the live symlink's target plus the two
+highest `sort -V` version entries under `~/.local/share/claude/versions/` and removes the rest, with
+two independent guards excluding what it doesn't understand: a name-regex match and a `[ -f ]`
+plain-file check. The test "a non-version entry in the versions directory is left alone" asserted only
+that a stray `README.txt` and a directory `2.1.0-a-directory-not-a-file` **survived** the run — which
+is exactly what a prune that does nothing also produces. It never asserted that a genuinely prunable
+entry (`2.1.1`, present alongside two newer versions) was actually removed. The fixture compounded it:
+the directory's name was already excluded by the regex path, so the `-f` guard it claimed to cover was
+never reached at all — two mechanisms, one test, neither exercised.
+
+Deleting the entire function body (`return 0` as its first statement) left the test green. So did
+breaking each guard individually. The rest of the block B suite was sound: **4 of the 7 other new
+tests correctly went red** against the same do-nothing prune, which is what made this one assertion's
+silence visible rather than just another green line.
+
+**Found by:** the reviewer, auditing block B by breaking the mechanism two separate ways (the whole
+function, then the `-f` guard alone) and noticing this one test would not move either time — confirmed
+independently by the Architect with the strongest break available (`return 0`) before routing the
+finding back as a remediation block.
+**Fix:** the fixture now includes an actually-prunable file (`2.1.1`) whose removal the test asserts,
+so a do-nothing prune fails it; the directory fixture was renamed to a version-shaped name (`2.1.0`,
+oldest present) so it is a genuine deletion *candidate* that only the `-f` guard excludes, rather than
+a directory the regex would have rejected regardless. Both guards were then broken individually and
+confirmed — by forcing, not by reading — to redden this specific test and no other, then restored.
+**Cost:** nil — caught in review, before commit, one round after the worker's own (real, but partial)
+forced-failure check on the adjacent symlink-retention guard. **The lesson: forcing one guard to fail
+is evidence about that guard, not about the guard next to it — forcing the failure is per-assertion,
+not per-block.**
 
 ---
 
