@@ -176,7 +176,7 @@
       declared**, which is the case a conditional implementation gets wrong. Runtime behaviour was
       already measured by `5.0`: `{"mcpServers": {}}` is accepted, and a server registered inside the
       box via `claude mcp add --scope user` was suppressed, the host fixture logging nothing at all
-- [ ] 7.3 Verify: a declared server's tool is callable; a `.mcp.json` planted in the project is
+- [x] 7.3 Verify: a declared server's tool is callable; a `.mcp.json` planted in the project is
       ignored; the account's connectors do not appear in an interactive session — **two of three legs
       verified by the Architect 2026-08-22**; neither needed a TTY, since `claude -p` runs
       non-interactively via `docker exec` without `-it`. **(a) Declared tool callable: PASS** — with
@@ -185,10 +185,21 @@
       the already-running container through the existing directory mount with no rebuild.
       **(b) Planted `.mcp.json` ignored: PASS** — a `.mcp.json` declaring `plantedserver` was written
       into the writable project and confirmed present and readable **from inside the box**, yet the
-      session named only `hibfixture`. **OUTSTANDING: leg (c)**, the account's connectors, which needs
-      an interactive session and `/mcp` and is the Product Owner's. **Do not treat `5.0` as covering
-      it** — `5.0` measured a server registered in the box's own `$HOME` (C-5), a different population
-      from the account's connectors. See DEVLOG §7
+      session named only `hibfixture`.
+      **(c) Account's connectors absent: PASS** — **measured 2026-08-22 by the Architect**, driving a
+      real interactive TUI through a pty harness and typing `/mcp`. Under the launch line's exact flags
+      `/mcp` replied `No MCP servers configured.`; in the **positive control** — same box, same
+      directory, same session, flags removed — it listed **9 servers**, including the account's
+      connectors (`claude.ai Gmail · 28 tools`, `claude.ai Google Calendar · 9 tools`, plus 6 unused).
+      The control is load-bearing: a bare "no servers" is equally what a harness that never rendered
+      `/mcp` would produce. It also closes both populations at once — the control lists
+      `hib-home-bridge` (the box's own `$HOME`-registered C-5 server that `5.0` measured) *beside* the
+      account's connectors, and the launcher's flags suppress **both**.
+      Implemented by `lib/session.sh:149-151` (`--mcp-config … --strict-mcp-config`, landed in
+      `ca5eed5`); pinned by `test/session.bats`'s *"--strict-mcp-config is present even when host_mcp
+      servers ARE declared (never conditional)"* and *"argv assembles docker exec -it, the resolved
+      PATH, -w, and the full claude launch line"*. **This leg was never the Product Owner's** — it
+      needed a TTY, not a human judgement; see DEVLOG §9. See DEVLOG §7 for legs (a) and (b)
 
 ## 8. Documentation
 
