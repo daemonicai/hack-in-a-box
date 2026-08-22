@@ -56,18 +56,90 @@ interpret the log.
 `make image` builds the base image. It is **not** a gate — it needs a live Docker daemon — and no
 agent runs it; it is the Product Owner's, as `publish` and `clean` would be if this project had them.
 
-**The Makefile is yours (Architect), not the workers'.** When a block adds a script directory, a test
-suite, or a stack that the existing targets don't cover, *you* update the Makefile and say so in the
-DEVLOG. Note in particular that the gates scope themselves to `SHELL_FILES` (`hackinabox`,
-`lib/*.sh`) — a shell script added anywhere else is never syntax-checked, formatted, or linted. A
-worker that needs a target changed stops and reports it; it does not edit the Makefile, and it does
-not route around it by calling the raw toolchain.
+**The Makefile is yours (Architect), not the workers'.** When a block adds a test suite or a stack
+that the existing targets don't cover, *you* update the Makefile and say so in the DEVLOG. A worker
+that needs a target changed stops and reports it; it does not edit the Makefile, and it does not
+route around it by calling the raw toolchain.
+
+The gates scope themselves to `SHELL_FILES` — **every `*.sh` in the tree plus `hackinabox`, minus
+`docs/`**. That scope is *discovered*, so a shell script added in a new directory is gated the moment
+it appears and no one has to remember to widen anything. `docs/` is the one exception, holding
+preserved spike material that is reference rather than source. `make shell-files` prints the current
+scope; `test/gate-scope.bats` asserts it. If you ever narrow this to an explicit list, understand
+what you are giving up: an earlier version listed `hackinabox` and `lib/*.sh`, which scoped the gates
+to exactly the two files that existed at the time, and a broken script dropped into `image/` passed
+all five.
+
+### Boundaries — enforced by hooks, not by trust
+
+Three things belong to you alone: **the commits, the ticked boxes, and the decision to invoke an
+agent.** Those rules are written into every agent's prompt, and they are also enforced, because a rule
+that only exists as prose is one an agent under pressure to finish a block will eventually break.
+
+- **`.claude/hooks/dmons-guard.sh`** — a `PreToolUse` hook wired into each agent's own frontmatter, so
+  it sees that agent's tool calls and never yours. It blocks git writes, edits to `tasks.md`, the
+  `Makefile`, `CLAUDE.md` and `.claude/`, and any attempt to spawn another agent — across Bash *and*
+  the `ctx_*` tools, since those run commands too. The auditors (`reviewer`, `supervisor`) are further
+  confined to writing `DEVLOG.md` and nothing else.
+- **`.claude/hooks/dmons-tripwire.sh`** — a `PreToolUse`/`PostToolUse` pair on **your** Agent calls. It
+  records `HEAD` and each active change's tick count before an agent starts and re-checks after it
+  returns, so anything the guard didn't catch still surfaces — in your context, immediately, instead of
+  in a commit log nobody reads.
+
+**When the tripwire fires, it is telling you the block skipped a gate.** Don't accept the state and
+move on: read what landed, then `git reset --soft <the sha it names>` to put the work back in the tree
+without the agent's commit, untick anything you didn't tick, and run the block through the rest of the
+loop — reviewer, gates, your tick, your commit. Record it in the DEVLOG. The work is often fine; the
+problem is that nothing verified it, and that's exactly what the loop exists to do.
+
+Neither hook constrains you. You commit, you tick, you spawn the agents.
+
+### Verification that doesn't verify
+
+**A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
+failure and watch it fire, or you have not checked it — you have only read it.
+
+This is not a general maxim; it is this project's most expensive recurring defect. **Twelve instances
+so far — `docs/near-misses.md` is the count of record, and this line rots the moment it disagrees with
+it.** Fixes for a previous instance keep producing the next one, and **none was ever caught by a
+passing test suite** — by construction, because each *is* a passing suite that isn't measuring what it
+claims. They were caught by forcing failures, by reading across blocks, once by the Product Owner
+asking a question, once by the Product Owner running the tool for real, and once by a supervisor
+reading a section's *instrument* against the code it claimed to reproduce.
+
+**Forcing the failure once is necessary and not always sufficient.** Entry 9 is the Architect
+observing an *intermittent* property a single time and recording the lucky reading as a rule — which
+then propagated into a block brief as a prohibition, steering the work away from the correct design.
+For anything timing-dependent, repeat until you have a *number*; and treat a recorded measurement as
+more dangerous than wrong code, because code gets reviewed while a measurement gets cited.
+
+Three later instances sharpen that, and the last two are about **measurements**, not code:
+
+- **Forcing the failure is per-assertion, not per-block** (entry 11). One guard in a block was
+  genuinely forced red, and a *different* test in the same suite still passed against the function
+  replaced by `return 0`. Four of the others did go red — which is the only reason the hollow one
+  was visible at all.
+- **The instrument itself is evidence, and nothing reviews it** (entry 12). A brief described the
+  launcher's argv as three flags when it passes four; the omitted flag was precisely what suppressed
+  the thing then "discovered". It survived a reviewer, a supervisor round and six green gate runs,
+  because each checked the claim against the evidence post — and **the evidence post was the defect**.
+  No gate reads a citation against the file it cites. The line above was already right: a measurement
+  gets cited, not reviewed. Re-read the instrument against the code before trusting anything it produced.
+- **A measurement can change the state it measures** (shape 6, the newest and worst). Answering a
+  prompt wrote the key that suppresses it into the box's own `$HOME`, so every later run agreed with
+  the run that answered for a reason that run had created. **Repetition is no defence against this** —
+  it is exactly what it defeats. Ask not only *"did I repeat it"* but *"did measuring change what the
+  next measurement would see"*, and where state can accumulate, restore before re-measuring — checking
+  that restoring **one** thing actually left it clean.
+
+The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
+writing a guard, a trap, a gate, or a test — the specific shapes recur.
 
 ---
 
 # OpenSpec Workflow
 
-<!-- dmons-scaffold: 0.4.0 -->
+<!-- dmons-scaffold: 0.5.0 -->
 
 **This section is authoritative.** If a skill's behavior ever conflicts with what's written here,
 **follow this document.**
@@ -109,7 +181,8 @@ never spawn each other or any other subagent — they report back to you and you
 Every handoff in the DEVLOG (`→ @reviewer`, `❓ @architect`) is a *post*, not an invocation: the
 reviewer runs when **you** spawn it, the supervisor runs when **you** spawn it at section end. This
 keeps one thread holding the whole picture — if an agent could call the next one, the workflow's loops
-would run without you and the gates, ticks, and commits you own would be skipped.
+would run without you and the gates, ticks, and commits you own would be skipped. The agents have no
+Agent tool at all, so this is a fact about them rather than an instruction to them.
 
 All agents are defined for this repo. Delegate; don't shortcut by writing the implementation yourself.
 
@@ -172,7 +245,9 @@ see the section as a whole. Post it **before** any block of the section is commi
 1. **Brief the worker.** Post the brief to the DEVLOG (`[architect]`, under the block's `## N.`
    section): the block's tasks (`N.1`…`N.k`), the relevant spec excerpts, the binding ADR decisions
    that bind them, and the done-gates below. The worker shouldn't need to go hunting.
-2. **Worker implements the block** and reports back, posting to the DEVLOG as it goes.
+2. **Worker implements the block** and reports back, posting to the DEVLOG as it goes. If the boundary
+   tripwire fired on its return, deal with that **before** step 3 — an unreviewed, ungated commit is
+   not a starting point for a review.
 3. **Audit.** Spawn `reviewer` on the block diff (correctness, ADR compliance, OpenSpec scope, Bash
    idiom, container and shell safety). The reviewer posts its verdict to the DEVLOG.
 4. **Review loop.** Worker and reviewer resolve findings **in the DEVLOG thread** — reviewer posts
@@ -194,6 +269,25 @@ see the section as a whole. Post it **before** any block of the section is commi
    the reason in the DEVLOG **and** the commit body. Otherwise a failed gate sends you back to step 4,
    not to a commit.
 6. **Tick the boxes.** Mark every `- [x] N.M` in the block in `tasks.md`.
+
+   **Ticking a task that needs NO new code — the no-diff tick.** Sometimes a task turns out to be
+   already satisfied by an earlier section, and briefing a worker would produce a no-op or new scope.
+   Ticking it anyway is legitimate — but understand what it skips: **no worker means no diff, and no
+   diff means no reviewer ever sees it.** It is the one path through this workflow with no review at
+   all, which is precisely how a claim propagates as a citation without being checked. So a no-diff
+   tick must carry, in `tasks.md` and the DEVLOG:
+
+   - the **implementing `file:line` plus the commit sha** it landed in — a line number alone is a
+     dangling pointer once the file moves;
+   - the pinning tests **cited by name, not by line number** — line numbers rot the moment the change
+     is archived, and the archive is what a future reader has;
+   - the **gate exit lines on the ticking commit**, since the tick rests on those tests continuing to
+     pass and that is the only thing demonstrating they do;
+   - a **negative control for every hand-measured behavioural claim** — the measurement replaces the
+     reviewer here, so an uncontrolled one leaves the tick resting on nothing.
+
+   Decided by the Product Owner 2026-08-22, after `6.1`, `7.1` and `7.2` were each ticked this way.
+   All three were substantively right; the bar exists because *"right this time"* is not a process.
 7. **Commit — one conventional commit per block:**
    ```
    feat(<change-name>): <block summary> (N.1–N.3)

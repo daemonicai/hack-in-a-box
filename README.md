@@ -1,0 +1,178 @@
+# hack-in-a-box
+
+One command starts an unrestricted Claude Code session inside a container:
+
+```
+hackinabox <box> [claude-args...]
+```
+
+Claude Code on the host asks permission constantly, and every prompt breaks flow mid-thought. This
+project runs a session with permission checks disabled entirely — `--dangerously-skip-permissions` —
+on the premise that the *container*, not a permission prompt, is what makes that safe. Read the
+section below before you rely on that.
+
+## What this protects, and what it does not
+
+**Protects:** the host, and every other project on it. Exactly one **host** directory is writable per
+box — the project it was started for — plus whatever read-only mounts and host MCP servers its shape
+declares. A session cannot write to any host path outside that one directory, with one named
+exception: a box declaring `ssh_agent=yes` mounts the forwarded SSH agent socket read-write, because
+connecting to the agent protocol itself needs write access — that is the mechanism, not a leak of host
+files, and it is covered fully under the `ssh_agent=yes` bullet below. A session cannot see another
+box's files, either: each box's `$HOME` is its own private named volume, shared with no other box. The
+launcher always passes `--strict-mcp-config`; a `.mcp.json` planted inside the project cannot add a
+server the shape didn't declare — measured directly. `--strict-mcp-config` is designed to exclude the
+authenticated account's own claude.ai connectors the same way; that half is a design intent, not yet
+an observed outcome — it needs an interactive session and has not been checked.
+
+**What a box receives is wider than the shape file, and `hackinabox shape` is honest about that in its
+own printed output.** A shape declares mounts, host MCP servers, and `ssh_agent`, but two things reach
+every box by a route the shape never declares: the **generated config directory** (`settings.json` and
+`mcp.json`, mounted read-only) is handed to every box regardless of what it declares, and a box with
+`ssh_agent=yes` also receives a **copy of the host's entire `~/.ssh/known_hosts`** — see the "does not
+protect" bullet below for what that copy contains. Run `hackinabox shape <box>` to see the box's full,
+resolved set of openings, undeclared ones included, rather than treating the shape file itself as the
+complete list. `shape` labels a third line "not declared" too — the `$HOME` volume — but that one
+carries nothing in from the host: it's a Docker named volume holding the box's own state, not host
+content reaching the box, and it's already covered under "A box's `$HOME` volume holds its Claude Code
+credentials" below.
+
+**Does not protect: anything handed into the box.** The boundary is the container wall, not a sandbox
+inside it, and inside that wall a box's own `$HOME` is freely writable — that's what lets a session
+install a tool in one run and have it resolve in the next. Concretely:
+
+- **A box's `$HOME` volume holds its Claude Code credentials** — auth tokens and conversation
+  history — and anything running inside that box can read them. Removing that state is a deliberate,
+  separately-named action (`hackinabox reset`), never a side effect of anything else, precisely
+  because it's the one thing in this project capable of destroying it.
+- **A box runs with passwordless `sudo`.** Anything running inside it is effectively root *inside
+  that box*, not merely whatever privileges the invoking user had — a further amplifier of "anything
+  handed into the box."
+- **A box that declares `ssh_agent=yes` gets use of every key the host's SSH agent holds**, for as
+  long as the box runs — not a key scoped to the one project it was started for. Only the agent's
+  *socket* is mounted, never `~/.ssh` itself, so as far as the mount list goes no private key material
+  is copied into the box; that has not yet been swept with a key actually loaded in the host agent, so
+  treat it as well-founded rather than measured. Regardless, anything able to run a command in the box
+  can ask that agent to sign with any identity it holds.
+- **A box declaring `ssh_agent=yes` also receives a copy of the host's entire `~/.ssh/known_hosts`**
+  (see "Host prerequisites" below for the mechanism and why it exists) — measured at 9 entries, 5
+  distinct hosts, unhashed: plaintext hostnames of machines this Mac has connected to, readable by
+  anything running in any `ssh_agent=yes` box, including one started for an unrelated project. These
+  are public host keys, not private key material, so the point above still holds — but they are an
+  opening the shape file never declares, which is exactly what this section exists to surface.
+- **A declared host MCP server bounds what Claude Code *loads*, not what the box can *reach* over the
+  network.** `--strict-mcp-config` stops an undeclared server from being added to the session's tool
+  list. It does not stop the box reaching other host ports: `host.docker.internal` resolves to the
+  host for any process inside the box, declared or not, and a service bound to `127.0.0.1` on the
+  host answers a box exactly the same as it answers anything else on the host — loopback binding is
+  not a boundary here.
+
+Nothing here defends against a deliberate container escape, filters egress, or scopes credentials
+per-project. Those are accepted trade-offs, not oversights — see `openspec/changes/` for the
+reasoning, and `docs/adrs/` for the decisions this project treats as binding.
+
+## Day to day
+
+A box is a long-lived container tied to one project. First use creates it; every later use attaches
+to the already-running container in seconds.
+
+**A newly created box** always interrupts its first launch for an interactive login and the onboarding
+prompts — see "Budget for a first-run login and onboarding pass" below for what that involves and why
+it can't be pre-seeded. **Separately**, first use of any box — new or already authenticated — answers
+a workspace-trust dialog, once **per directory**. Because the launcher always opens a session in the
+box's project directory, a box that has already accepted trust for that directory does not see that
+dialog again.
+
+```
+hackinabox <box> [claude-args...]   start (or attach to) the box and launch Claude Code in it
+hackinabox shell <box>              open a plain interactive shell in the box, alongside a session
+hackinabox shape <box>              print the box's resolved shape: declared mounts, host MCP
+                                     servers and SSH agent forwarding, anything declared but missing
+                                     on the host, and the undeclared openings every box (or every
+                                     ssh_agent=yes box) gets regardless of what it declares
+hackinabox stop <box>               stop the box's container (state is kept)
+hackinabox rebuild <box>            reset the container from its image, keeping the $HOME volume
+hackinabox reset <box>              destroy the box's $HOME volume — credentials and history with it
+hackinabox list                     list every known box and its container/image state
+```
+
+A box's **shape** — which directory it can write to, which other paths it can read, which host MCP
+servers it can reach, and whether the host's SSH agent is forwarded to it — is declared outside the
+project, in a plain Bash fragment at `~/.hackinabox/boxes/<box>.sh`:
+
+```sh
+project="/path/to/the/project"
+readonly_mounts=("/path/to/some/reference/dir")
+host_mcp=("xcode=http://host.docker.internal:8765/mcp")
+ssh_agent="yes"
+```
+
+That file is never mounted into the box and is not writable from inside one, so a session cannot
+widen its own shape. A box's **contents** — the toolchains available inside it — come from a
+`Dockerfile` in the project itself, built `FROM hackinabox-base`; a session can edit that file freely,
+but only a human rebuild (`hackinabox rebuild`) applies a change to it.
+
+`hackinabox rebuild` resets `/` to the image and keeps the `$HOME` volume, so a session's own installed
+tools and shell customisations under `$HOME` survive; `hackinabox reset` is the only command that
+removes that volume, and asks for an explicit `yes` before it does. This is about what a *session*
+installs into `$HOME` at runtime, ad hoc — it is not licence to install a *project's* toolchains there
+in the `Dockerfile`; see "Adding project toolchains" below for why those two are different and why the
+rule for the latter is the opposite.
+
+A box also **prunes superseded Claude Code installs at start**, keeping the install currently in use
+together with the two highest-versioned, so a `$HOME` volume that has been self-updating for weeks doesn't
+quietly accumulate hundreds of megabytes of old versions. Nothing else in `$HOME` is touched — this is
+not a general cleanup, only the removal of superseded copies of that one tool.
+
+## Host prerequisites
+
+- **OrbStack running.** `hackinabox` drives the container runtime through the `docker` CLI; if the
+  daemon isn't reachable, preflight fails immediately with "the container runtime is not running" and
+  nothing else runs.
+- **`jq` on `PATH`.** Generating a box's `settings.json`/`mcp.json` needs it at runtime; preflight
+  checks for it before generation starts and fails with a named "'jq' is required but was not found on
+  `PATH`" if it's missing, rather than letting generation fail mid-way with a confusing `jq: command
+  not found`.
+- **An SSH agent loaded with the key you intend to use, if the box declares `ssh_agent=yes`.**
+  A *running* agent is not enough — `AddKeysToAgent`/`UseKeychain` are not set by default on macOS, so
+  an agent can be reachable and hold no identities. Starting a session checks this before creating
+  anything: it runs `ssh-add -l` against the host's own agent and, for an empty or unreachable agent,
+  dies with a message naming the problem and the fix ("run `ssh-add`" / "is one running?") — no
+  container, volume, or config directory gets created on that path. **`hackinabox rebuild` is the one
+  exception** — it deliberately skips this check, because whether the host agent holds an identity is
+  a launchability question, not one that bears on recreating a container from a shape that's already
+  in use; a `rebuild` on an `ssh_agent=yes` box with an empty agent still regenerates the config
+  directory and creates the container, with no agent diagnostic.
+- **`~/.ssh/known_hosts`, if the box declares `ssh_agent=yes`.** A box with `ssh_agent=yes` receives a
+  copy of the host's whole `~/.ssh/known_hosts`, regenerated on every start, so the box's first
+  connection to a host you've already verified from this Mac just works. **If the host has no
+  `known_hosts` file, the launcher writes an empty one silently** — this is not a launcher defect
+  requiring a fix, it's the correct behaviour (ssh warns rather than trusts on an unknown host either
+  way) — but it means the *first* push to a host you haven't connected to from this Mac before will
+  fail inside the box with `Host key verification failed.`, exit 128, and no launcher diagnostic names
+  the cause. If that happens, connect to the host once from the host shell (or otherwise populate
+  `~/.ssh/known_hosts`) and start the box again.
+- **Budget for a first-run login and onboarding pass, on every new box, even a project you've already
+  authenticated in another box.** Claude Code's onboarding state (`hasCompletedOnboarding`,
+  `hasTrustDialogAccepted`) lives in `~/.claude/.claude.json` inside the box's own `$HOME` volume, so
+  it cannot be pre-seeded — a freshly created box always interrupts its first launch for an interactive
+  login and the onboarding prompts, regardless of what `settings.json` was seeded with. Credentials
+  can't be shortcut by copying another box's `$HOME` either: one OAuth credential does not stay usable
+  in two boxes — a `$HOME` volume cloned from an already-authenticated box worked at first, then failed
+  minutes later with `OAuth session expired and could not be refreshed`, while the source box's own
+  credentials were untouched. The exact mechanism wasn't pinned down and doesn't need to be; the
+  practical rule is simpler — log in once per box, and don't try to clone credentials between boxes.
+  This is expected, not something to debug.
+
+## Adding project toolchains
+
+A box's contents come from the project's own `Dockerfile`, `FROM hackinabox-base` — but **where** a
+tool installs inside that image matters. Install project toolchains under `/usr/local` (or anywhere
+else outside `$HOME`), never into `$HOME` itself. The reason is mechanical, not a style preference: the
+`$HOME` volume is created once, the first time a box is created, and seeds from the image only at that
+moment — every later `hackinabox rebuild` replaces everything outside `$HOME` with a fresh copy of the
+image but leaves the volume untouched. A toolchain installed into `$HOME` in the `Dockerfile` is
+therefore frozen at whatever version was current the day the box was first created: a later `Dockerfile`
+change to it never reaches an existing box, no matter how many times you rebuild. Claude Code itself is
+the deliberate, documented exception — it installs into `$HOME` precisely so its own self-update
+mechanism survives a rebuild.

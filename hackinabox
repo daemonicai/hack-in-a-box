@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# hack-in-a-box — runs an unrestricted Claude Code session inside a per-project
+# OrbStack container. See CLAUDE.md and docs/adrs/ for the design.
+#
+# Per ADR-0003 this script's final act, once box lifecycle and shape
+# resolution land, is `exec docker exec -it <box> claude ...` — no
+# supervising process may sit between the terminal and the container. This
+# is the real entry point, not a placeholder: later sections extend the
+# dispatch below rather than replace it.
+#
+# This check runs before anything else — including sourcing lib/ — because
+# macOS ships bash 3.2.57 as /bin/bash and `#!/usr/bin/env bash` resolves by
+# PATH ordering (docs/near-misses.md #7). lib/shape.sh's box-name validation
+# uses `${name,,}`, a bash-4+ construct; under 3.2 it fails with a raw "bad
+# substitution" citing a library line number, with no `hackinabox:` prefix,
+# on the first command that names a box — while `--help` still exits 0 and
+# looks healthy. `make test` refuses to run under bash < 4 (Makefile), so
+# this path is never exercised by the suite; this guard is what stands in
+# its place, and it must not depend on anything sourced afterward.
+if [[ -z "${BASH_VERSINFO:-}" ]] || ((BASH_VERSINFO[0] < 4)); then
+  {
+    echo "hackinabox: bash 4+ required, found ${BASH_VERSION:-an unknown version} via \$PATH."
+    echo "hackinabox: macOS ships bash 3.2 as /bin/bash; install a newer one and put it ahead on PATH:"
+    echo "hackinabox:   brew install bash   (and ensure it precedes /bin on PATH)"
+  } >&2
+  exit 1
+fi
+
+set -euo pipefail
+
+hackinabox_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/log.sh
+source "$hackinabox_dir/lib/log.sh"
+# shellcheck source=lib/shape.sh
+source "$hackinabox_dir/lib/shape.sh"
+# shellcheck source=lib/config.sh
+source "$hackinabox_dir/lib/config.sh"
+# shellcheck source=lib/preflight.sh
+source "$hackinabox_dir/lib/preflight.sh"
+# shellcheck source=lib/box.sh
+source "$hackinabox_dir/lib/box.sh"
+# shellcheck source=lib/session.sh
+source "$hackinabox_dir/lib/session.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: hackinabox <box> [claude-args...]   start/attach and launch Claude Code
+       hackinabox shell <box>              open a shell in the box
+       hackinabox shape <box>              print the box's resolved shape
+       hackinabox stop <box>               stop the box's container
+       hackinabox rebuild <box>            reset / and keep the $HOME volume
+       hackinabox reset <box>              destroy the box's $HOME volume
+       hackinabox list                     list known boxes
+EOF
+}
+
+# print_shape BOX
+# hackinabox shape's body (task 4.3, extended by §6 block B). box-shape's
+# enumerability requirement — "all three opening types ... SHALL be
+# enumerable and declared" — is met by printing hib_shape_resolve's
+# already-completed result, not by a session discovering its own box from
+# the inside. A missing declared mount is part of the truth about a box
+# and is shown here; FAILING on one is 5.1's preflight job, not this
+# command's.
+#
+# §6 block B: this prints the mounts a box CREATED NOW, from the CURRENT
+# shape file, would receive (hib_box_create's full argument list), not
+# only the ones a shape file declares. Per ADR-0006, mounts and env are
+# frozen at `docker create`, so after a shape edit this and `docker
+# inspect` on an existing container diverge until `rebuild` — this
+# reports the shape file's intent, not the running container's state.
+# The ssh_agent=no case was measured against a real daemon on spike50 as
+# FOUR mounts where this used to report two; the ssh_agent=yes branch
+# below has not been compared against a real container. The generated
+# config directory and the $HOME volume are added by the launcher on
+# every box; the SSH agent socket is added only when ssh_agent=yes. All
+# are pure string/path accessors
+# (hib_config_dir, hib_config_container_dir, hib_box_volume_name,
+# hib_box_home_container, hib_box_ssh_socket_host/container) — none calls
+# docker or hib_config_generate, so this stays read-only and works on a
+# box that has never been started (its config directory need not exist).
+print_shape() {
+  local box=$1
+  hib_shape_resolve "$box"
+
+  local config_host config_container volume home_container
+  config_host=$(hib_config_dir "$box") || die "could not resolve the generated config directory for box '$box'"
+  config_container=$(hib_config_container_dir) || die "could not resolve the container config directory"
+  volume=$(hib_box_volume_name "$box") || die "could not resolve the volume name for box '$box'"
+  home_container=$(hib_box_home_container) || die "could not resolve the container's \$HOME mount point"
+
+  printf 'Box:         %s\n' "$HIB_SHAPE_BOX"
+  printf 'Shape file:  %s\n' "$HIB_SHAPE_FILE"
+  printf '\n'
+  printf 'Writable directory:\n'
+  printf '  host:      %s\n' "$HIB_SHAPE_PROJECT_HOST"
+  printf '  container: %s\n' "$HIB_SHAPE_PROJECT_CONTAINER"
+  printf '\n'
+  printf 'Read-only mounts:\n'
+  printf '  %s -> %s  (generated config directory; every box, not declared)\n' "$config_host" "$config_container"
+  if [[ ${#HIB_SHAPE_MOUNT_HOST[@]} -eq 0 ]]; then
+    printf '  (no other read-only mounts declared)\n'
+  else
+    local i
+    for ((i = 0; i < ${#HIB_SHAPE_MOUNT_HOST[@]}; i++)); do
+      printf '  %s -> %s  (declared)\n' "${HIB_SHAPE_MOUNT_HOST[$i]}" "${HIB_SHAPE_MOUNT_CONTAINER[$i]}"
+    done
+  fi
+  printf '\n'
+  printf 'Host MCP servers:\n'
+  if [[ ${#HIB_SHAPE_MCP_NAME[@]} -eq 0 ]]; then
+    printf '  (none declared)\n'
+  else
+    local i
+    for ((i = 0; i < ${#HIB_SHAPE_MCP_NAME[@]}; i++)); do
+      printf '  %s = %s\n' "${HIB_SHAPE_MCP_NAME[$i]}" "${HIB_SHAPE_MCP_URL[$i]}"
+    done
+  fi
+  printf '\n'
+  printf 'SSH agent forwarded: %s\n' "$HIB_SHAPE_SSH_AGENT"
+  if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]; then
+    local ssh_host ssh_container known_hosts_host known_hosts_container
+    ssh_host=$(hib_box_ssh_socket_host) || die "could not resolve the SSH agent socket's host path"
+    ssh_container=$(hib_box_ssh_socket_container) || die "could not resolve the SSH agent socket's container path"
+    printf '  %s -> %s  (read-write, not read-only; connecting to the socket needs write access)\n' "$ssh_host" "$ssh_container"
+    known_hosts_host=$(hib_config_known_hosts_path "$box") || die "could not resolve known_hosts's path for box '$box'"
+    known_hosts_container=$(hib_config_known_hosts_container_path) || die "could not resolve the container known_hosts path"
+    printf '  %s (inside the config directory above) -> %s\n' "$known_hosts_host" "$known_hosts_container"
+    printf '    a copy of the host'"'"'s ~/.ssh/known_hosts, regenerated every start; public host keys only, no private key material\n'
+    printf '    consumed via GIT_SSH_COMMAND, set to use this file for git over ssh\n'
+  fi
+  printf '\n'
+  printf 'Home volume, container HOME (read-write, every box, not declared):\n'
+  printf '  %s -> %s\n' "$volume" "$home_container"
+
+  if [[ ${#HIB_SHAPE_MISSING[@]} -gt 0 ]]; then
+    printf '\n'
+    printf 'Missing on host (declared but not present):\n'
+    local m
+    for m in "${HIB_SHAPE_MISSING[@]}"; do
+      printf '  %s\n' "$m"
+    done
+  fi
+}
+
+# list_boxes
+# hackinabox list's body (task 5.6). Known boxes are the shape files under
+# ~/.hackinabox/boxes/*.sh; this prints each one's container state and
+# image age (lib/box.sh owns both queries). hib_preflight_docker runs once
+# up front rather than once per box: a dead docker socket should stop the
+# whole listing loudly, not surface as an unexplained per-row gap. Must
+# not fail on a box that merely has a shape file and no container yet —
+# that state is exactly what `list` exists to report (lib/box.sh's
+# hib_box_container_state/hib_box_image_created never die on it).
+list_boxes() {
+  hib_preflight_docker
+
+  local -a names=()
+  local n
+  while IFS= read -r n; do
+    [[ -n "$n" ]] || continue
+    names+=("$n")
+  done < <(hib_box_known_names)
+
+  if [[ ${#names[@]} -eq 0 ]]; then
+    printf 'No boxes declared (add a shape file under %s/.hackinabox/boxes/).\n' "$HOME"
+    return 0
+  fi
+
+  local box state created
+  for box in "${names[@]}"; do
+    state=$(hib_box_container_state "$box") || die "could not determine box '$box''s container state"
+    created=$(hib_box_image_created "$box") || die "could not determine box '$box''s image age"
+    printf '%-20s %-12s image: %s\n' "$box" "$state" "$created"
+  done
+}
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    usage >&2
+    exit 1
+  fi
+
+  case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    shape)
+      [[ $# -ge 2 ]] || die "usage: hackinabox shape <box>"
+      print_shape "$2"
+      ;;
+    shell)
+      [[ $# -ge 2 ]] || die "usage: hackinabox shell <box>"
+      hib_shell_argv "$2"
+      # Per ADR-0003 the `exec` below is this script's last line for this
+      # arm: nothing may run after it, and it must not be inside a
+      # subshell, a pipeline, or a command substitution.
+      exec docker "${HIB_SHELL_ARGV[@]}"
+      ;;
+    stop)
+      [[ $# -ge 2 ]] || die "usage: hackinabox stop <box>"
+      hib_box_stop "$2"
+      ;;
+    rebuild)
+      [[ $# -ge 2 ]] || die "usage: hackinabox rebuild <box>"
+      hib_box_rebuild "$2"
+      ;;
+    reset)
+      [[ $# -ge 2 ]] || die "usage: hackinabox reset <box>"
+      hib_box_reset "$2"
+      ;;
+    list)
+      list_boxes
+      ;;
+    *)
+      # Bare invocation: hackinabox <box> [claude-args...]. hib_box_ensure_running
+      # (5.1/5.2) gets the container created-if-absent/started-if-stopped,
+      # regenerating settings.json/mcp.json as it goes; hib_session_argv
+      # (5.3/5.3a) assembles the exec'd `docker exec` invocation from
+      # HIB_SHAPE_* as it stands after that. Per ADR-0003 the `exec` below
+      # is this script's last line: nothing may run after it, and it must
+      # not be inside a subshell, a pipeline, or a command substitution.
+      hib_box_ensure_running "$1"
+      hib_session_argv "$@"
+      exec docker "${HIB_SESSION_ARGV[@]}"
+      ;;
+  esac
+}
+
+main "$@"

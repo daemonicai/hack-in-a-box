@@ -72,17 +72,36 @@ Additional decisions, from `docs/architecture-notes.md`:
 Single stack, so targets are unprefixed. Every tool is confirmed installed on this host. Each target
 prints `LABEL_EXIT:<n>` and exits with it.
 
+**`SHELL_FILES`** is the gates' scope: every `*.sh` in the tree, plus the `hackinabox` entry script,
+**minus `docs/`**. Discovery rather than an explicit list, so a script added in any later section is
+gated the moment it appears. `docs/` is the deliberate exception — it holds preserved spike material
+that is reference, not source, and `docs/spike/bootstrap-prototype.sh` does not satisfy `shfmt -i 2
+-ci`. `*.bats` files are excluded: `@test` is not valid Bash, so the syntax and lint gates would
+reject the suite; the test gate covers them.
+
 | Gate | Command | Exit label |
 |---|---|---|
-| build | `bash -n hackinabox lib/*.sh` | `BUILD_EXIT` |
-| test | `bats test/` | `TEST_EXIT` |
-| format | `shfmt -d -i 2 -ci .` | `FORMAT_EXIT` |
-| lint | `shellcheck -x hackinabox lib/*.sh` | `LINT_EXIT` |
-| validate | `openspec validate --all --strict` | `VALIDATE_EXIT` |
+| build | `bash -n` **per file** across `SHELL_FILES` | `BUILD_EXIT` |
+| test | `bats -r test/` | `TEST_EXIT` |
+| format | `shfmt -d -i 2 -ci $(SHELL_FILES)` | `FORMAT_EXIT` |
+| lint | `shellcheck -x $(SHELL_FILES)` | `LINT_EXIT` |
+| validate | `openspec validate <change> --strict`, per active change | `VALIDATE_EXIT` |
 
 `shfmt -d` is **check** mode — it prints a diff and exits non-zero without rewriting. There is no
 compile step for a Bash project, so `build` means a syntax check across all scripts. All five run
 non-interactively and exit non-zero on failure.
+
+Three details in that table are load-bearing and were each corrected after they let a gate report
+green over work it had not checked:
+
+- **`build` iterates.** `bash -n a.sh b.sh` syntax-checks **only `a.sh`** — every later argument
+  becomes a positional parameter of the script being checked, so a syntax error anywhere but the
+  first file exits 0. `shellcheck` and `shfmt` do accept file lists; `bash -n` does not.
+- **`test` needs `-r`.** Plain `bats test/` does not descend into subdirectories, so a suite
+  organised per capability would silently not run while `TEST_EXIT:0` claimed it had.
+- **`format` is scoped to `SHELL_FILES`, not `.`.** Scoping it is what keeps `docs/` ungated; the
+  cost is that `format` no longer covers files outside the scope by accident, which is why the scope
+  is discovered rather than listed.
 
 ## Risks / Trade-offs
 
@@ -108,7 +127,9 @@ non-interactively and exit non-zero on failure.
   appended sit above the split point and would become interactive-only.
   → Mitigation: lift already-appended lines into the new tail, or report clearly that it has not.
 - **Old Claude Code versions accumulate** under `~/.local/share/claude/versions/` in the volume.
-  → Mitigation: a prune step, if it ever matters.
+  → **Resolved 2026-08-22 (`9.4`)**: measured at 3 versions / 933 MB after 8 days on one box, ~320 MB
+  each, which Claude Code's own housekeeping does not remove. `image/bootstrap.sh` prunes at box
+  start, retaining the version in use together with the two highest-versioned installs.
 
 ## Migration Plan
 
@@ -123,8 +144,17 @@ Rollback is trivial and always available: the host `claude` install remains, per
 
 ## Open Questions
 
-- Does the auto-updater fire on **interactive** start, and does it interrupt? Print mode showed no
-  notice and no update; `claude update` works and survives a rebuild.
+- ~~Does the auto-updater fire on **interactive** start, and does it interrupt?~~ **Answered
+  2026-08-22: it fires, and it does not interrupt.** Measured through the launcher's real argv
+  against a box one version behind `latest`, with a negative control at `latest`. A new version is
+  downloaded and installed unprompted during a live session; the whole of what reaches the terminal
+  is one status line, `✔ Update installed · Restart to update`. The session keeps running the old
+  binary and picks the new one up on next start. **The delay is not a property** — 5 s, 7 s and
+  120 s were all observed from the TUI becoming live. The box had `autoUpdates=false`, and the
+  updater fired anyway across all three positives; `installMethod=native` and
+  `autoUpdatesProtectedForNative=true` sit alongside it, so that setting, already off, does not stop
+  a native install from updating itself. Whether some other control (an env var, a `settings.json`
+  key, a managed policy) stops it is unmeasured.
 - ~~Does `--strict-mcp-config` clear the connector list in an interactive `/mcp`?~~ **Answered
   2026-08-13: yes** — `/mcp` reported no servers in place of the eight connectors. C-5 is
   satisfiable, and the flag is mandatory in the launch path.

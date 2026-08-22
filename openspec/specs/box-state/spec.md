@@ -1,4 +1,9 @@
-## ADDED Requirements
+# box-state Specification
+
+## Purpose
+TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+
+## Requirements
 
 ### Requirement: Session state survives restart and rebuild
 
@@ -19,16 +24,23 @@ rebuild. Each box SHALL have its own persisted state, shared with no other box.
 
 ### Requirement: Authentication is a first-run cost only
 
-Authenticating Claude Code once per box SHALL be accepted as a first-run cost. The host's Claude Code
-credentials and session store SHALL NOT be mounted into a box. After the first authentication, no
-further authentication or workspace-trust interruption SHALL occur for that box.
+Authenticating Claude Code once per box SHALL be accepted as a first-run cost, together with the
+workspace-trust confirmation that a first session raises, scoped per project directory. The host's
+Claude Code credentials and session store SHALL NOT be mounted into a box. After the first
+authentication and workspace-trust acceptance for a box's project directory, no further
+authentication or workspace-trust interruption SHALL occur for that box on the launcher's path.
 
 #### Scenario: First run asks for authentication
 - **WHEN** a session starts in a newly created box
 - **THEN** it asks the Product Owner to authenticate
 
+#### Scenario: First run also confirms trust
+- **WHEN** a session starts in a newly created box
+- **THEN** it asks the Product Owner to trust the workspace
+
 #### Scenario: Later runs do not
-- **WHEN** a session starts in a box that has already been authenticated
+- **WHEN** a session starts in a box where authentication and workspace-trust have already been
+  accepted for its project directory
 - **THEN** it does not ask for authentication
 - **AND** it does not show a workspace-trust dialog
 
@@ -48,6 +60,30 @@ restart and rebuild.
 #### Scenario: An update persists across a rebuild
 - **WHEN** Claude Code is updated inside a box and the box's container is destroyed and recreated
 - **THEN** the updated version is still in use, rather than reverting to the image's version
+
+### Requirement: Superseded Claude Code installs are pruned at start
+
+A box SHALL remove superseded Claude Code installs from its `$HOME` volume at container start,
+retaining the install currently in use together with the two highest-versioned installs present.
+Pruning SHALL be limited to superseded Claude Code installs; no other content of the volume is
+removed.
+
+#### Scenario: Superseded installs are removed
+- **WHEN** a box holding more than two Claude Code installs starts
+- **THEN** installs (plain files) other than the one in use and the two highest-versioned ones are
+  removed
+
+#### Scenario: Only plain-file installs are removed
+- **WHEN** the versions directory holds an entry that is not a plain file, whatever its name
+- **THEN** it is retained
+
+#### Scenario: The install in use is retained even when it is not the newest
+- **WHEN** the install currently in use is not among the two highest-versioned ones
+- **THEN** it is retained
+
+#### Scenario: A box with two or fewer installs is left unchanged
+- **WHEN** a box holding two or fewer Claude Code installs starts
+- **THEN** nothing is removed
 
 ### Requirement: Box setup is applied idempotently at start
 

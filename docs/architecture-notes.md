@@ -32,17 +32,159 @@ Notes for `design.md`:
 - **ADR-0006 is what makes this possible.** A long-lived container accepts any number of concurrent
   `docker exec` attachments to the same box. Under the rejected ephemeral model the second tab would
   have been a *different* container with a different `/usr` — the feature would not have existed.
-- Mechanically it is the same shape as the main path: `exec docker exec -it <box> bash -l`. The
-  interactive shell reads `.bashrc`, which sources `~/.hackinabox/env.sh` (ADR-0005), so the human's
-  tab and the session's tool shells resolve identical `PATH`s. That property is worth an explicit
-  test — a human debugging a "works in my tab, not for Claude" difference is exactly the friction
-  this project exists to remove.
+- Mechanically it is the same shape as the main path: `exec docker exec -it <box> bash`. The
+  interactive shell reads `.bashrc`, so the human's tab and the session's tool shells resolve
+  identical `PATH`s. That property is worth an explicit test — a human debugging a "works in my tab,
+  not for Claude" difference is exactly the friction this project exists to remove.
+
+  **Corrected 2026-08-15 (`5.3a`'s measurement).** This note originally proposed `bash -l` and cited
+  `~/.hackinabox/env.sh`. Both were wrong, and the first would have defeated the very property the
+  paragraph asks for. `-l` runs the login path, where `/etc/profile` **resets** `PATH` for a non-root
+  user rather than augmenting it: measured live, it duplicates entries *and drops* `/usr/local/sbin`,
+  `/usr/sbin` and `/sbin`, so the human's tab would resolve a **different** `PATH` from the session's.
+  Plain interactive `bash` reads `.bashrc` directly and matches. The `env.sh` reference is superseded
+  by ADR-0005, which points `BASH_ENV` at `~/.bashrc` because that is where third-party installers
+  append. See "The 5.0 launch-flag spike" and `lib/session.sh`.
 - **It is contents access, not shape access.** The shell lands inside a box whose mounts, network
   and MCP config were fixed at creation time from outside, so S-2 is untouched. With ADR-0006's
   `sudo`, the human can do anything a session can — which is the point.
-- Open: whether it should refuse to open a shell on a box that is not running, or start it (probably
-  start it — F-1 argues one command should just work), and whether `hackinabox <box>` and
-  `hackinabox shell <box>` should share the create-if-absent path.
+- ~~Open: whether it should refuse to open a shell on a box that is not running, or start it, and
+  whether the two commands share the create-if-absent path.~~ **Decided 2026-08-15 by the Product
+  Owner (`9.3`): `shell` starts a stopped box but never creates one.** It refuses with a named
+  message when no box exists, pointing at `hackinabox <box>`. The reasoning is that asking for a
+  shell should never trigger a multi-minute image build as a side effect, while a box that merely
+  happens to be stopped should not cost a second command.
+
+### Shared Claude Code configuration across boxes — skills, plugins, global `CLAUDE.md`
+
+**Asked about 2026-08-13, explicitly as a question rather than a request. Deferred to post-v1 — not
+in scope for `boxed-claude-sessions`.** The Product Owner keeps a lot of shared skills and
+marketplace plugins and wondered whether a host directory (e.g. `~/.hackinabox/.claude`) could be
+mounted at `~/.claude` inside every box, instead of each box holding its own copy.
+
+The reason this is a *future investigation* and not a small change is that `~/.claude` is not one
+kind of thing. It holds two sets with opposite requirements:
+
+| Wants to be shared | Must stay per-box |
+|---|---|
+| `skills/`, `plugins/`, `agents/`, `commands/` | `.credentials.json` — auth |
+| `CLAUDE.md` — global instructions | `.claude.json` — per-project trust, MCP state |
+| `settings.json` | `projects/`, `sessions/` — history and `--resume` |
+
+Mounting the path wholesale merges them, and Claude Code writes into that directory constantly, so a
+read-only mount over the whole of `~/.claude` breaks it outright.
+
+Notes for whoever picks this up:
+
+- **A writable host mount already has a rejection on the record.** ADR-0005 rejected bind-mounting
+  host caches under C-3: *"it is ambient host filesystem access, and it is writable, so a box could
+  corrupt the host's own toolchain state."*
+- **This variant is sharper than the cache case it resembles.** `hooks/`, `skills/` and marketplace
+  `plugins/` are **executable code**, and `settings.json` can declare hooks. Sessions run
+  unrestricted. So a writable shared `~/.claude` lets box A plant a hook that box B executes on its
+  next start — cross-box *code execution*, where the rejected shared-cache proposal only reached
+  dependency poisoning. Same threat named in §6, worse payload.
+- Siting it under `~/.hackinabox/` rather than the host's real `~/.claude` does keep the host's own
+  Claude Code out of the blast radius. It does nothing about box-to-box.
+- **The read-only variant may need no new mechanism.** `box-shape` already makes declared read-only
+  mounts first-class, so a shared skills directory is arguably expressible the day section 4 lands,
+  with the shape file staying the single enumerable source of openings. The wrinkle is placement: it
+  cannot land *at* `~/.claude`, so it needs a read-only mount elsewhere plus bootstrap work to link
+  or copy it into place. That is real design work, not free.
+- **Two unknowns block a recommendation**, and neither was resolved when this was captured: whether
+  Claude Code follows symlinks out of `~/.claude/skills/` and `plugins/`, and whether plugins write
+  state back into their own directories. If they write back, read-only is not viable and the choice
+  collapses to per-box duplication versus the cross-box execution risk.
+- If pursued, this is a **new change proposal**, not an addition to `boxed-claude-sessions` — it
+  touches the `box-shape` capability and cuts against a recorded ADR-0005 rejection, so it needs its
+  own proposal and its own ADR rather than being folded into a change already in flight.
+
+## Durable constraints discovered during implementation
+
+*These outlive the change that found them. `tasks.md` and a change's `DEVLOG.md` both move into
+`openspec/changes/archive/` when the change ships, so a constraint recorded only there survives only
+inside an archived change — which is where nobody looks. Anything that binds future work lands here.*
+
+### `rebuild` must recreate the container, never restart it
+
+**Found 2026-08-13, sections 2 and 3.** Image layers, `ENTRYPOINT` **and** `ENV` all freeze into a
+container at `docker create`. A plain `docker start` therefore runs the **old** start-time bootstrap
+and regenerates the **old** file heads, and `ENV` changes never arrive at all — the bootstrap cannot
+repair `ENV`, because it arrives through the process environment rather than through a file.
+
+So `hackinabox rebuild` must be `docker rm` + `docker run`. If it ever reaches for `docker restart`,
+`box-state`'s *"an existing box receives newly added setup"* silently reverts to unmet, with nothing
+in the gates to catch it.
+
+Found twice independently — as `2b` in section 2's review and again as the `ENTRYPOINT` caveat in
+section 3's — and promoted late both times, which is why it is written here rather than left in a
+thread.
+
+### Claude Code's tool shell does not read `.bashrc` for `PATH`
+
+**Measured 2026-08-13, section 3 task `3.4`.** Claude Code's Bash tool is a persistent shell seeded
+from a snapshot in `~/.claude/shell-snapshots/`. Its `PATH` is the container process environment
+verbatim — character-for-character the image's `ENV PATH`. A child `bash -c` *does* get the augmented
+`PATH`, because it is non-interactive and so honours `BASH_ENV`; the tool shell is not a child bash.
+
+Consequences, all verified rather than reasoned:
+
+- `.bashrc` **does** reach the tool shell — the `nvm` *function* resolves there. It is `PATH`
+  specifically that does not survive, because the snapshot supplies functions while `docker exec`
+  supplies `PATH`. "`.bashrc` has no effect on the tool shell" is the wrong lesson and is false.
+- Needing a new shell after an install is normal host behaviour, so the mid-session case is
+  **host-parity**, not a defect (Product Owner, 2026-08-13), and `--resume` makes the recovery cheap.
+- The genuinely broken case is a *later* session not resolving an earlier session's install. The
+  launcher resolving the box's real shell `PATH` at launch and passing it into the session's process
+  environment is the fix (task `5.3a` of `boxed-claude-sessions`).
+- Because the tool shell is persistent, an in-session `export PATH=…` **does** survive to the next
+  tool call. That is the cheapest mid-session remedy and it works today.
+
+### An authenticated `$HOME` cannot be cloned between boxes
+
+**Found 2026-08-15, task `5.0`.** To avoid a second interactive login, a spike box's `$HOME` volume
+was cloned from an already-authenticated box (`cp -a`, ownership preserved, source read-only). An
+interactive session in the clone worked and rewrote `~/.claude/.credentials.json`; a print-mode run
+four minutes later failed with `Failed to authenticate: OAuth session expired and could not be
+refreshed`. The source box's own credentials file was untouched throughout, so it was not a
+concurrent refresh from that side. The mechanism was not chased and is not worth chasing; the
+constraint is that **one OAuth credential in two boxes does not stay usable in both**.
+
+Two things follow. **Every box costs one interactive login** — there is no seeding trick, and the
+onboarding state that would suppress the first-run dialogs lives in `~/.claude/.claude.json`, not in
+`settings.json`, so pre-writing settings does not avoid it either. And the "shared configuration
+across boxes" idea above now has evidence rather than only a hypothesis: `.credentials.json` is not
+merely *unwise* to share, it does not work.
+
+### A single-FILE bind mount does not survive `mktemp`+`mv`. Mount the directory
+
+**Found 2026-08-15 by the Product Owner running the launcher for real (`3.4` verification); corrected
+from a wrong conclusion recorded the same day.**
+
+`hib_config_write` writes a temp file and renames it. A single-file bind mount of the result does not
+reliably survive that: the container's entry becomes a dangling `-????????? ?` and every open returns
+`ENOENT`, until VirtioFS re-resolves some time later. Because `hackinabox <box>` regenerates the
+config and then *immediately* attaches, the session frequently opens the file inside that window and
+Claude Code exits with `Settings file not found: /run/hackinabox/settings.json (deleted)`.
+
+Measured, 8 trials of regenerate-then-immediately-read:
+
+| Mount shape | Failures |
+|---|---|
+| two single-file bind mounts | **4 / 8** |
+| one read-only **directory** mount at `/run/hackinabox` | **0 / 8** |
+
+**Mount the directory.** It keeps `hib_config_write`'s atomic rename — which exists so no reader ever
+sees a half-written file — while letting each `open()` resolve the name afresh. Writing in place
+instead would fix the mount and lose the atomicity, which is the wrong trade.
+
+**The correction matters more than the finding.** An earlier version of this section claimed the
+opposite — "OrbStack's VirtioFS share resolves by path", so the two files "may be mounted
+individually" — on the strength of **one** observation during `5.0`: a single regenerate-then-read
+that happened to land after the window closed. That single reading became a durable constraint here
+*and* an explicit instruction to section 5's worker not to use a directory mount. A property that is
+intermittent cannot be established by observing it once; it needs repetition, and the repetition is
+what turned 4/8 into a number instead of an impression. Entry 9 in `docs/near-misses.md`.
 
 ## Open, deliberately deferred to `opsx:propose`
 
@@ -198,14 +340,24 @@ cannot be exercised by driving a TTY from a tool harness:
   undeclared openings and latent auth interruptions. Recorded in ADR-0004; `--strict-mcp-config` is
   the mitigation and is now load-bearing for C-5. **Confirmed interactively:** launched with a
   declared config and the flag, `/mcp` reports *no servers* instead of the eight connectors.
-- **first-run onboarding/theme** selection — predicted first-run only
+- ~~**first-run onboarding/theme** selection~~ — **settled 2026-08-15 (`5.0`).** First-run only, and
+  **unavoidable**: the state that suppresses it lives in `~/.claude/.claude.json`
+  (`hasCompletedOnboarding`, `hasTrustDialogAccepted`), *not* in `settings.json`, so pre-seeding
+  settings does not help. Claude Code also **rewrites `~/.claude/settings.json` itself** — reordering
+  keys and adding its own — so that file is maintained by the application, not inert state a box
+  merely carries. Combined with the credential constraint above, every new box costs one login and
+  one onboarding pass.
 - **update notices** under F-5 — **partly settled 2026-08-13.** A box pinned to 2.1.200 ran a print-mode
   session with no notice, no interruption and no auto-update. `claude update` inside the box then
   fetched 2.1.231, and that new version survived both a restart **and** a rebuild (container
   destroyed, `$HOME` volume kept) — the ADR-0005 rule 2 claim, proved with a real version change.
-  **Still open:** whether the auto-updater fires on *interactive* start and whether it interrupts.
-  Note also that old versions accumulate under `~/.local/share/claude/versions/` in the volume, so
-  the launcher may eventually want a prune step.
+  **Advanced 2026-08-15 (`5.0`).** A box created at 2.1.232 auto-updated to 2.1.233 mid-spike across
+  a mix of interactive and print-mode runs, with **no interruption observed** and `claude doctor`
+  reporting `Auto-updates: enabled`. That is not yet a deliberate test of the *interactive start*
+  case, so `9.1` still wants one, but the failure it guards against did not occur in ordinary use.
+  **Accumulation is now measured, not suspected:** `~/.local/share/claude/versions/` held **three
+  versions totalling 907 MB after about two days**, per box, each box having its own volume. `9.4`'s
+  "if it proves necessary" is answered — it is.
 - ~~**F-6 in anger**~~ — **passed, 2026-08-13.** Terminal resize fine. `Ctrl-C` fine. `--resume`
   fine — the item §10.4.5 flagged as least likely to be free across the boundary, and the one whose
   failure would have reshaped the design. `less` pages correctly in a real terminal tab.
