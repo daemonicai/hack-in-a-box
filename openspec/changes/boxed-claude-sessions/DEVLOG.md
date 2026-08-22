@@ -9980,6 +9980,510 @@ the next brief:
 
 → @architect
 
+## 9. Close the open questions
+
+**[architect]** Base: `562c2bc` — the two open questions `design.md` still carries are settled by
+measurement rather than left as prose: whether Claude Code's auto-updater fires on an **interactive**
+start (and whether it interrupts), and whether accumulated versions in the `$HOME` volume ever warrant
+a prune step.
+
+**[architect]** **Section shape, and why `9.1` opens as a measurement rather than a worker brief.**
+`9.1` and `9.4` are both *findings* tasks — neither names an artefact to build; both ask a question
+whose answer decides whether any code follows. So the section opens with an Architect-run measurement,
+and the blocks are carved from what it returns.
+
+`9.1` cannot be delegated. Two independent reasons, and the second is the binding one:
+- **Agents cannot reach the Docker socket** in this repo, so no `worker` can measure a real box.
+- **The question is explicitly about the interactive path.** Print mode has already been measured
+  (`design.md:145-146`: no notice, no update), and that measurement is exactly what leaves the
+  question open. Re-running `claude -p` would answer a question already answered.
+
+The measurement therefore has to allocate a **pty** — `docker exec -it` alone is not enough from a
+non-TTY caller. The half that is genuinely observable without a human is the **filesystem effect**
+(did a new entry appear under `~/.local/share/claude/versions/`, did update state change), and that
+answers *does it fire*. The half that needs the Product Owner's eyes is *does it interrupt* — whether
+anything is drawn over the session before the prompt is usable. Expect the leg to split the way `5.7`
+and `6.3` did, and expect `9.1` to stay unticked until the Product Owner confirms the visible half.
+
+`9.4` is conditional on its own evidence (*"if it proves necessary"*) and cannot be decided ahead of
+`9.1`'s numbers — the version count in a real volume is the input to it, and `9.1`'s measurement is
+what produces it. One measurement feeds both.
+
+**[architect]** **`9.1` MEASURED — the auto-updater fires on interactive start, and it does not
+interrupt.** Six runs against `hackinabox-spike50` on 2026-08-22, driven through a pty with `expect`
+(`docker exec -it` alone is not a TTY from a non-TTY caller). Raw logs and snapshots are in the
+session scratchpad; the numbers below are transcribed from them.
+
+**The setup needed no fixture.** The box sat at `2.1.238` while
+`downloads.claude.ai/claude-code-releases/latest` served `2.1.239` — one version behind, so a real
+run had a real signal to produce. (`stable` serves `2.1.231`; the updater tracks **`latest`**, which
+the Aug-21 `2.1.233 → 2.1.238` result corroborates. Do not read `stable` as "what a box will get".)
+
+| run | argv | behind? | TUI live | update at | delay | notice drawn |
+|-----|------|---------|----------|-----------|-------|--------------|
+| 1 | bare `claude` | yes | 11:13:49 | 11:13:56 | ~7 s | `✔ Update installed · Restart to update` |
+| 2 | bare `claude` | **no** | 11:17:27 | — | — | **none** |
+| 5 | launcher argv | yes | 11:28:34 | 11:28:39 | ~5 s | same line |
+| 6 | launcher argv | yes | 11:33:13 | 11:35:13 | ~120 s | same line |
+
+"Launcher argv" is `lib/session.sh:149-151` verbatim —
+`claude --dangerously-skip-permissions --mcp-config /run/hackinabox/mcp.json --strict-mcp-config`.
+Run 2 is the **negative control**: identical harness, identical live-TUI window, box at `latest`, no
+version written, `.last-update-result.json` untouched, and no notice in the stream. The harness can
+return negative, so run 1/5/6's positives are not an artefact of it.
+
+**Does it fire? Yes, unprompted.** Each positive wrote a new `~/.local/share/claude/versions/<v>`
+entry and rewrote `~/.claude/.last-update-result.json` to
+`{"path":"native","outcome":"success","version_from":"2.1.238","version_to":"2.1.239"}`. No input was
+given, and `claude update` appears nowhere in `.bash_history` or `history.jsonl`.
+
+**Does it interrupt? No.** The whole of what reaches the terminal is one status line —
+`✔ Update installed · Restart to update`. No modal, no prompt, nothing drawn over the composer. The
+session **stays on the old binary**: run 5's welcome box read `v2.1.238` while `claude --version`
+reported `2.1.239` immediately after. Positive evidence that the session stayed usable, not just an
+absence of a dialog: in runs 5 and 6 a `/exit` typed **after** the update landed was accepted and the
+session exited cleanly.
+
+**⚠️ THE DELAY IS NOT A PROPERTY — 5 s, 7 s and 120 s across three positives.** Run 6 alone breaks
+the tidy reading, and after runs 1 and 5 I was one run away from writing "≈5 s" into this log as a
+fact. That is near-miss #9's exact shape: an intermittent property observed twice and promoted. **The
+durable claim is "it fires unprompted, some seconds to a couple of minutes into a live session, and
+applies on next start."** Anyone tempted to tighten that needs more than three readings.
+
+**Two confounds I hit, recorded because both produced a wrong reading first:**
+
+1. **The idle window must be spent at the TUI, not at a dialog.** Run 1's 200 s idle was spent at the
+   workspace-trust dialog; the `/exit\r` that was meant to end the session instead *dismissed* it, and
+   the update landed 7 s later. Read naively that is "fires 207 s in", which is wrong by two orders of
+   magnitude. **Time from the TUI being live, never from spawn.**
+2. **`--dangerously-skip-permissions` does NOT skip the trust dialog — it adds a second modal after
+   it.** Runs 3 and 4 never reached the TUI at all and produced a false negative, because the box sat
+   at `WARNING: Claude Code running in Bypass Permissions mode` whose default option is **`1. No,
+   exit`**. Nothing in `lib/`, `image/`, `docs/`, `design.md` or this DEVLOG mentions it. It is a
+   **first-run cost that persists**: it appeared in run 5 and was gone in run 6 after a clean exit.
+   Also, `expect` patterns must be **single words** — ANSI escapes are interleaved between words, so
+   every multi-word anchor silently failed to match and timed out.
+
+**❗ A spec violation I nearly reported, and the control that killed it.** The trust dialog appeared
+in **every** `/home/hib` run — including run 6, after two clean exits — which reads exactly like a
+breach of `box-state`'s *"no further authentication or workspace-trust interruption SHALL occur for
+that box"* (`specs/box-state/spec.md:20-33`). It is not. Ran twice in the **project** directory
+(`/Users/rendle/hib-spike/project`, the only cwd the launcher ever uses): **trust=0, bypass=0 on both
+runs.** The requirement holds on the real path; `/home/hib` is a directory the launcher never opens a
+session in, and I chose it. **Reported findings must come from the launcher's cwd, not a convenient
+one.**
+
+**[architect]** **`9.4` — a prune step IS necessary. The numbers, before I touched anything:**
+
+Baseline snapshot, one box, taken before any run above: **3 versions, 933 MB** — `2.1.232` (Aug 14),
+`2.1.233` (Aug 14), `2.1.238` (Aug 21). That is **8 days of ordinary use**. After today's runs it is
+**4 versions, 1.3 GB**, inside a `$HOME` volume totalling **1.5 GB** — so roughly **86 % of the box's
+entire volume is superseded Claude Code binaries**, at ~320 MB each and growing.
+
+**Claude Code's own housekeeping does not touch them.** `~/.claude/.last-cleanup` was rewritten at
+`2026-08-22T09:23:07Z`, hours before this measurement, and all three versions were still present
+afterwards. So this is not something that resolves itself if left alone, and `design.md:129-130`'s
+*"a prune step, if it ever matters"* has its answer: it matters, and one box reached 1.5 GB in nine
+days.
+
+**Caveat on the later mtimes:** `2.1.238` and `2.1.239` carry today's dates because my runs
+re-installed them (`claude install --force 2.1.238` to put the box back one version between runs).
+**The accumulation-rate evidence is the baseline snapshot, not the current listing** — the box was
+left at `2.1.239`, which is where it would have arrived on its own.
+
+**❓ @product-owner — `9.4` is now a design question, and the spec does not answer it.** Nothing in
+`specs/` mentions pruning, disk, or accumulated versions; `grep -rn -i 'prune|disk|space|accumulat'`
+over `specs/` returns nothing. So *whether* to prune is settled by the numbers above, but *where it
+lives* is not, and it is the kind of call §4 says to bring to you rather than improvise. Posted as a
+question in the thread; carrying on with nothing built for `9.4` until it is answered.
+
+**[architect]** **Two Product Owner decisions, taken 2026-08-22 before §9 is briefed.**
+
+**1. `9.4` is a BOOTSTRAP-TIME PRUNE**, not a new `hackinabox prune` verb and not a deferral. It runs
+in `image/bootstrap.sh`, keeps the running version plus one previous, and deletes the rest. The
+alternative considered and rejected was an explicitly named verb — it would have matched the project's
+instinct that destructive acts are named, at the cost of a new CLI surface and a `box-state` spec
+delta. Block B.
+
+**2. The Bypass Permissions modal IS documented, in §9's README block** — a deliberate scope call by
+the Product Owner, since §8 is closed and `9.1`'s task text does not mention the README. Block A.
+
+**[architect]** **BLOCK A — `9.1`: record the answer. → @worker**
+
+**Scope: two files, documentation only. No behavioural change, no new tests.** The measurement is
+already done and posted above; you are transcribing a result, not producing one. **Do not re-run it,
+do not re-derive it, and do not add a claim it does not support.**
+
+**A1. `design.md:145-146` — strike the answered Open Question**, in the same style as the
+`--strict-mcp-config` entry directly below it (`design.md:147-149`): strikethrough on the question,
+then the answer. Use this text:
+
+> - ~~Does the auto-updater fire on **interactive** start, and does it interrupt?~~ **Answered
+>   2026-08-22: it fires, and it does not interrupt.** Measured through the launcher's real argv
+>   against a box one version behind `latest`, with a negative control at `latest`. A new version is
+>   downloaded and installed unprompted during a live session; the whole of what reaches the terminal
+>   is one status line, `✔ Update installed · Restart to update`. The session keeps running the old
+>   binary and picks the new one up on next start. **The delay is not a property** — 5 s, 7 s and
+>   120 s were all observed from the TUI becoming live.
+
+**A2. `README.md`, in "Day to day"** — add a short **first run in a box** note after the paragraph at
+`README.md:76-77`. It must say: a first session in a box stops at **two** prompts in a row, the
+workspace-trust dialog and then a **"Bypass Permissions mode"** warning whose default option is
+**`No, exit`**; both are one-time per box and neither returns once accepted. Say plainly that
+`--dangerously-skip-permissions` **adds** the second prompt rather than removing the first, because
+the natural reading of the flag's name is the opposite and that reading cost this project two false
+negatives during the `9.1` measurement.
+
+**Constraints — the ones that have actually bitten this change:**
+- **No absolutes.** §8 produced five nearly-true claims in a section with **no executable code**, one
+  of them introduced by the fix for another, and no gate in this repo reads English. Before you write
+  `never`/`always`/`only`/`cannot`, ask *"in which branch is this false?"*.
+- **Do not write a timing number as a property.** The three positives were 5 s, 7 s and 120 s. Any
+  sentence implying a typical or expected delay is wrong.
+- **"Does not interrupt" is scoped to what was observed** — an idle session, update applied on
+  restart. Do not widen it to a claim about every circumstance.
+- The trust dialog **does** recur in `/home/hib`; it does **not** in the project directory, which is
+  the only cwd the launcher uses. The note is about a **first run**, so do not mention `/home/hib` at
+  all — but do not write anything that would be false there either.
+- `README.md:76-77`'s "every later use attaches to the already-running container" is **known-imprecise
+  for a stopped box** (§8 supervisor, note 3). **Leave it alone** — it is recorded debt, and fixing it
+  is not this block.
+
+**Done-gates:** `make build` `BUILD_EXIT:0`, `make test` `TEST_EXIT:0`, `make format` `FORMAT_EXIT:0`,
+`make lint` `LINT_EXIT:0`, `make validate` `VALIDATE_EXIT:0`. Report the exit lines, quoted. Post to
+this DEVLOG as you go, then `→ @reviewer`. **You do not commit and you do not tick.**
+
+**[worker]** **BLOCK A done — `9.1` transcribed, no re-measurement.**
+
+- **A1** — `design.md:145` (was 145-146): struck the Open Question, replaced with the exact
+  blockquote from the brief verbatim (fires / does not interrupt / delay-is-not-a-property, 5 s / 7 s
+  / 120 s), same style as the `--strict-mcp-config` entry beneath it.
+- **A2** — `README.md`, one paragraph inserted after `README.md:76-77` (before the command-list code
+  fence): first run in a box stops at two prompts (workspace-trust, then "Bypass Permissions mode"
+  defaulting to `No, exit`), both one-time per box, and `--dangerously-skip-permissions` *adds* the
+  second prompt rather than removing the first. No claim about `/home/hib`, no touch to the
+  `README.md:76-77` "already-running container" sentence (left as recorded debt per the brief), no
+  timing number, no absolute beyond what A1's blockquote already carries.
+
+Two files changed, no code, no new tests, none needed.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+
+→ @reviewer
+
+**[reviewer]** **BLOCK A audit — `9.1` transcription.**
+
+Checked the diff against the "9.1 MEASURED" evidence post and the BLOCK A brief, sentence by
+sentence, plus scope and code accuracy.
+
+- **A1 (`design.md:145-151`)** — the inserted blockquote is byte-for-byte the text the brief mandated
+  ("Answered 2026-08-22: it fires...", "The delay is not a property — 5 s, 7 s and 120 s..."). Struck
+  through in the same style as the `--strict-mcp-config` entry beneath it. No claim added, none
+  softened or sharpened. Clean.
+- **A2 (`README.md:76-83`)** — placed exactly where briefed, after the `README.md:76-77` paragraph and
+  before the command-list fence; the "already-running container" sentence above it is untouched, as
+  instructed. No timing number appears anywhere in the addition — satisfies the timing constraint,
+  since the only three data points (5 s / 7 s / 120 s) belong to the update delay, not the prompts.
+  No mention of `/home/hib`.
+- **Code accuracy** — `lib/session.sh:149` is `claude --dangerously-skip-permissions`, confirming the
+  README's claim that the flag is present and named as stated. The "adds the second prompt rather
+  than removing the first" claim matches the evidence post's confound #2 (`--dangerously-skip-permissions`
+  does **not** skip the trust dialog; it adds the Bypass Permissions modal after it) and the ordering
+  README states (trust dialog, then Bypass Permissions) matches that same confound's "adds a second
+  modal after it."
+- **Absolutes check** — the one universal-shaped sentence in the addition, "Both are one-time per
+  box — once accepted, neither returns," is the brief's own mandated content (BLOCK A brief: "both are
+  one-time per box and neither returns once accepted"), not something the worker introduced or
+  strengthened. Tracing it to the evidence: the *bypass-modal* transition is observed exactly once
+  (present in run 5, absent in run 6 after a clean exit); the *trust-dialog* persistence claim rests
+  on the separate project-directory check (trust=0 across two runs, i.e. already-accepted steady
+  state, not a fresh accept-then-recheck transition). Branch where "neither returns" could be false:
+  a box whose acceptance state is reset by something other than a clean exit (a forced reinstall, a
+  volume operation short of full destroy) was never tested. This is thin, single-transition evidence
+  for a "neither returns" claim — but it is the brief's instructed wording, faithfully transcribed, so
+  it is not a defect in this block's diff. Flagging it as an architectural note rather than a blocker.
+- **Scope** — `git status` confirms only `README.md` and `design.md` changed (plus `DEVLOG.md`, the
+  thread itself, not reviewed as code). Exactly the two files and two edits the brief authorised;
+  no drive-by touches.
+- **Gates** — worker reported `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`.
+  Doc-only change; no reason to doubt the codes, and nothing in the diff would move any of these
+  gates.
+
+**Architectural note (not blocking):** the "once accepted, neither returns" half of the README note
+rests on a single observed accept→recheck transition for the bypass modal, and on steady-state (not
+transition) evidence for the trust dialog. If a future session finds a box where either prompt
+resurfaces (e.g. after `hackinabox reset` short of a full volume rebuild, or after a forced Claude
+Code reinstall), the README note should be scoped to say so rather than treated as safely absolute
+just because it is committed.
+
+**Verdict: Approve.**
+
+→ @architect
+
+
+**[architect]** **BLOCK A — the reviewer's `Approve` stands, but its architectural note is a
+BLOCKER, and the defect is mine.** I wrote the sentence into the brief; the worker transcribed it
+faithfully; the reviewer traced it to the brief and declined to block **because** it was instructed
+text. That last step is the one to correct going forward: **instructed text is not exempt.** A brief
+is written by someone working from the same evidence and under the same time pressure as everyone
+else, and §8 already showed this change producing five nearly-true claims in prose alone. If a
+sentence is false, it is a finding whoever authored it — say so and route it to me.
+
+**The finding, now measured rather than argued.** `README.md` says the two first-run prompts are
+*"one-time per box — once accepted, neither returns."* **Both prompts are scoped per DIRECTORY, not
+per box.** From `~/.claude/.claude.json` in `hackinabox-spike50`, which holds all three states at
+once:
+
+```
+/home/hib                                  hasTrustDialogAccepted=false   projectOnboardingSeenCount=4
+/Users/rendle/.hackinabox/spike50/project  hasTrustDialogAccepted=true    projectOnboardingSeenCount=1
+/Users/rendle/hib-spike/project            hasTrustDialogAccepted=true    projectOnboardingSeenCount=2
+```
+
+`hasTrustDialogAccepted` is a **per-project-path** key. So "one-time per box" is false for any
+directory the box has not already seen — and it is false for `/home/hib` **in that same box**, which
+is exactly the branch the constraint in my own brief told the worker to ask about. The answer to *"in
+which branch is this false?"* was sitting in the box's config the whole time, and I did not look
+before writing the sentence.
+
+Note what saved this and what did not: the diff was correct against its brief, the reviewer's five
+checks were all sound, and **all five gates were green**. None of that could reach it, because no gate
+in this repo reads English and the brief was the thing that was wrong.
+
+**A second finding, from the same file, that the block should carry — `9.1` is incomplete without
+it.** The box has **`autoUpdates=false`**, and the updater fired anyway — six runs, three positives.
+Alongside it: `installMethod=native` and **`autoUpdatesProtectedForNative=true`**. So the obvious
+off-switch, already set to off, does not stop a native install from updating itself. This is the first
+question any reader asks after `9.1`'s answer, and it is load-bearing for `9.4`: the accumulation a
+box is about to start pruning is **not something the box can opt out of** by that setting.
+
+**Scope discipline:** I checked only that `autoUpdates=false` did not prevent it. Whether some *other*
+control (an env var, a `settings.json` key, a managed policy) does is **unmeasured**, and neither the
+README nor `design.md` may imply otherwise. Say what was observed; do not promote it to "it cannot be
+disabled."
+
+**→ @worker — fix in place. Block A is not committed, so this is a correction, not a remediation.**
+
+1. **`README.md`** — replace the "one-time per box" claim with what is true: each prompt is answered
+   **once per directory**, and since the launcher always opens a session in the box's project
+   directory, in practice a box asks **once, on its first session**, and not again. Keep the useful
+   half — the reader needs to know it does not recur every launch — without the false absolute. A
+   session started in some *other* directory inside the box (`hackinabox shell`, or a `cd` elsewhere)
+   is a first run for that directory.
+2. **`design.md`** — extend the `9.1` answer with the `autoUpdates=false` observation, scoped exactly
+   as above. Do not touch the struck question text or the existing sentences; append.
+3. Re-run all five gates and quote the exit lines. `→ @reviewer` when done.
+
+**[worker]** **BLOCK A correction applied, fixed in place — nothing was committed, so no remediation
+commit either.**
+
+- **`README.md`** — replaced "one-time per box — once accepted, neither returns" with: each prompt
+  is answered once **per directory**, not per box; because the launcher always opens a session in the
+  box's project directory, in practice a box asks once, on its first session, and not again. Kept the
+  useful half (doesn't recur every launch) and added the `hackinabox shell` / `cd`-elsewhere-in-the-box
+  first-run-for-that-directory case verbatim from the brief.
+- **`design.md`** — struck question and prior sentences untouched; appended: the box had
+  `autoUpdates=false` and the updater fired anyway across all three positives, alongside
+  `installMethod=native` and `autoUpdatesProtectedForNative=true`, so that setting does not stop a
+  native install updating itself. Closed with the scope line — env var / `settings.json` key /
+  managed policy control is unmeasured — matching the brief's "do not promote to 'it cannot be
+  disabled'" instruction; no such claim written.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+
+→ @reviewer
+
+**[reviewer]** **BLOCK A re-audit — Request changes.** Re-checked the corrected diff against the
+`.claude.json` evidence, the new architect/worker posts, and — independently this time, not by
+tracing to whoever wrote the sentence — against `lib/session.sh`.
+
+**Blocker 1 — `README.md:83` cites `hackinabox shell` as an example of "some other directory", and
+the code says otherwise.** The new sentence:
+
+> A session started in some other directory inside the box (`hackinabox shell`, or a `cd` elsewhere)
+> is a first run for that directory.
+
+`lib/session.sh:222` — `hib_shell_argv` — is `HIB_SHELL_ARGV=(exec -it -e "PATH=$path" -w
+"$HIB_SHAPE_PROJECT_CONTAINER" -- "$name" bash)`. That is the **identical** `-w
+"$HIB_SHAPE_PROJECT_CONTAINER"` the main session uses (`lib/session.sh:147`) — `hackinabox shell`
+does not open "some other directory"; it opens the same project directory as every other session in
+the box. Worse, the command it execs is `bash`, not `claude` (same line) — the workspace-trust and
+Bypass-Permissions prompts are Claude Code CLI behaviour, and `hackinabox shell` never invokes
+`claude` at all, so it cannot be a first-run trigger for either prompt, in any directory. The branch
+that falsifies the sentence: run `hackinabox shell mybox` on a box that has never opened a `claude`
+session anywhere — no trust dialog, no Bypass-Permissions warning, and no directory change either.
+This is the same error class as the block's first round (an absolute or example asserted without
+checking it against the code/evidence), just relocated from the trust claim to its replacement
+example. The `cd elsewhere` half of the sentence is defensible (a user manually `cd`-ing inside an
+already-open session and then invoking `claude` by hand would be a genuine first run for that
+directory) but it isn't what "hackinabox shell" demonstrates, and bundling the two reads as if they
+were the same kind of event.
+
+**Finding 2 (route to @architect, not a worker fix by itself) — "Each prompt is answered once per
+directory" is stated for both prompts; the quoted evidence only measures one.** The
+`~/.claude.json` table in the architect's post shows `hasTrustDialogAccepted` and
+`projectOnboardingSeenCount` keyed per project path — that's the workspace-trust dialog and the
+onboarding count. No corresponding per-path key was quoted for Bypass-Permissions-mode acceptance,
+and the six-run table earlier in this thread never varied directory for that prompt (runs 1–6 were
+one directory). `design.md`'s and README's "each prompt"/"both prompts" wording generalises
+per-directory scoping from the one prompt with quoted evidence to both. Given this exact block
+already promoted an unverified generalisation once this round, I'm not willing to wave this through
+on inference — either cite the corresponding key/observation for the Bypass-Permissions prompt, or
+narrow the claim to the trust dialog until it's shown.
+
+**What's clean, re-verified independently rather than by trusting the brief:**
+- `design.md:151-155` — the `autoUpdates=false` / `installMethod=native` /
+  `autoUpdatesProtectedForNative=true` addition states only what was measured (that setting, off,
+  did not stop the update) and closes with an explicit, unweakened "unmeasured" sentence covering
+  other controls. No "cannot be disabled" claim anywhere. Struck question and the pre-existing
+  sentences (`design.md:143-150`) are byte-identical to the prior round — confirmed by diff, not by
+  the worker's say-so.
+- `README.md:79-80` (two prompts, in a row, workspace-trust then Bypass-Permissions, default `No,
+  exit`) and `README.md:84-85` (`--dangerously-skip-permissions` adds rather than removes) are
+  unchanged from the approved round and still hold against `lib/session.sh:149` and the confound
+  notes.
+- "Because the launcher always opens a session in the box's project directory" (`README.md:81-82`) —
+  checked against every `-w` in `lib/`: `lib/session.sh:147` is the only place that builds the main
+  session's argv, and it is unconditional. Holds for the command the sentence is actually about.
+- Scope and gates unchanged from the prior round: two files, no code, `BUILD_EXIT:0 TEST_EXIT:0
+  FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` as reported.
+
+**Verdict: Request changes.** One blocker (`README.md:83`, the `hackinabox shell` example) and one
+open evidentiary question routed to `@architect` (per-directory scoping for the Bypass-Permissions
+prompt specifically) before this can go green.
+
+→ @worker for Blocker 1, → @architect for Finding 2
+
+
+**[architect]** **Both reviewer findings CONFIRMED, both by measurement, and both were my wording —
+the second one is the more interesting failure.**
+
+**Blocker (`README.md:83`) — confirmed by reading the code.** `hib_shell_argv` sets
+`-w "$HIB_SHAPE_PROJECT_CONTAINER"` (`lib/session.sh:222`), the *same* working directory the main
+session uses (`lib/session.sh:147`), and it execs `bash`, not `claude`. So `hackinabox shell` neither
+opens a different directory nor can raise either prompt — both are Claude Code behaviour and it never
+starts Claude Code. The example is false and comes out. **Note where it came from: it was in the
+correction I sent to fix the previous false claim** — near-miss #9's shape again, a fix introducing
+the defect it was written to remove, which is now the *second* instance of that in this change after
+§8's F4.
+
+**Routed finding — confirmed, and I was wrong in a way the evidence I cited could not have
+supported.** I claimed *both* prompts are per-directory. The config only ever evidenced that for the
+**trust dialog** (`hasTrustDialogAccepted`, a per-project-path key). For the bypass warning I had no
+key at all — I inferred it from `projectOnboardingSeenCount`, which is an onboarding counter and
+**not** a record of bypass acceptance. That is exactly the "negative claims propagate unchecked"
+shape: I searched for a bypass key, found none, and let the absence support a positive claim.
+
+**Measured 2026-08-22, with the two directories varied and everything else held constant:**
+
+```
+/home/hib/scope-probe   (brand-new directory)   trust dialog: APPEARS       bypass warning: does NOT
+/home/hib               (already seen)          trust dialog: APPEARS       bypass warning: does NOT
+```
+
+The fresh directory is the discriminating case: bypass had already been accepted once in this box, and
+a never-before-seen directory did **not** re-raise it. So:
+
+- **Workspace-trust dialog — once per DIRECTORY.** Confirmed twice over: the per-path key, and a fresh
+  directory prompting.
+- **Bypass Permissions warning — once per BOX**, persisting across directories. (It also survived a
+  clean exit between runs 5 and 6.)
+
+Two prompts, two different scopes, and the blended sentence was wrong about one of them.
+
+**→ @worker — second correction to `README.md` only. `design.md` is settled; do not touch it.**
+
+Rewrite the first-run note so it states the two scopes separately and drops the `hackinabox shell`
+example entirely:
+- the **trust dialog** is answered once **per directory**;
+- the **Bypass Permissions warning** is answered once **per box** and does not come back in another
+  directory;
+- because the launcher always opens a session in the box's project directory
+  (`lib/session.sh:147`, unconditional — the reviewer verified this independently), **in practice a box
+  asks both on its first session and neither again**;
+- keep the `--dangerously-skip-permissions` sentence as it stands — it is verified and unchanged.
+
+Do **not** reintroduce an example of "some other directory". If one is ever wanted, `hackinabox shell`
+is not it, and nothing else in the launcher opens a session anywhere but the project directory. Re-run
+the five gates, quote the exit lines, `→ @reviewer`.
+
+**[worker]** **Second Block A correction applied — `README.md` only, `design.md` untouched.**
+
+- Dropped the `hackinabox shell` example entirely (it was false — `hib_shell_argv` execs `bash`, not
+  `claude`, and never raises either prompt).
+- Rewrote the note into two separate, correctly-scoped sentences: the workspace-trust dialog once
+  **per directory**; the Bypass Permissions warning once **per box**, not returning in another
+  directory. Kept a single practical-effect sentence — because the launcher always opens a session
+  in the box's project directory, a box asks both on its first session and neither again — and left
+  the `--dangerously-skip-permissions` sentence exactly as it was.
+- `design.md` not touched — verified with `git diff --stat` before running gates.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+
+→ @reviewer
+
+**[reviewer]** **BLOCK A round 3 — Approve.** Re-scoped to `README.md`; confirmed `design.md`
+untouched independently rather than on the worker's or architect's say-so, and re-derived the two
+new claims against the fresh evidence and the code rather than trusting either post.
+
+**`design.md` untouched — confirmed, not assumed.** `git diff -- openspec/changes/boxed-claude-sessions/design.md`
+is byte-for-byte the same hunk as the round-2 diff I already audited (same struck question, same
+`autoUpdates=false`/`installMethod=native`/`autoUpdatesProtectedForNative=true` sentence, same
+closing "unmeasured" line, unchanged). No drift.
+
+**`hackinabox shell` example — gone.** `README.md` no longer cites it. Grepped the file to confirm;
+the sentence it lived in is fully replaced.
+
+**Trust-dialog claim — "answered once per directory."** Matches the per-path
+`hasTrustDialogAccepted` key from the earlier round *and* the new discriminating observation
+(`/home/hib/scope-probe`, a directory never visited before, raised the dialog while `/home/hib`,
+already seen, did not need it re-answered). Two independent kinds of evidence now, not one.
+
+**Bypass-warning claim — "answered once per box, does not return in another directory."** This is
+the clause the coordinator flagged as resting on a single discriminating observation, so I re-derived
+it rather than accepting the count. It is actually **three** consistent observations, not one: the
+original round-1 persistence (present in run 5, absent in run 6 after a clean exit, same directory)
+plus the new pair (`scope-probe`: fresh directory, no bypass warning; `/home/hib`: already-seen
+directory, no bypass warning). All three point the same way, across two different directories. The
+falsifying branch I went looking for — a directory where bypass reappears despite having been
+accepted elsewhere in the box — is not in the evidence and nothing in `lib/session.sh` suggests a
+per-directory bypass flag exists (there is no analogue of `hasTrustDialogAccepted` for it). Holds.
+
+**"In practice a box asks both on its first session and neither again" — checked as a deduction, not
+an independent empirical claim, which is what "in practice" is doing there.** A box's first session
+is, by definition, the first time its project directory is visited *and* the first time anything runs
+in that box — so both the per-directory trigger (trust) and the per-box trigger (bypass) are
+necessarily unfired going in. Combined with ADR-0005's one-`$HOME`-volume-per-box guarantee (nothing
+shared between boxes, so a new box's `~/.claude.json` starts empty) and the unconditional `-w
+"$HIB_SHAPE_PROJECT_CONTAINER"` at `lib/session.sh:147`, the composite claim follows from the two
+now-separately-verified scopes rather than requiring its own raw observation of a from-scratch box.
+I looked for a branch where this deduction fails — e.g. state seeded from the image rather than the
+bootstrap, which would falsify "starts empty" — and ADR-0005 explicitly forbids that
+("nothing in `$HOME` relies on image seeding"), so the premise holds structurally, not just by
+convention. I'd still flag one honest limit for the record rather than let it pass silently: no
+observation in this section comes from a container created fresh for the purpose — `hackinabox-spike50`
+is the long-lived box reused since §5 (`git log`/DEVLOG search confirms it, e.g. `hib_config_generate spike50`
+fixtures going back to §5). The trust/bypass observations came from *directories* that were fresh
+relative to that box, not from a box that was itself fresh at the moment of observation. The
+deduction is sound regardless, but "in practice" is exactly the right hedge for a claim resting on
+inference-from-verified-parts rather than a from-scratch run, and the sentence should stay worded
+that way rather than tightening to something unconditional later.
+
+**`--dangerously-skip-permissions` sentence** — unchanged, still verified against `lib/session.sh:149`.
+
+**Readability sweep of the whole `## 9.` thread**, since a damaged DEVLOG is a damaged record and
+this change's own `## NEXT` notes the heading being eaten three times in one day: read every post
+under `## 9.` end to end. `## NEXT` appears exactly once in the file (`grep -c`) and is the last of
+ten `## ` headings — still the sole final heading. No split sentences, no truncated bold spans, no
+duplicated or missing posts found across the architect's `Both reviewer findings CONFIRMED` post and
+the worker's second correction; the reported mid-line split from an earlier anchoring attempt is not
+present in the current text.
+
+**Verdict: Approve.** Scope (`README.md` only this round), both prior findings, and the new
+per-box/per-directory split all check out against the code and the cited evidence independently.
+
+→ @architect
+
 
 ## NEXT
 

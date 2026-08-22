@@ -142,8 +142,17 @@ Rollback is trivial and always available: the host `claude` install remains, per
 
 ## Open Questions
 
-- Does the auto-updater fire on **interactive** start, and does it interrupt? Print mode showed no
-  notice and no update; `claude update` works and survives a rebuild.
+- ~~Does the auto-updater fire on **interactive** start, and does it interrupt?~~ **Answered
+  2026-08-22: it fires, and it does not interrupt.** Measured through the launcher's real argv
+  against a box one version behind `latest`, with a negative control at `latest`. A new version is
+  downloaded and installed unprompted during a live session; the whole of what reaches the terminal
+  is one status line, `✔ Update installed · Restart to update`. The session keeps running the old
+  binary and picks the new one up on next start. **The delay is not a property** — 5 s, 7 s and
+  120 s were all observed from the TUI becoming live. The box had `autoUpdates=false`, and the
+  updater fired anyway across all three positives; `installMethod=native` and
+  `autoUpdatesProtectedForNative=true` sit alongside it, so that setting, already off, does not stop
+  a native install from updating itself. Whether some other control (an env var, a `settings.json`
+  key, a managed policy) stops it is unmeasured.
 - ~~Does `--strict-mcp-config` clear the connector list in an interactive `/mcp`?~~ **Answered
   2026-08-13: yes** — `/mcp` reported no servers in place of the eight connectors. C-5 is
   satisfiable, and the flag is mandatory in the launch path.

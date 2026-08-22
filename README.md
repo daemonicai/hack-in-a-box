@@ -76,6 +76,14 @@ reasoning, and `docs/adrs/` for the decisions this project treats as binding.
 A box is a long-lived container tied to one project. First use creates it; every later use attaches
 to the already-running container in seconds.
 
+**First run in a box** stops at two prompts in a row: a workspace-trust dialog, then a "Bypass
+Permissions mode" warning whose default option is `No, exit`. The workspace-trust dialog is answered
+once **per directory**; the Bypass Permissions warning is answered once **per box** and does not
+return in another directory. Because the launcher always opens a session in the box's project
+directory, in practice a box asks both on its first session and neither again. Note the direction of
+`--dangerously-skip-permissions` here: it *adds* the second prompt rather than removing the first,
+which is the opposite of what the flag's name suggests.
+
 ```
 hackinabox <box> [claude-args...]   start (or attach to) the box and launch Claude Code in it
 hackinabox shell <box>              open a plain interactive shell in the box, alongside a session

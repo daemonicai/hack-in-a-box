@@ -203,7 +203,17 @@
 
 ## 9. Close the open questions
 
-- [ ] 9.1 Determine whether the auto-updater fires on interactive start and whether it interrupts
+- [x] 9.1 Determine whether the auto-updater fires on interactive start and whether it interrupts —
+      **measured 2026-08-22**: it **fires** and it does **not** interrupt. Six pty-driven runs against
+      a real box, three through the launcher's own argv (`lib/session.sh:149-151`), with a **negative
+      control** at `latest` that produced no version, no rewritten `.last-update-result.json` and no
+      notice. A new version installs unprompted mid-session; the whole of what reaches the terminal is
+      one status line, `✔ Update installed · Restart to update`, and the session keeps running the old
+      binary until next start. **The delay is not a property** — 5 s, 7 s and 120 s were all observed.
+      `autoUpdates=false` did **not** prevent it (`installMethod=native`,
+      `autoUpdatesProtectedForNative=true`); whether any other control does is unmeasured. Evidence and
+      both confounds are in the DEVLOG under `## 9.`; recorded in `design.md` Open Questions and
+      `README.md`
 - [x] 9.2 Confirm `--strict-mcp-config` clears the account connector list in an interactive `/mcp` —
       **confirmed 2026-08-13**: `/mcp` reports no servers. Keep a regression test for it
 - [x] 9.3 Decide whether `hackinabox shell` starts a stopped box and whether it shares the
