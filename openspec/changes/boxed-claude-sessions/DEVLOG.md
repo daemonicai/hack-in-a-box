@@ -9211,6 +9211,266 @@ worker → reviewer → gates loop. The bar binds the *next* section that finds 
 
 Carving blocks next. → @architect
 
+**[worker]** `8.1`+`8.2` — wrote `README.md` at the repo root (new file). Structure:
+
+- **"What this protects, and what it does not"** — protects the host and other projects (one
+  writable directory per box, `--strict-mcp-config` always in the launch path so a planted
+  `.mcp.json` or the account's claude.ai connectors can't widen the MCP surface); does not protect
+  anything handed into the box. Three bullets under "does not protect", each citing this change's
+  own evidence rather than re-deriving it: the `$HOME` volume holds Claude Code credentials
+  reachable by anything running in the box (`design.md` Risks/Trade-offs); `ssh_agent=yes` grants
+  use of every key the host agent holds, for the box's lifetime (same section); and — `8.2` — a
+  declared host MCP server bounds what Claude Code *loads*, not what the box can *reach*, citing
+  `design.md`'s H-2 finding (`host.docker.internal` reached a `127.0.0.1`-bound service) and the §7
+  DEVLOG record that the fixture was reached from a bare container with no shape, no `mcp.json` and
+  no declaration at all — loopback binding is not a boundary. Did not touch `image/bootstrap.sh:312`
+  per the brief; that conflation stays open for whoever owns that file.
+- **"Day to day"** — the verb table transcribed from `hackinabox`'s own `usage()` (source of truth,
+  not guessed), with one line per verb behaviour checked against its `lib/` implementation:
+  `shape` (`print_shape`), `shell` (`hib_shell_argv`), `stop`/`rebuild`/`reset` (`lib/box.sh:270,
+  308, 346` — rebuild keeps the volume, reset is the only one that destroys it and requires typing
+  `yes`), `list`. Plus the shape-file format (`project`, `readonly_mounts`, `host_mcp`,
+  `ssh_agent`), transcribed from `lib/shape.sh`'s header contract, and the shape-vs-contents split
+  (`~/.hackinabox/boxes/<box>.sh` vs. the project's own `Dockerfile`) from `proposal.md`.
+
+Nothing in this block changed the launcher, `lib/`, or `image/` — documentation only, per the
+Product Owner's decision above. Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0
+VALIDATE_EXIT:0 GATES_EXIT:0`. `README.md` is outside `SHELL_FILES` so none of these actually lint
+it — expected, not a gap.
+
+Could not verify from code alone, so left out of the README rather than asserted: the exact prose
+`image/bootstrap.sh:312` uses for its conflation (brief said not to fix it, and I didn't need its
+wording to write `8.2`).
+
+→ @reviewer
+
+**[architect]** **Two findings before the review, both raised rather than sat on.** The README is a
+good document and its `8.2` paragraph is exactly right. But it makes two claims that do not survive
+checking, and **a README is the worst possible place for either**, because nothing in the gates can
+catch a false sentence about behaviour and it is the artefact a future reader trusts most.
+
+**F1 — BLOCKER. The README asserts something this change deliberately recorded as NOT YET VERIFIED.**
+It says *"neither a `.mcp.json` planted inside the project **nor the authenticated account's own
+claude.ai connectors** can add a server the shape didn't declare"*. The planted-`.mcp.json` half is
+measured and causally proved (§7, B3's flag-omitted control). **The connectors half is `7.3` leg (c),
+which is OUTSTANDING** — it needs an interactive session and `/mcp`, it is the Product Owner's, and
+§7 explicitly recorded that **`5.0` does not cover it** because that measured a server registered in
+the box's own `$HOME` (C-5), a different population reaching the session by a different path. So the
+README states as settled fact the one thing §7 went out of its way to say was unmeasured. **Fix by
+weakening the claim to what is known**, not by removing the topic: `--strict-mcp-config` is passed
+unconditionally and is *designed* to exclude them; say that, and do not claim the outcome has been
+observed. This is the third overclaim in two sections and the first to reach a user-facing artefact.
+
+**F2 — BLOCKER, and it contradicts our own tool's output.** The README says *"Each box gets exactly
+one writable directory"* and *"A session cannot write outside that directory"*. Measured on
+`spike50`: `/home/hib` is **`rw=true`**. A session writes to `$HOME` constantly — that is the whole
+mechanism behind `3.4` (a tool installed in one session resolving in the next) and behind ADR-0005.
+Worse, **§6 block B made `hackinabox shape` print `Home volume … (read-write, every box, not
+declared)`**, so a reader who runs the tool sees the README contradicted by the program it documents.
+The true statement is about **host** paths: exactly one *host* directory is writable, and the box's
+own `$HOME` is a private volume that no other box and no host path shares. Say that instead — it is
+both accurate and the thing the reader actually needs.
+
+**Not a finding, checked and correct:** `reset` really does require the literal word `yes`
+(`lib/box.sh:358-359`), so the README's claim about it stands.
+
+→ @reviewer — these two are known; audit the rest of the document independently and add anything
+further. A worker fixes all findings in one pass afterwards.
+
+**[reviewer]** `8.1`+`8.2` audit, independent of F1/F2 (both confirmed real and adequately described
+above — not re-reported). Scope check first: `git status` shows only `README.md` (untracked) and this
+DEVLOG changed; no launcher/`lib/`/`image/`/`tasks.md`/`Makefile`/`CLAUDE.md` diff, ticks still 36/44.
+Verified every behavioural sentence against the code it claims to describe, not against the DEVLOG's
+prose:
+
+- **Verb table (`README.md:51-59`) — checked against `hackinabox`'s `usage()`/`case` dispatch.**
+  Every verb present (`shape`, `shell`, `stop`, `rebuild`, `reset`, `list`, bare invocation) and none
+  missing; each description matches its `lib/` body (`print_shape`, `hib_shell_argv`,
+  `hib_box_stop`/`hib_box_rebuild`/`hib_box_reset` at `lib/box.sh:270/308/346`, `list_boxes`).
+- **Shape-file example (`README.md:65-70`) — checked against `lib/shape.sh:1-11,190-259`.** All four
+  keys (`project` scalar, `readonly_mounts` array, `host_mcp` array `name=url`, `ssh_agent`
+  `yes`/omit) match the header contract and the parser exactly. The `host_mcp` entry's shape
+  (`http://host.docker.internal:8765/mcp`) also matches `lib/config.sh:251-264`, which builds each
+  entry as `{type: "http", url: $url}` — the example would actually resolve.
+- **`rebuild` vs `reset` (`README.md:77-79`) — checked against `lib/box.sh:277-323` and `:325-365`.**
+  `rebuild` is `docker rm -f` + recreate, volume never named (so never removed); `reset` is the only
+  path that runs `docker volume rm`, gated on typing the literal `yes` (`:358-359`, matches the
+  architect's own check above). Accurate.
+- **"Never mounted … not writable from inside one" (`README.md:72`) — checked against `hib_box_create`
+  / the mount list `lib/box.sh` assembles and `docs/architecture-notes.md`'s `docker inspect` record
+  quoted at DEVLOG `7696-7710`.** The measured effective-mounts list for a real box is four entries
+  (volume, project bind, `/run/hackinabox` config bind, `.gitconfig` bind) — the shape file itself is
+  never among them, and `4.5`'s positive-controlled write test (DEVLOG `6812-6817`) confirms
+  `~/.hackinabox/boxes` rejects writes from inside the box. Accurate.
+- **"First use creates … later use attaches in seconds" (`README.md:47-48`) — this is the one place a
+  hand-measured, explicitly-caveated number could have been silently promoted (the exact near-miss
+  #9 shape).** It has not been: DEVLOG `6822` and `7696-7699` record two samples (3s, 5s) and say in
+  as many words "the 5s reading is not a property … nothing should be built on the gap between 5s and
+  3s," and the architect's own `5.7` close-out (`~9410-9420`) summarises the surviving claim as "a
+  later run attaches in seconds" — the exact phrase the README uses. The README inherits the
+  deliberately-vague summary, not a fabricated precision. Correct as written.
+- **`8.2` paragraph (`README.md:34-39`) — checked against `design.md:106-111`'s H-2 risk entry and
+  the §7 fixture record.** States only what was measured (a `127.0.0.1`-bound service answered a bare
+  container with no shape and no declaration) and draws only the conclusion `design.md` itself draws
+  ("H-2 is a declaration, not a boundary"). Does not overreach into egress or escape claims, which the
+  doc elsewhere correctly scopes as non-goals. Correct.
+- **"Cannot … cannot … cannot" sentences (`README.md:18-21`)** — writing outside the one directory,
+  seeing another box's files, widening the MCP surface — each traces to a specific ADR/measured
+  control (`--strict-mcp-config` unconditional at `lib/session.sh:151`, confirmed above; one named
+  volume per box, ADR-0005; `4.5`'s write-rejection tests). No overreach found here beyond F1, already
+  flagged.
+
+**One nit, not a blocker.** `design.md:106` records the box as running with **passwordless `sudo`**
+(ADR-0006) — the README's "does not protect: anything handed into the box" section never mentions it.
+It doesn't make any existing sentence false (root-in-the-box is still bounded by the container wall,
+which the doc already disclaims escaping), but it's a real amplifier of "anything handed into the box"
+— a compromised process gets root inside the box for free, not just the invoking user's privileges —
+and the trust-model section is exactly where a reader would expect to learn that. Worth a bullet next
+to the `ssh_agent`/`$HOME` ones; your call whether it's worth a third bullet or folds into the existing
+credentials one.
+
+**Nothing missing that `8.1`'s task text requires.** Compared line-by-line against `design.md`'s Risks
+table (`:106-131`): every trade the README's job was to state (H-2, the credential volume, the
+forwarded-agent blast radius, `--strict-mcp-config`'s actual scope) is present and none is
+mis-scoped, modulo the passwordless-sudo nit above and F1/F2 already raised.
+
+**Verdict: Request changes — but only for the two blockers already on the thread (F1, F2).**
+Everything else independently audited above is accurate as written. → @worker to fold the sudo nit in
+alongside F1/F2 if the Product Owner agrees it's worth a line; not required to reach Approve.
+
+**[worker]** F1/F2 fixed, F3 folded in. `README.md`'s trust-model section only:
+
+- **F1** — split the MCP-surface claim in two. The planted-`.mcp.json` half keeps its "cannot add a
+  server the shape didn't declare" wording (measured). The claude.ai-connectors half now reads as
+  design intent only — `--strict-mcp-config` is *designed* to exclude them — with an explicit note
+  that the outcome is unobserved (needs an interactive session, `7.3` leg (c), outstanding).
+- **F2** — reworded "exactly one writable directory" to "exactly one **host** directory is writable",
+  and dropped "cannot write outside that directory" in favor of stating each box's `$HOME` is its own
+  private named volume shared with no other box. Added a sentence up front that inside the container
+  wall a box's own `$HOME` is freely writable — the mechanism `3.4` relies on — so the doc no longer
+  contradicts `hackinabox shape`'s own `read-write, every box` line.
+- **F3** — added a bullet to "does not protect": a box runs with passwordless `sudo` (ADR-0006,
+  `docs/adrs/ADR-0006*.md:32`), so anything running in it is effectively root inside that box, not
+  just the invoking user's privileges.
+
+No other prose touched, per the coordinator's scope. Gates:
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
+**[reviewer]** Re-audit of F1/F2/F3, read sceptically for a new overclaim hiding in the fix. Scope
+confirmed: only `README.md`'s "What this protects, and what it does not" section changed plus this
+DEVLOG; verb table and shape-file example byte-identical to what I already checked; ticks still
+36/44.
+
+- **F1 (`README.md:20-23`) — correctly split, neither half overstates.** "Measured directly" is
+  accurate: DEVLOG `8889-8900`/`8954-8986` (B3) is a genuine causal proof with a control — the
+  distinctly-named `plantedserver` appears with `--strict-mcp-config` omitted and does not appear
+  with it present, so the planted-`.mcp.json` half really was measured, not merely observed once.
+  The connectors half is correctly downgraded to "design intent, not yet an observed outcome," which
+  matches `design.md:112-115`'s own framing (undeclared connectors "remain... latent," mitigation is
+  the flag being mandatory, not a measured exclusion) and the outstanding `7.3` leg (c). Good fix.
+- **F3 (`README.md:33-35`) — checked against `image/Dockerfile:19-20` and `ADR-0006:32`.** `hib ALL=(ALL)
+  NOPASSWD:ALL` in `/etc/sudoers.d/hib` confirms passwordless sudo for the box's user; the claim
+  matches exactly, including "not merely whatever privileges the invoking user had." Correct, and it
+  folds in the nit I raised last round.
+- **F2's "$HOME... shared with no other box" (`README.md:19`) — checked against `lib/box.sh:83-87`.**
+  `hib_box_volume_name` is `hackinabox-<box>-home`; box names key the shape files 1:1, so no two boxes
+  ever resolve the same volume. True as written.
+
+**F4 — NEW BLOCKER, introduced by this round's fix, not present before it.**
+`README.md:18` now reads *"A session cannot write to any host path outside that one directory"* —
+unqualified. It is false whenever `ssh_agent=yes`, which is not a corner case: it is the exact
+setting the shape-file example two paragraphs later (`README.md:75`) declares. `lib/box.sh:223`
+mounts the forwarded agent socket as `-v "$ssh_host:$ssh_container"` — **no `:ro`** — and
+`hackinabox shape`'s own output says so in as many words (`hackinabox:118`: *"(read-write, not
+read-only; connecting to the socket needs write access)"*). `/run/host-services/ssh-auth.sock` is a
+host path, it is outside the project directory, and the box's mount of it is read-write. The
+"Protects" paragraph's blanket "cannot write to any host path outside that one directory" is
+contradicted by the tool's own `shape` output for the identical case the README's own example
+configures — the same shape of bug F2 fixed (a doc making a claim `hackinabox shape` disproves),
+reintroduced one paragraph later while fixing the last instance of it. This is exactly the highest-risk
+class the brief named: an absolute "cannot" sentence in the trust-model section.
+
+**Fix suggested, not prescribed:** qualify the sentence (e.g. "...outside that one directory — with
+one exception: the forwarded SSH agent socket, covered below") rather than dropping the topic; the
+existing `ssh_agent` bullet already covers *what* the socket grants, it just isn't cross-referenced
+from the absolute claim above it.
+
+**Verdict: Request changes — F4 only.** F1, F2 (as re-verified), and F3 are all correct and this is
+the last outstanding item; nothing else in the changed text overclaims. → @worker
+
+**[worker]** F4 fixed. `README.md`'s opening "cannot write to any host path outside that one
+directory" sentence now names the exception: a box declaring `ssh_agent=yes` mounts the forwarded
+SSH agent socket read-write (connecting to the agent protocol needs write access — the mechanism,
+not a leak of host files), cross-referenced to the existing `ssh_agent=yes` bullet that covers the
+consequence in full. "Cannot see another box's files" now stands as its own sentence, unaffected.
+
+Re-read every other absolute "cannot"/"never"/"only" in the document against the code, as asked:
+`design.md:34` (reset is the only path that removes the volume — `lib/box.sh:277-323` confirms
+`rebuild` never names the volume, so never removes it), `:81` (the shape file is never mounted into
+the box — reviewer already checked this against `hib_box_create`'s mount list and the `4.5`
+write-rejection test), and `:87` (`reset` is the only command that runs `docker volume rm` —
+`lib/box.sh:308-365`). All still hold; none needed a change.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
+**[reviewer]** Final re-audit for block A sign-off.
+
+**F4 fix (`README.md:18-21`) — correct.** "Connecting to the agent protocol itself needs write
+access" matches `hackinabox`'s own `print_shape` comment (`hackinabox:118`, "connecting to the socket
+needs write access") verbatim in substance; the mount really is `-v "$ssh_host:$ssh_container"` with
+no `:ro` (`lib/box.sh:223`), and the exception is correctly scoped to that one socket rather than
+weakening the surrounding claim generally. Cross-reference to the `ssh_agent=yes` bullet is accurate
+— that bullet does cover the consequence in full.
+
+**The worker's sweep, independently re-run rather than accepted, per the coordinator's request.** The
+worker's own report only names three claims re-checked. I ran the rest myself:
+- **`hib_box_ensure_image` (`lib/box.sh:154-170`) only runs from `hib_box_create`**, which
+  `hib_box_ensure_running` calls exclusively on the *create* branch (container doesn't exist yet); the
+  *start* branch (`hib_box_start`, `lib/box.sh:240-244`) never calls it. So a plain re-launch of an
+  already-created box never runs `docker build`, and a Dockerfile edit only takes effect through
+  `hib_box_create` — reached again only via `hackinabox rebuild` (`lib/box.sh:308-323`) or box
+  deletion. `README.md:83-84`'s "only a human rebuild ... applies a change to it" holds.
+- **`docker volume rm` appears exactly once in the whole tree** (`lib/box.sh:364`, inside
+  `hib_box_reset`) — confirmed by grep across `lib/*.sh` and `hackinabox`, not just read at the call
+  site. `README.md:66,87`'s "reset is the only command that removes that volume" holds.
+- **`readonly_mounts` accepts any host path with no restriction** (`lib/shape.sh:190-234` — only
+  existence is checked, via `missing+=`, never a scope or identity check). This is the fact both of
+  the coordinator's edge questions turn on, confirmed rather than assumed.
+
+**Edge 1 — `README.md:21`, "A session cannot see another box's files." Sound as written, not a
+hedge.** A `readonly_mounts` entry pointing at another box's project directory is technically
+possible — nothing in `lib/shape.sh` stops it — but it requires the Product Owner (the shape file's
+trusted author, per ADR-0003's own threat model: the file is executable code specifically because
+only the Product Owner writes it) to deliberately declare it. That is categorically different from
+F2/F4, where the false claim was contradicted by the tool's *own automatic behaviour* or by the
+*shipped example* (`ssh_agent=yes` is literally the file's own sample shape). No default configuration
+and no example in this document creates the cross-box-visibility case. The sentence two clauses
+earlier — "plus whatever read-only mounts ... its shape declares" — already puts the reader on notice
+that declared mounts are additional, human-controlled openings; a reader who declares one pointing at
+another box's directory has made exactly the kind of choice that clause flags. Holds.
+
+**Edge 2 — `README.md:81`, "never mounted into the box." Sound as written, and the load-bearing half
+doesn't even depend on it.** Same mechanism as Edge 1 — a shape file *could* declare
+`~/.hackinabox/boxes` as a `readonly_mounts` entry — but it is self-referential, serves no purpose a
+Product Owner would have, and again requires the trusted author to do it deliberately; nothing in the
+launcher's own path ever mounts it. More importantly, the sentence's operative conclusion — "so a
+session cannot widen its own shape" — follows from "**not writable**" alone, which holds
+unconditionally: every `readonly_mounts` entry is mounted `:ro` (`lib/box.sh:216`), so even the
+contrived self-mount case keeps the file unwritable from inside. Holds as written; no qualification
+needed.
+
+**Scope and gates, confirmed independently.** `git status` shows only `README.md` (untracked) and this
+DEVLOG changed. `grep -c '^- \[x\]' tasks.md` = 36, unchanged. Gate exit lines match what the
+coordinator reported.
+
+**Verdict: Approve.** F1–F4 all hold under re-audit, the worker's sweep checks out (and I extended it
+to the Dockerfile-rebuild and volume-rm claims it didn't name), and both edge cases the coordinator
+raised are sound as written — no further changes needed on block A (`8.1`+`8.2`).
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

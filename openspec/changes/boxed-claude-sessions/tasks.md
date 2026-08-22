@@ -192,9 +192,9 @@
 
 ## 8. Documentation
 
-- [ ] 8.1 Write the README: what the boundary protects (the host and other projects) and what it does
+- [x] 8.1 Write the README: what the boundary protects (the host and other projects) and what it does
       not (anything handed into a box), per the trust model
-- [ ] 8.2 State that host MCP declaration bounds what Claude Code loads, not what the box can reach
+- [x] 8.2 State that host MCP declaration bounds what Claude Code loads, not what the box can reach
       over the network
 - [ ] 8.3 Document the host prerequisites: OrbStack running, and an SSH agent loaded with the key
       (`AddKeysToAgent` / `UseKeychain`, which are not set by default)
