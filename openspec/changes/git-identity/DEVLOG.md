@@ -20,10 +20,18 @@ looked identical and nothing but `docker inspect` would have shown the differenc
 
 Box git is **2.39.5**, matching design.md's premise (`GIT_CONFIG_GLOBAL` needs ≥ 2.32).
 
-**Every command in the three transcripts below was run as
+**The in-box commands in the transcripts below were run as
 `docker exec -u hib hackinabox-spike50 sh -c '…'`.** The `$ ` prompts are for readability; they
-are not a second shell. See the attribution post at the end of `## 0.` for what pins them to that
-container rather than to its stale lookalike.
+are not a second shell. Two exceptions, both host commands sitting in posts that are otherwise
+in-box: `docker inspect …` and `shasum ~/.gitconfig`.
+
+**How strongly each transcript is attributed, stated exactly** — this section's own failure mode
+is transcript imprecision, so it is not summarised: the **negative control** carries the
+container's hostname in git's error output and is pinned by it (see the attribution post at the
+end of `## 0.`). The **positive control** ran in the same repo seconds later in the same
+invocation, so it inherits that. The **before-state** and **restoration** transcripts carry no
+such marker and are attributed by my assertion alone. That is weaker, and it is enough here only
+because 3.1's finding rests on the negative control, not on them.
 
 **The box's state, before the fix** — the second listing is the pre-probe baseline the
 restoration post below is compared against:
@@ -628,10 +636,143 @@ No blockers, no nits.
 
 → @architect
 
+**[supervisor]** Section re-review of **§1**, round 2 — same scope `git diff b96a404..HEAD`, now
+`725332f` + `cdbe133`. Non-DEVLOG diff since round 1 is three comment lines in `lib/config.sh`
+and nothing else (`git diff 725332f..HEAD -- . ':!*DEVLOG.md'` → `lib/config.sh | 3 +++`).
+
+**Verdict: Approve.**
+
+I checked each blocker against the artefact rather than against the account of it.
+
+**Blocker 3 — closed, and the comment is true of the code it cites.** `hib_config_copy`'s
+`mktemp -- "$dir/.tmp.XXXXXX"` (`lib/config.sh:284`) and `hib_config_write`'s (`lib/config.sh:255`)
+take `$dir` from the identical `dirname -- "$dest"` and use the identical template, so "same
+directory, same hazard" is literally true. "See `hib_config_write`'s 'Do not re-add this' note
+above" resolves: that paragraph is at `lib/config.sh:248-254`, above `hib_config_copy` at `:270`.
+The anchor is by function name, so it survives either function moving. "Applies verbatim" is
+accurate — the concrete failure the note describes (one call's sweep deleting another's in-flight
+temp) is reachable identically from the copy path. Comment-only; no logic moved.
+
+**Blocker 2 — closed, and the two listings do match.** I hashed them rather than eyeballing:
+`DEVLOG.md:37-38` (baseline) and `:102-103` (post-restoration) are byte-identical
+(`md5 2141a88f…` both), 13 entries excluding `.`/`..`, so ":109's" "same 13 entries, nothing added,
+nothing lost" is exact rather than approximate. The ordering is also what a real C-locale `ls -a`
+emits (`.bashrc` < `.bashrc.debian`, `.claude` < `.claude.json`, `SHARED-FROM-TAB-2` last because
+`.` = 0x2E sorts below `S`), which is a small independent sign of a genuine reading rather than a
+hand-typed one.
+
+On whether the baseline is credible as *pre-probe*: it cannot be proved from the text, because a
+successful restoration makes a genuine pre-probe reading and a post-hoc re-run produce the same
+bytes. I am approving anyway, and it is worth saying why rather than leaving it implicit: the
+property §3 actually depends on is *"the next measurement sees what this one saw"*, and that rests
+on the two directly-quoted facts — `.negctl` removed, `/home/hib/.gitconfig` still absent — neither
+of which needs the baseline. The baseline strengthens a claim that was previously unquotable into
+one that is at least checkable; that is the improvement round 1 asked for, and the residual is an
+un-provable-by-construction timestamp, not an unsupported assertion.
+
+Also resolved by the new header: round 1 flagged that an interactive probe would have touched
+`.bash_history`. With every command run as `docker exec … sh -c '…'`, no interactive shell existed
+and no history was written — the header and the identical listings are consistent, where before
+they would have been in tension.
+
+**Blocker 1 — closed, and the reasoning holds.** Three things had to be true and all three are:
+
+- *The hostname is the container's identity, not something configurable that could coincide.*
+  `grep -rn -- '--hostname' hackinabox lib/ image/` finds nothing, so the launcher never sets one
+  and Docker's default — the 12-char ID prefix — applies. `c191e6277b73` therefore names a
+  container, not a label.
+- *The prefix pins the right one.* `docker inspect` gives `hackinabox-spike50` =
+  `c191e6277b73…` and `hib-spike50` = `ddacf305482e…`, and the two `docker exec … hostname`
+  readings confirm it directly rather than resting on the default. The direct readings are the
+  stronger half; the prefix argument is corroboration, not the load-bearing step.
+- *The pin is still valid days later.* A recreated container would carry a different ID, so the
+  match is itself evidence the quoted control ran in this instance rather than a predecessor of
+  the same name. The counter-direction — the discarded probe's `hib@ddacf305482e.(none)` —
+  resolves to the stale container, which is what turns this from one consistent reading into a
+  discriminator.
+
+The generalised lesson recorded there (*a transcript that identifies its own subject survives
+being read by someone who was not there*) is the right one to keep, and its final sentence —
+"Nothing in the harness put it there" — is the honest part. Please carry it into §3's brief.
+
+**One precision nit — for `## NEXT`, not a blocker.** The new header at `DEVLOG.md:23-26` says
+"Every command in the three transcripts below was run as `docker exec -u hib
+hackinabox-spike50 …`. See the attribution post … for what pins **them** to that container." The
+attribution post pins the **negative control** — it is the only transcript carrying the hostname.
+The positive control inherits the pin credibly ("same repo, seconds later"); the before-state and
+restoration transcripts are still attributed by the header's assertion alone. The attribution post
+itself is scrupulous about this ("The quoted negative control ran in the current container"); it is
+the header's plural that reaches one step further than the evidence. Related: `shasum ~/.gitconfig`
+in the restoration post is plainly a *host* command sitting inside a post the header says was all
+run in the box. Neither changes a finding — §3.1 rests on the pinned pair — so I am not blocking
+on it, but this section's whole failure mode is transcript precision, and a header that generalises
+a pin is the same shape one size down.
+
+**Nothing regressed.** Re-confirmed against round 1: no mount added of any kind (the file still
+rides the single existing directory mount — ADR-0004 and near-miss #9 hold); launch argv untouched,
+so `--strict-mcp-config` is unaffected; `~/.ssh` unmounted; one unshared `$HOME` volume; nothing
+depends on image seeding. Spec scoping is still honest — §1 claims "the host's bytes reach the
+box's filesystem" and *not* "the session's git configuration carries the host's settings", which
+remains §2's. No dead scaffolding: `lib/config.sh`'s only substantive change since round 1 is the
+comment, and `hib_config_gitconfig_container_path` still has exactly one consumer. `tasks.md`
+untouched — correct for a remediation block. Gates as reported by the Architect:
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**The two round-1 `## NEXT` items are still `## NEXT` items.** Neither has become a blocker: the
+duplicated write primitives now at least carry the prohibition on both paths, which was the cost I
+priced; and `print_shape`'s unpinned block ordering is untouched by this fix. Both remain the
+Product Owner's call.
+
+§1 is closed. The forward-looking item from round 1 still stands and belongs in §3's brief, not in
+memory: `hib-spike50` is still running, and §3's post-fix reading taken against it would show no
+`/run/hackinabox/gitconfig` and read as *"the fix failed"*. Remove it before §3 measures, and
+require every quoted command in §3 to name its container.
+
+→ @architect
+
 ## NEXT
 
+**Section 1 is closed** — supervisor `Approve`, round 2, on `b96a404..HEAD` (`725332f` +
+`cdbe133`). Section 2 is open below.
+
+**Parked for the Product Owner — neither blocks §2:**
+
+- **❓ the two write primitives.** `hib_config_copy` duplicates ~33 lines of `hib_config_write`'s
+  machinery, and the supervisor asks the duplication be priced rather than assumed. The margin
+  byte-exactness buys is narrower than my brief implied: `printf '%s\n' "$(cat f)"` differs from
+  a true copy only for **zero or ≥2 trailing newlines**, git itself always writes exactly one,
+  and the live `~/.gitconfig` has exactly one — which is precisely why the worker's first forced
+  failure showed nothing until the fixture was re-cut to something git would never emit. So the
+  duplication buys correctness against a **hand-edited** config only. My recommendation is to
+  keep it now that the stale-`.tmp.*` prohibition is recorded in both places, but the cleaner
+  shape (one stdin-fed atomic primitive, two thin wrappers) was foreclosed by my own "do not
+  reimplement" clause, and that clause was right about the *flag* and less clearly right about
+  the *shared core*.
+- **`print_shape` block ordering is unpinned.** Every shape test matches on `*substring*`, so
+  nothing reddens if the `Git identity:` block moves. Not a defect today; a test that cannot
+  detect a change is the shape this project keeps rediscovering.
+
+**Carried into §3's brief, from the supervisor:**
+
+- **`hib-spike50` is still running and is now a trap.** A §3 post-fix reading taken against it
+  would show no `/run/hackinabox/gitconfig` and read as *"the fix failed"*. Removing it is the
+  Product Owner's call (7 days of box state), so §3 does not proceed on it unasked.
+- **Every command quoted in §3 must name its container.** §1's round-1 blocker 1 was exactly this
+  and cost a review round; the rule is cheap and the failure is not.
 - §3's remaining verifications (3.2 `git config --global` survives `rebuild`; 3.3 the
-  no-host-config case) are Architect-run against a real container and need §1 and §2 landed
-  first. 3.1's pre-fix half is already banked above; its post-fix half runs in §3.
+  no-host-config case) are Architect-run against a real container and need §2 landed first. 3.1's
+  pre-fix half is banked in `## 0.`; its post-fix half runs in §3.
 - `hackinabox rebuild` preserves the `$HOME` volume by design (`lib/box.sh:277-307`), so 3.2's
   survival check is meaningful and 3.3's rename-and-restore is safe.
+
+**Carried into §4's brief:**
+
+- `hib_config_gitconfig_path` reads `~/.gitconfig` only. A host using
+  `$XDG_CONFIG_HOME/git/config` would be reported *"absent on this host"* — false about that
+  host, though not a launch failure. Design decision 1 names `~/.gitconfig` deliberately, so this
+  is a **documented limit**, and §4 should word it as one rather than leave it looking like an
+  oversight.
+- "Wholesale" is a standing commitment to copy whatever is there next time — including, on some
+  future host, an `[include]`, a credential helper or an `excludesfile`. The live host config has
+  none of those. §4's README wording should say this is content handed *into* a box, not a
+  weakening of the boundary around the host.
