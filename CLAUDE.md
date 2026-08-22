@@ -248,6 +248,25 @@ see the section as a whole. Post it **before** any block of the section is commi
    the reason in the DEVLOG **and** the commit body. Otherwise a failed gate sends you back to step 4,
    not to a commit.
 6. **Tick the boxes.** Mark every `- [x] N.M` in the block in `tasks.md`.
+
+   **Ticking a task that needs NO new code — the no-diff tick.** Sometimes a task turns out to be
+   already satisfied by an earlier section, and briefing a worker would produce a no-op or new scope.
+   Ticking it anyway is legitimate — but understand what it skips: **no worker means no diff, and no
+   diff means no reviewer ever sees it.** It is the one path through this workflow with no review at
+   all, which is precisely how a claim propagates as a citation without being checked. So a no-diff
+   tick must carry, in `tasks.md` and the DEVLOG:
+
+   - the **implementing `file:line` plus the commit sha** it landed in — a line number alone is a
+     dangling pointer once the file moves;
+   - the pinning tests **cited by name, not by line number** — line numbers rot the moment the change
+     is archived, and the archive is what a future reader has;
+   - the **gate exit lines on the ticking commit**, since the tick rests on those tests continuing to
+     pass and that is the only thing demonstrating they do;
+   - a **negative control for every hand-measured behavioural claim** — the measurement replaces the
+     reviewer here, so an uncontrolled one leaves the tick resting on nothing.
+
+   Decided by the Product Owner 2026-08-22, after `6.1`, `7.1` and `7.2` were each ticked this way.
+   All three were substantively right; the bar exists because *"right this time"* is not a process.
 7. **Commit — one conventional commit per block:**
    ```
    feat(<change-name>): <block summary> (N.1–N.3)

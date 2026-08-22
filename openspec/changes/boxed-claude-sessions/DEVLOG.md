@@ -9155,6 +9155,62 @@ and the parked `CLAUDE.md` bar.
 
 **Approve.** → @architect
 
+## 8. Documentation
+
+**[architect]** Base: `ab3bfa4` — the project states plainly what a box protects and what it does
+not, so a reader is never left inferring a boundary that is not there.
+
+**[architect]** **Two Product Owner decisions taken before this section is briefed, both of which
+change what §8 is.**
+
+**1. ✅ The `known_hosts` silence is DOCUMENTATION, not a launcher change** (Product Owner,
+2026-08-22). The §6 supervisor left this open: with no `~/.ssh/known_hosts` on the host,
+`hib_config_generate` silently writes an **empty** file and the first push dies with `Host key
+verification failed.`, exit 128, **with no launcher diagnostic** (measurement G). The competing
+pulls were real — §4's *no speculative defences* against `design.md`'s *"the launcher fails fast,
+readably"*. **Decision: `8.3` states the prerequisite; the behaviour stays as built.** The empty file
+is correct — ssh warns rather than trusting — and this keeps §8 documentation-only. **So do not brief
+any launcher change in this section**, and do not let `8.3` drift into adding a warning.
+
+**2. ✅ The no-diff-tick bar is ADOPTED and is now in `CLAUDE.md`** (Product Owner, 2026-08-22),
+written into §3b step 6 by the Architect, whose file it is. A tick taken without a worker must now
+carry the implementing `file:line` **plus commit sha**, tests cited **by name not line number**, the
+**gate exit lines on the ticking commit**, and a **negative control for every hand-measured
+behavioural claim**. It exists because `6.1`, `7.1` and `7.2` each skipped the inner loop entirely —
+no worker, no diff, **no reviewer at all** — and "right this time" is not a process.
+**§8 is unaffected**: documentation produces real diffs, so every task here goes through the normal
+worker → reviewer → gates loop. The bar binds the *next* section that finds work already done.
+
+**What §8 must deliver, with the evidence it should cite rather than re-derive:**
+
+- **`8.1` — the README, and the trust model is the load-bearing part.** What the boundary protects is
+  *the host and other projects*; what it does **not** protect is *anything handed into a box*. Two
+  measured facts from this change belong here, because both are surprising to a reader who assumes
+  "container = sandbox": a box's volume holds its Claude Code credentials, reachable by anything
+  running in the box (`design.md`); and a box declaring `ssh_agent=yes` receives **use of every key
+  the host agent holds**, for the box's lifetime.
+- **`8.2` — DO NOT RE-DERIVE THIS; the measurement exists.** §7 reached
+  `docs/spike/mcp-fixture.py` from a **bare container with no shape, no `mcp.json` and no declaration
+  of any kind**, and the fixture binds `127.0.0.1` — so declared servers bound **what Claude Code
+  loads**, not **what the box can reach over the network**, and ADR-0004's *loopback is not a
+  boundary* is re-confirmed. `image/bootstrap.sh:312` currently **conflates** the two in the in-box
+  `CLAUDE.md`; **fixing it there does not discharge `8.2`**, which is about the project's own
+  documentation.
+- **`8.3` — host prerequisites, and it must cover more than the agent.** OrbStack running; an SSH
+  agent **loaded with the key** (`AddKeysToAgent` / `UseKeychain` are **not** set by default); `jq`,
+  which is a `5.1` preflight dependency; **`known_hosts`**, per decision 1 above — a box with
+  `ssh_agent=yes` receives a copy of the host's whole `~/.ssh/known_hosts`, and if the host has none,
+  the first push to an unknown host fails with no launcher message. **And the first-run cost, which
+  `5.0` measured and which reads as a fault if undocumented**: every box costs one interactive login
+  and one onboarding pass; onboarding state lives in `~/.claude/.claude.json`, so it cannot be
+  pre-seeded, and credentials cannot be cloned from another box because they stop refreshing.
+- **`8.4` — the `dmons:scaffold` contract**: project toolchains must install **outside** the home
+  directory, or they will never update on an existing box. The reason is ADR-0005/0006 — `$HOME` is a
+  named volume that **survives rebuild**, so a toolchain installed into it is frozen at first
+  install while everything in `/` is replaced.
+
+Carving blocks next. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
