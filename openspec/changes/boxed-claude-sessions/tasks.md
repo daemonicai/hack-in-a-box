@@ -142,7 +142,20 @@
       `mktemp`+`mv`, which is near-miss #9; and over mounting `~/.ssh`, which this section's own spec
       forbids. Measured end-to-end with a negative control — see DEVLOG §6
 - [ ] 6.3 Verify: a session can push, no private key material is present in the box, and an agent
-      holding no identity is reported at launch rather than at push time
+      holding no identity is reported at launch rather than at push time — **two of three legs
+      verified by the Architect against real containers 2026-08-22** (neither needs a TTY, so unlike
+      `5.7` neither was the Product Owner's). **(a) Empty agent reported at launch: PASS** — a box
+      declaring `ssh_agent=yes` with an empty host agent dies with a message naming the problem and
+      the remedy, exit 1, and creates **no container, no volume and no config directory**; that
+      absence is what distinguishes "at launch" from "at push time". **(b) No private key material:
+      PASS with a positive control** — a full-line `BEGIN … PRIVATE KEY` sweep of a faithful
+      `ssh_agent=yes` box found nothing, and found a planted key immediately, so the negative result
+      is a measurement rather than a silence; `~/.ssh` is absent. The first sweep attempt was
+      discarded for matching ~150 public CA certs and every binary mentioning the string.
+      **OUTSTANDING: the push leg**, which needs a key in the host agent and is the Product Owner's.
+      **Two limits, recorded because one looks tested and is not**: `ssh-add -L` in the box is vacuous
+      as evidence the agent cannot export key material (nothing is loaded), and no box with a key
+      loaded has been swept — that nothing changes is reasoning, not measurement. See DEVLOG §6
 
 ## 7. Host MCP bridge
 

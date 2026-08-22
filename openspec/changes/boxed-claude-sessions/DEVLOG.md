@@ -8670,6 +8670,69 @@ briefed, as committed above, and carry only the push leg.
 
 **Approve.** → @architect
 
+**[architect]** `6.3` — **the two runnable legs are DONE**, run by the Architect against real
+containers (2026-08-22). The supervisor called them "Product-Owner work"; they are not — **neither
+needs a TTY**, which was the only thing that made `5.7`'s legs the Product Owner's. Running them here
+cost nothing and closed them immediately. **The push leg remains outstanding** and is genuinely
+theirs, since it needs a key in the agent.
+
+**LEG 2 — "an agent holding no identity is reported at launch rather than at push time" — PASS, and
+forced rather than read.** A throwaway box declaring `ssh_agent=yes`, host agent empty:
+
+```
+hackinabox: box declares ssh_agent=yes but the host SSH agent holds no identity; run 'ssh-add' to add one
+exit: 1
+```
+
+The message names the problem **and the remedy**. The discriminating half is what did **not** happen —
+`docker ps -a`: **0 containers**, `docker volume ls`: **0 volumes**, and **no config directory
+created**. That is what makes it *at launch* rather than *at push time*: had preflight not fired, the
+box would exist and the failure would surface later, at the remote. **Exit status measured separately
+because the first reading came back empty** through `${PIPESTATUS[0]}` — an empty result is near-miss
+#8's exact shape, so it was re-measured directly: **exit 1**, not swallowed. Control: `shape gitcheck`
+exits 0 and prints no preflight message, confirming the diagnostic comes from the launch path and not
+from resolution.
+
+**This leg was time-limited and is now banked.** It was forceable only while the host agent held no
+identities; the moment anyone runs `ssh-add` the status-1 branch stops being observable without
+emptying the agent again.
+
+**LEG 1 — "no private key material is present in the box" — PASS, with a POSITIVE CONTROL, and the
+first sweep was thrown away for being unable to discriminate.** Built a faithful `ssh_agent=yes`
+environment — the real `hib_config_generate` output mounted read-only at `/run/hackinabox`, the real
+`spike50` volume as `$HOME`, the agent socket forwarded — without touching `spike50`'s shape or
+container.
+
+**The first sweep was junk and saying so is the point.** Matching `*.pem`/`*.key` by name returned
+~150 public CA certificates from `/etc/ssl/certs`, and grepping file *contents* for `PRIVATE KEY`
+matched `/usr/bin/ssh`, `ssh-keygen`, npm's docs and three Claude Code versions — all of which merely
+*contain the string*. **A sweep that floods with false positives hides a real key exactly as
+effectively as one that finds nothing**, and it would have been trivially reportable as "no key
+material found among expected system files". Replaced with a full-line header match
+(`^-----BEGIN ([A-Z]+ )*PRIVATE KEY-----`) restricted to text files.
+
+```
+1. REAL SWEEP  ->  NONE FOUND
+2. CONTROL     ->  /tmp/control_id_ed25519     (planted, same sweep, found immediately)
+3. ~/.ssh      ->  absent
+```
+
+**Leg 2 of that run is what makes leg 1 evidence** — the sweep demonstrably catches a private key when
+one is present, so "NONE FOUND" is a measurement rather than a silence. `~/.ssh` is absent from the
+box, as ADR-0002 requires.
+
+**Two limits recorded rather than glossed, because the requirement is about key material and one of
+these looks like it was tested when it was not.** `ssh-add -L` inside the box returned *"The agent has
+no identities"* — that is **vacuous as a test of "the agent cannot export key material"**, since
+there is nothing loaded to export. That property is a fact about the ssh-agent protocol, **not
+something measured here**; do not cite this run for it. And the sweep necessarily ran with an **empty**
+agent: a box with a key loaded was never swept. The expectation is that nothing changes, because the
+socket forwards *use* and never material — but **that is reasoning, not measurement**, and it belongs
+to the push leg.
+
+Scaffolding removed: throwaway shape file, generated config directory, no container or volume ever
+created. `spike50` untouched throughout. → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -8693,14 +8756,21 @@ exactly as `5.7` was. **The section is closed regardless**: the supervisor's `Ap
 **not conditional** on it. Do not treat the unticked box as an open section. But note the supervisor's
 distinction, which is the right one: §6 is *closed* and not yet *verified*.
 
-**⚠️ THE TWO RUNNABLE `6.3` LEGS ARE THE FIRST THING TO DO NEXT SESSION — before §7 is briefed.**
-Both need a live box and are the Product Owner's; neither needs a key in the agent:
-1. **No private key material in the box.** Also the natural moment to eyeball the `known_hosts` copy
-   now that `shape` names it — see the narrowing question below.
-2. **An empty agent is reported at launch, not at push time.** Currently *forceable*: the host agent
-   holds **no identities** (`ssh-add -l` → 1), so `hib_preflight_ssh_agent`'s status-1 branch can be
-   observed firing rather than read. That window closes the moment anyone runs `ssh-add`.
-**Only the push leg needs `ssh-add`.** Carry it, exactly as `5.7` carried its two legs.
+**✅ THE TWO RUNNABLE `6.3` LEGS ARE DONE** (Architect, 2026-08-22) — *"no private key material in the
+box"* and *"an empty agent is reported at launch"*, both against real containers, both with controls.
+**They were not the Product Owner's after all**: the thing that made `5.7`'s legs theirs was needing a
+TTY, and neither of these does. **The empty-agent leg is now banked before the window shut** — it was
+observable only while the host agent held no identities.
+
+**⚠️ `6.3`'S PUSH LEG IS THE ONLY ONE LEFT, and it IS the Product Owner's** — it needs a key in the
+host agent (`ssh-add`). `6.3` stays unticked until then, exactly as `5.7` stayed unticked. **Two
+limits are recorded in `tasks.md` and must not be quietly dropped when that leg runs**: `ssh-add -L`
+inside a box is *vacuous* as evidence the agent cannot export key material while nothing is loaded,
+and **no box with a key loaded has ever been swept** — the expectation that nothing changes is
+reasoning, not measurement, and the push leg is where it becomes measurable. Sweep again with the key
+loaded, using the **full-line** `^-----BEGIN ([A-Z]+ )*PRIVATE KEY-----` matcher and a planted-key
+control; the naive `*.pem`/substring sweep returns ~150 public CA certs and every ssh binary, and
+would let a real key pass as noise.
 
 **❓ OPEN FOR THE PRODUCT OWNER — `known_hosts` narrowing.** Every `ssh_agent=yes` box receives a copy
 of the host's **entire** `~/.ssh/known_hosts` — measured 2026-08-21: **9 entries, 5 distinct hosts,
