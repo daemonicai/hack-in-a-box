@@ -1620,6 +1620,48 @@ being measured until the image carries §2.
 **No task is ticked and no verification is claimed.** 3.1's pre-fix half is banked in `## 0.`;
 its post-fix half, and 3.2 and 3.3 entirely, wait for the Product Owner.
 
+**[architect]** **Product Owner's decisions for §3** (2026-08-22):
+
+1. **`hib-spike50` is to be removed by the Product Owner**, not by me. Once it is gone there is
+   exactly one `spike50` container and no lookalike to mis-attribute a reading to. Its `$HOME`
+   volume (`hib-spike50-home`) survives a `docker rm`; only the container goes.
+2. **3.3 takes _both_ readings**, per the supervisor's note that the task's own method does not
+   measure the scenario the spec states:
+   - **Stranded** — a box that was already seeded, whose include source has since disappeared.
+     This is what "rename the host file, then start the box" actually produces, and it is a real
+     state worth pinning: it is what a Product Owner deleting their `~/.gitconfig` would get.
+   - **Fresh** — the spec's actual wording, *"WHEN a box is created on a host that has no git
+     configuration"*. Needs a box with **no prior seed**, so a throwaway box declared for the
+     purpose, created while the host file is renamed away.
+
+   The two are different states and only one of them is in the task text. Recording that the task
+   was under-specified rather than quietly widening it.
+
+**The §3 plan, written down before anything runs**, so the sequence is an artefact rather than
+improvisation, and so the restoration is planned rather than remembered:
+
+1. Product Owner: `docker rm -f hib-spike50`, `make image`, `hackinabox rebuild spike50`.
+2. **3.1 post-fix** — commit in `hackinabox-spike50` with **no `-c`**, expect the Product Owner's
+   name and email. Quote it against `## 0.`'s pre-fix 128. Name the container on every line.
+3. **3.2** — `git config --global` inside the box, then `hackinabox rebuild spike50`, then read
+   the value back. The rebuild preserves the `$HOME` volume (`lib/box.sh:277-307`), which is what
+   makes this meaningful; a read-only delivery would pass 3.1 and fail here, which is why the task
+   is separate.
+4. **3.3**, both readings, inside a single rename window so the host file is away for the shortest
+   time and restored once:
+   - rename `~/.gitconfig` aside;
+   - **stranded**: `hackinabox rebuild spike50` → its config dir loses the generated `gitconfig`
+     (§1 removes the stale copy) while `$HOME/.gitconfig` keeps its include (§2.3 never deletes
+     it) → observe the box starts and behaves;
+   - **fresh**: create the throwaway box → observe no seed at all;
+   - destroy the throwaway box, restore `~/.gitconfig`, `hackinabox rebuild spike50` to put
+     `spike50` back to its seeded state;
+   - **show the restoration on both sides** — host file back by checksum
+     (`1241e065be6ddeafafd0c6befcb4d3d6848474b3`, 338 bytes) and `spike50` re-seeded — rather than
+     asserting it. §0's probe is the precedent and the standard.
+
+**Nothing above has been run.** No task is ticked and no reading is claimed.
+
 ## NEXT
 
 **Sections 1 and 2 are closed** — supervisor `Approve` on each, round 2 in both cases. §3 is open
