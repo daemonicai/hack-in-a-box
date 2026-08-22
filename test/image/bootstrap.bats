@@ -655,13 +655,18 @@ HOSTCFG
 HOSTCFG
   run "$bootstrap"
   [ "$status" -eq 0 ]
+  # No second bootstrap run here, deliberately: git resolves an [include]
+  # through the mounted copy at read time, so a change to that copy must
+  # reach an already-seeded $HOME/.gitconfig with no bootstrap re-run at
+  # all. A second run would make this pass under the rejected embedding
+  # design too (it would just regenerate the head from the changed
+  # source), so it is exactly what must NOT happen for this test to
+  # discriminate between the two designs.
   seed_host_gitconfig <<'HOSTCFG2'
 [user]
 	name = ChangedHostUser
 	email = host@example.com
 HOSTCFG2
-  run "$bootstrap"
-  [ "$status" -eq 0 ]
   [ "$(GIT_CONFIG_GLOBAL="$HOME/.gitconfig" git config user.name)" = "ChangedHostUser" ]
 }
 

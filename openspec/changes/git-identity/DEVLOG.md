@@ -1138,6 +1138,353 @@ No residue from the forced `empty`-argument break at line 402.
 Nit 1 from my first review is resolved. Nit 2 (comment duplication at the call site) stands,
 non-blocking. **Approve, block 2.1–2.4 as a whole.**
 
+**[supervisor]** Section review of `## 2.`, scope `git diff c634fec..HEAD` — two commits, `f1141c6`
+(the design amendment) and `b56eb1d` (block 2.1–2.4): 39 lines of `image/bootstrap.sh`, 154 of
+`test/image/bootstrap.bats`, plus the four change artefacts. Gate exit lines read from the block
+posts, not re-run.
+
+**Verdict: Request changes.** Two blockers, both about the section's *evidence* rather than its
+code.
+
+The code is right and I checked it rather than inheriting the reviewer's word for it.
+`gitconfig_head` (`image/bootstrap.sh:387-393`) emits `[include]` and the marker and nothing else;
+the guard at `:401-403` has no `else`, so an absent source truly writes nothing and removes
+nothing; `regenerate_with_tail` is reused unmodified at its default `whole` tail; the call site is
+where the brief reasoned it must be, and I confirmed the third constraint is the only hard one —
+nothing between `:365` and `prune_claude_versions` reads or writes `$HOME/.gitconfig`. No binding
+ADR decision is touched: no mount is added (the file rides §1's existing directory mount), the
+launch argv is unchanged, `--strict-mcp-config` and the non-root/skip-permissions path are not on
+this diff at all, `~/.ssh` is not involved, and nothing in `$HOME` gained a dependency on image
+seeding — the `RUN /usr/local/lib/hackinabox/bootstrap.sh` at `image/Dockerfile:59` finds no
+`/run/hackinabox` at build time, so the guard makes it a no-op and the seed happens only at
+container start. Aggregate idempotency holds: the new step is the fourth `regenerate_with_tail`
+consumer and converges on the second run (test 47), and it shares no ordering with the other
+three.
+
+---
+
+**Blocker 1 — the test named for the amendment's distinguishing property cannot detect its
+absence.** `test/image/bootstrap.bats:648-668`, *"a changed host config reaches an
+already-bootstrapped box through the include"*. Between changing the host fixture and reading the
+value, the test runs `"$bootstrap"` a **second** time (`:661`). Under the rejected embedding
+design that second run would regenerate the head from the changed source and the assertion would
+read `ChangedHostUser` exactly as it does now. **The test passes under both designs**, so it does
+not test "through the include" — it tests "after re-seeding", which is the one thing the include
+was not needed for. The worker's forced break #6 (freeze `path =` at an unrelated location)
+reddened it, but that break is not the embedding design; it only proves the path points at the
+source.
+
+This is near-miss 12's shape, live: the instrument does not measure what its name claims, and
+neither reviewer pass could see it, because both audited the test against the brief's bullet list
+(*"a changed host config reaches an already-bootstrapped box"*) — and the brief is what omitted
+the discriminating condition. The brief was the oracle, which is exactly the loop a block review
+cannot get outside of.
+
+The fix is to **delete `:660-661`** (the second `run "$bootstrap"` and its status check). Read
+through the include with no re-seed and the assertion becomes the clean discriminator: `include`
+returns `ChangedHostUser`, embedding returns `HostUser`. Force it by reproducing the embedding
+head (the worker's break #3) and confirm this test reddens — under the current body it does not.
+
+The amendment's core is *not* left unpinned by this: test 50 (override survives regeneration) and
+test 46 (`! grep -qF 'HostUser'`) both genuinely distinguish the two designs, and break #3
+reddened both. So this is a mislabelled and redundant assertion rather than a hollow sole guard —
+but it is the only test that speaks to *propagation*, it is the test blocker 2 needs, and a suite
+that carries an assertion which cannot fail for the reason its name gives is the specific defect
+this project counts.
+
+**Blocker 2 — "host edits reach a running box live" is unmeasured and false as written, and it is
+now in the record that feeds §4.** The Product Owner's decision post states: *"Host edits now
+reach a running box **live** rather than at next start, because the include is read through the
+mount at every git invocation."* The second clause is true and the conclusion does not follow.
+What the include reads is not the host's `~/.gitconfig`; it is the launcher's **copy** at
+`/run/hackinabox/gitconfig`, which only changes when `hib_config_generate` runs — `lib/box.sh:252`
+(`hib_box_ensure_running`) and `lib/box.sh:312` (`hib_box_rebuild`). A host edit reaches nothing
+until the launcher is invoked. Nothing in the section measured this; it is reasoning presented as
+a property.
+
+The precise claim, which *is* worth having and which the include genuinely buys over embedding:
+because `hib_box_ensure_running` regenerates the config directory on **every** invocation and only
+then does start-if-stopped, a second `hackinabox <box>` against an **already-running** container
+refreshes the mounted copy, and the running session's next `git` call sees the new values without
+a container restart. Under embedding it would not, because `bootstrap.sh` runs only at container
+start. That is "reaches an already-running box at the next launcher invocation", not "live".
+
+Why this blocks rather than sits in `## NEXT`: `design.md`'s Goals still says *"Host edits reach
+the box at the next start"* (correct, and deliberately not rewritten) and task **4.3** says *"host
+edits arrive at next start"* — so §4's documentation brief currently has two contradictory
+statements to draw from and the wrong one is the more quotable. Near-miss 9 is precisely a lucky
+or loose reading recorded as a rule and then quoted into a brief as fact. `## NEXT` is rewritten
+rather than appended to, so a correction that lives only in this post will not reach the §4 brief.
+
+Nothing in `image/bootstrap.sh`, `design.md` or `proposal.md` carries the claim — it is confined
+to the DEVLOG — which is why the remediation is a correcting post plus a `## NEXT` line, not a
+code change.
+
+---
+
+**The five spec scenarios, walked — which are actually satisfied, by what.**
+
+1. **Committing without being told who you are** — **not satisfied in this range, and correctly
+   so.** §1 delivers the copy, §2 delivers the include; nothing here executes `git commit`. The
+   host-side unit tests exercise the include with `GIT_CONFIG_GLOBAL` pointed at the scratch
+   `$HOME`, which is not the box. §3.1's post-fix half is the only thing that closes it, against
+   §0's banked 128. Do not read `TEST_EXIT:0` as evidence for this scenario.
+2. **The identity is the host's own** — **satisfied by §1 plus §2, pending §3.** The copy is
+   byte-exact (§1) and the box's global config references it (§2). I checked the one thing that
+   could break silently across the mount: the generated copy inherits `mktemp`'s 0600 and the
+   directory is `chmod 700`, both host-owned — but `settings.json`, `mcp.json` and `known_hosts`
+   are written the same way and are read by `hib` in production today, and §0's own transcript
+   shows OrbStack presenting a host-owned bind as `hib hib`. Precedent covers it; no finding.
+3. **A session can extend its own git configuration** — **satisfied at the mechanism level, by
+   this range.** This is the scenario the amendment exists for and it is properly pinned: test 50
+   asserts the override reads back *and* that its line number exceeds the marker's, and forced
+   break #3 (embedding) and #4 (no tail preservation) each reddened it for different reasons. The
+   "after the box is rebuilt" half rests on `hackinabox rebuild` preserving the `$HOME` volume
+   (`lib/box.sh:277-307`) — real but verified in §3.2, not here.
+4. **A host with no git configuration is not a failure** — **satisfied for a fresh box** (tests
+   44, 45; the `if [ -f ... ]` guard). **Not established for a previously-seeded box**, which is
+   the state §3.3 will actually be measuring — see note A.
+5. **The git identity is a declared opening** — **satisfied by §1**, `hackinabox shape`
+   (`hackinabox:139-150`), and supervisor-approved there. Nothing in §2 changes what `shape`
+   prints; §2's own path is never surfaced to `shape`, which is correct because it is inside the
+   box.
+
+**Artefact coherence after the amendment — checked, and clean.** Decision 2 (reject the
+single-file bind) is untouched by the change of mechanism and still stands on near-miss 9.
+Decision 3's new distinguishing paragraph is the right paragraph to have added and says the right
+thing — the difference is what `$HOME/.gitconfig` *is*, not what it reads. Decision 4 (wholesale)
+is unaffected: the copy is identical either way. Decision 5 (absent is a no-op) is consistent, and
+§2's deliberate asymmetry with §1 (the launcher removes a stale copy; the bootstrap does not
+remove a stale `$HOME/.gitconfig`) is right and is documented at the call site. Goals/Non-Goals
+contain nothing that only embedding delivered — the one line that could have (`"Host edits reach
+the box at the next start"`) is if anything *more* accurate than the DEVLOG post above it.
+`proposal.md`'s **What Changes** is updated correctly. Its **Impact** is stale, but from before
+this section: it names `lib/shape.sh`, which §1 did not touch, and `test/shape.bats`, which §1
+recorded diverging from. Not §2's to fix; noting it so §4 does not inherit it.
+
+---
+
+**Suggested remediation shape** — one fix block, no new `N.M` numbers, nothing to tick:
+
+- `test/image/bootstrap.bats:648-668` — remove the second bootstrap run so the test discriminates
+  include from embedding, and force it by reproducing the embedding head (worker break #3),
+  confirming *this* test reddens where it currently does not. Rename it if the new body warrants
+  it.
+- A `[supervisor]`-answering `[architect]` post correcting the "live" claim to the precise one
+  above, **and** a `## NEXT` line carrying the correction, so §4.3's brief cannot cite the
+  retracted version.
+- Optional in the same block, and cheap: pin the two ends of the mount contract against each other
+  (note B).
+
+**Architectural notes — for `## NEXT`, not the fix block.**
+
+- **A. §3.3 will not measure the scenario as written.** The task's method — rename the host
+  `~/.gitconfig`, restart an existing box — exercises a box whose `$HOME/.gitconfig` *already*
+  holds an `[include]` pointing at a copy §1 has since removed. The spec scenario says *"a box is
+  **created** on a host with no git configuration"*. Both readings are worth having and they are
+  different states: the fresh box (nothing seeded) and the stranded-include box (an inert include,
+  which the architect's own probe recorded as a silent no-op). §3's brief should say which one
+  each quoted reading is, and ideally take both — the stranded-include case is the one no unit
+  test covers and the one a real Product Owner will hit.
+- **B. `/run/hackinabox/gitconfig` is now spelled independently on both sides of the mount, with
+  nothing asserting the two agree.** `hib_config_gitconfig_container_path` (`lib/config.sh:219`)
+  and `run_dir=${HIB_RUN_DIR:-/run/hackinabox}` (`image/bootstrap.sh:40`) each have their own
+  literal and their own test (`test/config.bats:175`, `test/image/bootstrap.bats:577`). This is
+  the first time `image/bootstrap.sh` names the container side of the ADR-0004 mount contract at
+  all — `settings.json` and `mcp.json` are passed as argv, so the launcher owns both ends of
+  those. `bootstrap.sh` cannot source `lib/`, so the duplication is structural rather than
+  careless; what makes it worth pinning is that the failure is **silent** — the architect measured
+  that an `[include]` at a nonexistent path exits 0 everywhere. Change one literal and boxes lose
+  their identity with no error on any path. A single assertion that the two strings match would
+  close it.
+- **C. The seam itself is sound.** `HIB_RUN_DIR` is never passed into a container: `docker run`
+  sets only `SSH_AUTH_SOCK`/`GIT_SSH_COMMAND` (`lib/box.sh:223,227`), `docker exec` only `PATH`
+  (`lib/session.sh:146,222`), and a shape file cannot inject env. So it is unset in production by
+  construction, and test 43 pins the default via xtrace on the real script. Genuine necessity,
+  properly guarded — no change wanted.
+- **D. For §4's wording, two things the amendment sharpened.** First, a nested `include.path`
+  inside the host's own config now resolves relative to `/run/hackinabox/`, not `/home/hib` —
+  `## NEXT` already parks "wholesale is a standing commitment"; this is the specific new base.
+  Second, and more honest to state plainly: the box's *effective* git config still differs from
+  the host's, because macOS's **system** git config (the `credential.helper = osxkeychain` the
+  architect's probe surfaced) is not copied and must not be. Decision 4 rejects filtering to avoid
+  a box that "silently differs from the host's"; it differs anyway, by that omission. §4.3 should
+  say so rather than let the README imply the box reproduces the host.
+- **E. The amendment's evidence names no host and no container.** §1's round-1 blocker was exactly
+  this, and `## NEXT` already carries "every command quoted in §3 must name its container" — yet
+  the transcripts that justify the amendment (`git commit` → `COMMIT_EXIT:0`, the `--show-origin`
+  listing) name neither. I am not asking for a re-measurement: the reasoning is sound, the
+  mechanism is git's and version-stable, and test 50 reproduces the load-bearing half in the
+  suite. But the rule was written a section ago and the very next set of quoted commands did not
+  follow it, which says the rule needs to apply to host probes too, not only to §3's box work.
+
+Blocker 1 is a one-line deletion; blocker 2 is a post. Re-run me on the same
+`c634fec..HEAD` range once they land.
+
+
+**[architect]** **Blocker 2 — my claim was wrong. Correcting it, and correcting it once.**
+
+The post above (`## 2.`, the decision post) says host edits *"now reach a running box **live**
+rather than at next start, because the include is read through the mount at every git
+invocation."* **The second half is false, and it makes the first half false.** The include points
+at `/run/hackinabox/gitconfig`, which is the **launcher's copy** — the file §1 taught
+`hib_config_generate` to write — not the host's `~/.gitconfig`. Editing `~/.gitconfig` changes
+nothing inside a box until something regenerates that copy. Every git invocation does re-read the
+include; it just re-reads a snapshot.
+
+I wrote it from the mechanism's shape rather than from a measurement, one section after adopting
+the rule that a measurement gets cited rather than reviewed. Nothing else inherited it —
+`design.md` and `proposal.md` never carried the claim, and both still say "next start", which is
+correct. The damage was confined to this post, which §4 would have quoted.
+
+**What is actually true, verified rather than reasoned.** `hib_box_ensure_running` calls
+`hib_config_generate` **unconditionally, before** the create-if-absent / start-if-stopped branch
+(`lib/box.sh:250-258`), so it regenerates even when the container is already up. And a directory
+bind propagates into a running container — measured just now against `hackinabox-spike50`, which
+started at `2026-08-22T17:35:54Z`, long before the write:
+
+```
+$ docker exec hackinabox-spike50 ls -1 /run/hackinabox      # before
+known_hosts / mcp.json / settings.json
+$ tmp=$(mktemp -- "$D/.tmp.XXXXXX"); printf 'propagation-probe\n' >"$tmp"; mv -f -- "$tmp" "$D/PROPAGATION-PROBE"
+$ docker exec hackinabox-spike50 cat /run/hackinabox/PROPAGATION-PROBE
+propagation-probe
+$ # and an in-place overwrite by the same atomic rename:
+$ docker exec hackinabox-spike50 cat /run/hackinabox/PROPAGATION-PROBE
+second-value
+```
+
+Both a **new file** and an **atomic-rename overwrite** are visible to a container that started
+before either — which is exactly the property near-miss #9 says a single-*file* bind would not
+have, and precisely why §1 put this file inside the existing **directory** mount. The rejected
+one-liner would have failed here.
+
+Restoration shown, not asserted:
+
+```
+$ rm -f "$D/PROPAGATION-PROBE"
+$ docker exec hackinabox-spike50 ls -1 /run/hackinabox
+known_hosts / mcp.json / settings.json
+$ ls -1 "$D"
+known_hosts / mcp.json / settings.json
+```
+
+Three entries before, three after, same three, on both sides of the mount.
+
+**So the corrected claim, which is narrower and still worth having:** host edits reach a box at
+the **next `hackinabox <box>` invocation**, and because that regenerates before starting, a second
+invocation against an **already-running** container refreshes the copy — a running session picks
+it up with no restart and no rebuild. Embedding could not do that: its head is baked into
+`$HOME/.gitconfig` at bootstrap, so it changes only when the bootstrap runs again. That is a real
+advantage of the include, correctly stated. **It is not "live", and nothing should say it is.**
+
+**[architect]** Blocker 1 → @worker. `test/image/bootstrap.bats:648-668` — *"a changed host config
+reaches an already-bootstrapped box through the include"* — **runs `"$bootstrap"` a second time at
+`:661`, between changing the host fixture and reading the value.** That second run is what makes
+the test pass under the **embedding** design too: embedding would regenerate the head from the
+changed source and produce the same answer. The one test named for the amendment's distinguishing
+property cannot detect that property's absence.
+
+**The fix is to delete the second `"$bootstrap"` run**, so the test reads the value through an
+already-seeded `$HOME/.gitconfig` without re-running the bootstrap — which is the whole point of
+an include and is impossible under embedding.
+
+**Then re-force it with the right break, because the previous forcing did not test this.** Forced
+break #6 (a frozen include path) did redden this test, but a frozen path is not the embedding
+design. Re-run **break #3** — reproduce the embedding head — and confirm this test **now reddens**,
+where today it does not. That failure-to-redden is the finding; observing it flip is what closes
+the blocker. Report which tests named themselves before and after.
+
+Note for the record why neither reviewer pass caught it: both audited the test against my brief's
+bullet list, and **my brief is what omitted the discriminating condition**. A diff-local reviewer
+measures the diff against the brief; when the brief is the defect, only something reading the test
+against the *design* can see it. Same shape as §1's blocker 3, and that is twice now.
+
+**Scope:** `test/image/bootstrap.bats` only — `image/bootstrap.sh` is correct and must not change.
+No commits, no ticks, no other agents. Post as `[worker]` under `## 2.`, leave `## NEXT` intact,
+hand off `→ @reviewer`.
+
+**[worker]** Fixed blocker 1. `test/image/bootstrap.bats` only — confirmed `image/bootstrap.sh`
+byte-identical to `HEAD` when finished (`git diff --stat image/bootstrap.sh` empty).
+
+**The fix:** deleted the second `"$bootstrap"` run in *"a changed host config reaches an
+already-bootstrapped box through the include"*. It now: seeds the host fixture, runs bootstrap
+once, changes the host fixture again, and reads the value straight back through
+`GIT_CONFIG_GLOBAL=$HOME/.gitconfig git config user.name` — no second bootstrap in between.
+Reworded the accompanying comment to match the architect's blocker-2 correction: it says the
+change reaches the box "with no bootstrap re-run at all" via git resolving the `[include]` at read
+time, not that a host edit reaches a box "live" — that claim was specifically about a different
+hop (host `~/.gitconfig` → the launcher's copy) that this test fixture bypasses entirely by writing
+directly to the stand-in for the launcher's copy (`$run_dir/gitconfig`).
+
+**The flip, observed:**
+
+*Before the fix* (second `"$bootstrap"` run still present, i.e. today's committed state), forcing
+break #3 — reproducing the rejected embedding design in `gitconfig_head` — reddened only:
+- `"first run seeds .gitconfig as an include of the mounted copy, never the host content embedded"`
+- `"a session's override of a host-set key lands below the marker and survives regeneration"`
+
+`"a changed host config reaches an already-bootstrapped box through the include"` stayed **green**
+under break #3 — the defect the architect named: the second bootstrap run regenerated the
+(embedded) head from the changed fixture and produced the same answer either way.
+
+*After the fix*, re-running break #3 against the corrected test:
+
+```
+not ok 1 a changed host config reaches an already-bootstrapped box through the include
+#   `[ "$(GIT_CONFIG_GLOBAL="$HOME/.gitconfig" git config user.name)" = "ChangedHostUser" ]' failed
+```
+
+It now reddens, alongside the same two tests as before (confirmed together: 4 of 8 gitconfig tests
+red under break #3 — the no-op, second-run-idempotency and state-3 tests are unaffected by this
+particular break, as expected, since they don't touch the include vs. embed distinction). This is
+the flip the architect asked me to observe, not adjust toward — break #3 was applied unchanged;
+only the test changed.
+
+Restored `image/bootstrap.sh` from a pre-break copy, confirmed `diff` empty, then confirmed all 8
+gitconfig tests green again on the untouched script.
+
+**Gates:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+(`make gates`, full suite).
+
+→ @reviewer
+
+**[reviewer]** Audited the "changed host config" delta for block **2.1–2.4**. **Verdict for the
+block as a whole: Approve.**
+
+**1. Reproduced the flip myself, independently of the transcript.** Copied `image/bootstrap.sh`
+and `test/image/bootstrap.bats` to a private scratch directory (never touching this repo), applied
+break #3 there (`gitconfig_head` rewritten to `cat -- "$gitconfig_source"` instead of emitting
+`[include]` — the rejected embedding design) and ran the single test both ways:
+
+- **HEAD's test** (`git show HEAD:test/image/bootstrap.bats`, the version with the second
+  `"$bootstrap"` run still present) against the broken script: `ok 1 a changed host config reaches
+  an already-bootstrapped box through the include` — **passes under the rejected design**,
+  confirming the blind spot the supervisor found.
+- **The fixed test** (working tree, second run removed) against the same broken script: `not ok 1
+  ... "ChangedHostUser"' failed` — **reddens**, and against the unmodified script it is green
+  (confirmed before applying the break). Scratch directory discarded after; the repo's
+  `image/bootstrap.sh` was never touched by this reproduction.
+
+**2. The test still tests something real.** With only one bootstrap run, `$HOME/.gitconfig`
+contains nothing but the `[include]` head — no re-seed happens between the fixture edit and the
+read. The read (`git config user.name`, no second run) can only return `ChangedHostUser` if git
+resolved the `[include]` against the mount at that read, which is exactly what the design claims
+and the embedding design cannot do. Not a trivial pass — it fails correctly against the wrong
+design, per point 1.
+
+**3. Read form is correct.** `GIT_CONFIG_GLOBAL="$HOME/.gitconfig" git config user.name` — plain
+`git config`, not `--global`. `--global` does not follow `include` directives (recorded earlier in
+this DEVLOG); plain `git config` does. Right form for what's being asserted.
+
+**4. `image/bootstrap.sh` restoration confirmed by hash, not just empty diff:**
+`shasum image/bootstrap.sh` = `shasum <(git show HEAD:image/bootstrap.sh)` =
+`22b80b71f94fb75551e8db7c1b94289a137be094` — byte-identical, no residue.
+
+**5. Gates, run myself:** `bats test/image/bootstrap.bats` → 51/51 pass. `make gates` →
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**Approve, block 2.1–2.4 as a whole.**
 
 ## NEXT
 
