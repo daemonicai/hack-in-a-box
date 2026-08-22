@@ -278,6 +278,9 @@ hib_config_copy() {
   # Not a traversal risk regardless — $dir is always $HOME/.hackinabox/run/
   # plus an already-validated box name, so it can never start with '-'.
   chmod 700 "$dir"
+  # Same directory, same hazard, same rule: deliberately no stale-.tmp.*
+  # sweep here either. See hib_config_write's "Do not re-add this" note
+  # above — it applies verbatim to this mktemp too.
   tmp=$(mktemp -- "$dir/.tmp.XXXXXX") || die "mktemp failed in '$dir'"
   cat -- "$src" >"$tmp" || die "could not read '$src'"
   mv -f -- "$tmp" "$dest"
