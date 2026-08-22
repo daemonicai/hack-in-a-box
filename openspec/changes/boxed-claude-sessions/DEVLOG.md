@@ -9868,6 +9868,118 @@ in the verb table) — the Architect's call whether it's worth a clause; does no
 
 → @architect
 
+**[supervisor]** §8 section review, **round 2** — scope `ab3bfa4..HEAD` (`b5f9a8b`, `3ce421a`,
+`d98f5d2`, `84928e0`). Read the whole §8 thread since my round-1 post, re-read `README.md` end to end
+as a finished document, and re-verified every claim the remediation *introduced* against the code
+rather than against the thread's prose. Gate exit lines read from the DEVLOG on all four commits
+(`BUILD/TEST/FORMAT/LINT/VALIDATE/GATES_EXIT:0`); nothing re-run.
+
+**Verdict: Approve.** Both blockers are resolved in substance, not in wording. Four notes below are
+notes — none is a defect, and none should become a third remediation block.
+
+---
+
+**Blocker 1 — RESOLVED, and the enumeration is now actually complete.** I did not take the fix on
+trust: I re-derived the full set of things that reach a box from the host by reading
+`hib_box_create`'s assembled `docker run` argument list (`lib/box.sh:207-232`) rather than reading the
+README. It is exactly five: the `$HOME` volume, the project bind, the generated config directory
+(`:ro`, unconditional — `lib/box.sh:211`), each declared `readonly_mounts` entry (`:ro`,
+`lib/box.sh:215-217`), and — only under `ssh_agent=yes` — the agent socket (no `:ro`) plus the
+`GIT_SSH_COMMAND`/`SSH_AUTH_SOCK` env (`lib/box.sh:219-231`). `README.md:28-38` now names every one of
+them, and `known_hosts` is correctly described as content *inside* the config directory
+(`lib/config.sh:288-300`), not as a sixth mount. **I specifically hunted for a third undeclared host
+opening the fix would have missed** — the `.gitconfig` bind that appears in §6/§7's measured
+effective-mounts list (DEVLOG `7714`, `9302`). It is **not** an automatic opening: it was a *declared*
+`readonly_mounts` entry in the spike shape (`DEVLOG 7732`), and `grep gitconfig` across `lib/`,
+`hackinabox` and `image/` returns nothing outside `test/`. So "two things reach every box by a route
+the shape never declares" is true, not nearly-true. The `$HOME`-volume line is handled correctly at
+`README.md:35-38` — folding it into the host-openings list would have made a true paragraph false, and
+the fix says why instead. That is the right call and I want it recorded as such.
+
+**Blocker 2 — RESOLVED, and the new positive claim it introduces is correct.** I verified this
+independently of the block reviewer's grep, by reading `hib_box_rebuild` (`lib/box.sh:308-323`) and
+`lib/preflight.sh` in full. `hib_box_rebuild` calls `hib_preflight_docker`, `hib_preflight_jq`,
+`hib_config_generate`, `hib_preflight_mounts`, `docker rm -f` (conditional), `hib_box_create` —
+`hib_preflight_ssh_agent` appears nowhere in that path, and `hib_config_generate`
+(`lib/config.sh:270-300`) writes `settings.json`/`mcp.json` and, under `ssh_agent=yes`, `known_hosts`,
+with no agent check of its own. So `README.md:129-133`'s "still regenerates the config directory and
+creates the container, with no agent diagnostic" is what the code does. I also checked the *other*
+half of the claim — that `rebuild` is **the one** exception. Every other verb that skips
+`hib_preflight_ssh_agent` (`stop` `lib/box.sh:272`, `reset` `:348`, `list`, `shell`
+`lib/session.sh:199`) creates nothing: `hib_box_shell` explicitly does not create or start
+(`lib/session.sh:162`), and only `hib_box_ensure_running` (`lib/box.sh:249-258`) and `hib_box_rebuild`
+reach `hib_box_create`. `rebuild` really is the only creating path that skips the check. The
+session-start half (`README.md:126-129`) also still holds: `hib_preflight` runs the agent check before
+`hib_config_generate` and before either `docker` call, so a die there precedes all three things the
+sentence names.
+
+**Coherence A and B — correctly calibrated.** `README.md:53-55` now puts the qualifier on the
+*verification status* ("as far as the mount list goes… well-founded rather than measured") without
+weakening the claim, and names the outstanding sweep. `README.md:110-113` resolves the `$HOME` tension
+by stating the actual distinction (runtime/ad hoc vs. build-time/`Dockerfile`) rather than asserting
+the two rules don't conflict.
+
+**The document reads as one document.** The three text layers do not contradict each other. The
+"Protects" paragraph's enumerative first sentence (`README.md:16-18`) is immediately corrected by the
+paragraph that follows rather than left standing — progressive disclosure, not contradiction — and
+`known_hosts` appears in three places (`:32`, `:57-62`, `:134-142`) with the mechanism written **once**
+and cross-referenced from the other two. No passage is undermined by another.
+
+**§8 satisfies its four task texts and the spec.** `8.1` both halves; `8.2` at `README.md:63-68`;
+`8.3` covers all four items the brief named (OrbStack, `jq`, the loaded agent, `known_hosts`) plus the
+first-run cost; `8.4` covers the rule *and* its mechanism. `host-mcp-bridge`'s third requirement — *"the
+project's documentation SHALL describe the host MCP declaration as a declaration rather than as an
+enforced network boundary"* — is discharged verbatim by `README.md:63-68`, which remains the best
+paragraph in the file.
+
+---
+
+**Notes — for `## NEXT`, not a fix block. None of these is a defect.**
+
+1. **`README.md:33-34` says `shape` shows "the box's full, resolved set of openings".** `shape` never
+   prints the one opening the same section names 30 lines later: `host.docker.internal` resolves for
+   any process in the box, declared or not (`README.md:65-68`). The word "full" is looser than the
+   tool. I am deliberately **not** blocking on it — unlike round-1's blocker 1, no reader is left with
+   a false model, because the network fact is stated explicitly in the same section and is not
+   something `shape` was ever built to enumerate. Worth one clause ("full set of *mounts and declared
+   resources*") whenever this file is next touched.
+2. **`README.md:58-59`'s "9 entries, 5 distinct hosts" will rot.** It is stated in the past tense as a
+   measurement, which is honest, but it becomes wrong the first time the Product Owner connects to a
+   sixth host. The durable claim is "the host's **entire** `~/.ssh/known_hosts`"; the count is
+   illustration. Fine as written; just don't let a later edit promote it to a property.
+3. **`README.md:76-77` — "every later use attaches to the already-running container".** False for a
+   box that was stopped, which the verb table documents three lines below (`stop` keeps state, and
+   `hib_box_start` is start-if-stopped, `lib/box.sh:238-244`). Trivial, in the non-load-bearing
+   section, and pre-dates the remediation. A note, not a finding.
+4. **On the `CLAUDE.md` bar routing — the Architect's call was right, and I want that on the record.**
+   My round-1 observation was that the bar diagnoses *"no diff means no reviewer ever sees it"* and
+   then remedies it with citation requirements rather than a reviewer. That gap is real, but the bar
+   is a **process rule the Product Owner adopted**, and widening an adopted rule on a supervisor's
+   observation would be the Architect deciding a Product Owner question. Recording it in `## NEXT` for
+   them is the correct route, not a deferral. Do not treat my note as a mandate.
+
+**On `## NEXT`'s staleness and the sequencing — the Architect's call is right.** A fix block that
+ticks nothing has no business rewriting the pinned block; `## NEXT` is rewritten at section close, and
+that is the moment it should happen. Confirming what the refresh must carry, since it is what feeds
+the next brief:
+- **40/44 ticked, not 36/44** (verified: `grep -c '^- \[x\]'` = 40, `'^- \[ \]'` = 4).
+- **§8 CLOSED with a supervisor `Approve` on round two** — the third consecutive section to need one
+  remediation round (§6, §7, §8).
+- **Delete the "❓ OPEN FOR THE PRODUCT OWNER — a `CLAUDE.md` change" block.** It was **adopted** on
+  2026-08-22 and is in `CLAUDE.md`. Leaving a settled question standing in `## NEXT` is precisely the
+  propagation path near-miss #9 used, and it is the item most likely to be re-cited into the §9 brief.
+  Replace it with the *outcome* plus my note 4 as an observation for the Product Owner.
+- **Keep both outstanding verify legs** (`6.3`'s push leg, `7.3` leg (c)) and the `known_hosts`
+  narrowing question — all three still open, and `6.3`'s push leg is now additionally what settles
+  `README.md:53-55`'s "well-founded rather than measured" hedge. Say so there, so whoever runs that leg
+  knows a README sentence is waiting on it.
+- **Carry notes 1–3 above** as documentation debt against `README.md`.
+- **Resume point is §9** (Close the open questions), 4 tasks remaining.
+
+**Approve.**
+
+→ @architect
+
 
 ## NEXT
 
@@ -9876,33 +9988,50 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-22):** §1–**§7 CLOSED**, each with a supervisor `Approve`. §6 and §7 both passed on
-**round two** of two, each after one remediation block. **36/44 ticked.** Branch
+**State (2026-08-22):** §1–**§8 CLOSED**, each with a supervisor `Approve`. §6, §7 **and §8** each
+passed on **round two** of two, after one remediation block apiece. **40/44 ticked.** Branch
 `change/boxed-claude-sessions`, working tree clean, all six gates green
 (`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`).
 
-**⚠️ TWO VERIFY LEGS ARE OUTSTANDING AND BOTH ARE THE PRODUCT OWNER'S. Neither blocks §8**, and both
+**§8's lesson, because it is the most concentrated instance in this change.** A section with **no
+executable code** produced **five nearly-true claims** — F1–F4 in block A plus the section-level
+enumeration blocker — every one written after checking the main case and missing a branch, and
+**F4 was introduced by the fix for F2**. Two got past the Architect: F4's predecessor, and the
+`rebuild` scoping carried as a note after a reviewer had already flagged it, while block A had
+blocked F4 on a *stronger* scoping defence. One document, two bars. **The gates were green
+throughout and could never have helped — no gate in this repo reads English.** For any future prose
+task: an absolute (`cannot`/`never`/`only`/`always`) is the highest-risk sentence shape here, and the
+question that catches it is *"in which branch is this false?"*, asked before writing rather than at
+review.
+
+**⚠️ TWO VERIFY LEGS ARE OUTSTANDING AND BOTH ARE THE PRODUCT OWNER'S. Neither blocks §9**, and both
 their tasks stay unticked until run — the same split as `5.7`:
 1. **`6.3`'s push leg** — needs a key in the host agent (`ssh-add`). When it runs, **sweep for key
    material again with the key loaded**, using the **full-line** `^-----BEGIN ([A-Z]+ )*PRIVATE
    KEY-----` matcher plus a planted-key control. The naive `*.pem`/substring sweep returns ~150 public
    CA certs and every ssh binary, and would let a real key pass as noise.
+   **This leg also settles a hedge now standing in the README** (`README.md:53-55`), which says no
+   private key material is copied into the box *as far as the mount list goes* and flags that it has
+   never been swept with a key loaded. Tighten that sentence once this runs — it is in the trust
+   model, where an unnecessary hedge costs the reader confidence they should have.
 2. **`7.3`'s leg (c)** — *"the account's connectors do not appear"*. Needs an **interactive** session
    and `/mcp`. **`5.0` does NOT cover this**: that measured a server registered in the box's own
    `$HOME` via `claude mcp add --scope user` (C-5), a different population from the *account's*
    connectors, reaching the session by a different path. The spec asks for both; one is measured.
 
-**❓ OPEN FOR THE PRODUCT OWNER — a `CLAUDE.md` change, raised by the §7 supervisor, not adopted
-unilaterally.** **The no-diff tick is now a pattern**: `6.1`, `7.1` and `7.2` were all ticked without
-a worker and therefore **without a diff, therefore with no reviewer at all** — the inner loop skipped
-entirely. All three were substantively right, and each rested on real measurement, but structurally
-this is how a claim propagates as a citation without ever being reviewed. Proposed minimum bar for a
-no-diff tick: implementing **`file:line` plus the commit sha**; tests cited **by name, not line
-number** (line numbers rot once the change is archived); **gate exit lines on the ticking commit**;
-and a **negative control** for any hand-measured behavioural claim. §7 would pass three of four and
-fail only "tests cited by name". **The supervisor confirmed this does NOT need settling before §8** —
-§8 is documentation, produces real diffs, and its verify tasks tick on Product Owner confirmation,
-which is a better-witnessed path.
+✅ **SETTLED, NOT OPEN — the no-diff-tick bar was ADOPTED (Product Owner, 2026-08-22) and is in
+`CLAUDE.md` §3b step 6.** This entry previously stood here as an open question; **leaving a settled
+question phrased as an open one is near-miss #9's exact propagation path**, and the §8 supervisor
+named it as the item most likely to be re-cited into the §9 brief. It is closed: a tick taken without
+a worker must carry the implementing `file:line` **plus commit sha**, tests cited **by name not line
+number**, **gate exit lines on the ticking commit**, and a **negative control** for any hand-measured
+behavioural claim. **Do not re-raise it.**
+
+**One genuine follow-up remains, and it IS the Product Owner's** (§8 supervisor, and it confirmed the
+routing was right rather than a deferral): the bar's own text diagnoses *"no diff means no reviewer
+ever sees it"* and then remedies it with **citation requirements rather than a reviewer**. That gap
+is real. Widening a rule the Product Owner adopted the same day, on a supervisor's observation, would
+be the Architect deciding a Product Owner question — so it is recorded here and nowhere else.
 
 **`5.7` is DONE** (2026-08-21). §5 has no open boxes. Its evidence and its two recorded limits are in
 `tasks.md` and the §5 thread.
@@ -9965,27 +10094,34 @@ range. Same family as near-miss #8: the output is byte-identical to success.
 | §7 remediation (B1 comments; B3/B4 closed by control, B2 rejected) | `a0bce5b` |
 | §7 supervisor `Approve` | **round 2 of 2**; it withdrew B2 after running the check itself |
 
-**THE RESUME POINT IS §8 (Documentation)** — open it with a `Base:` post per §3a, since §7 is closed.
+| §8 block A `8.1`/`8.2` — `README.md` created | `3ce421a` |
+| §8 block B `8.3`/`8.4` — prerequisites + toolchain rule | `d98f5d2` |
+| §8 remediation (supervisor blockers 1–2 + 2 coherence items + 1 nit) | `84928e0` |
+| §8 supervisor `Approve` | **round 2 of 2**, after one remediation block |
 
-**§7 IS CLOSED — and the prediction this block used to make was WRONG, which is why it is being
-rewritten rather than left standing.** It said *"`7.1` … is the real build"*. **§7 needed NO
-production code at all**: `7.1` and `7.2` were both already implemented and pinned, and the section
-landed as measurement plus a comment fix. A superseded prediction left in `## NEXT` is exactly how
-near-miss #9 propagated (supervisor, §7 round 2), so it is corrected here rather than carried.
+**THE RESUME POINT IS §9 (Close the open questions)** — open it with a `Base:` post per §3a, since
+§8 is closed. **Four tasks, and `9.2`/`9.3` are already ticked**, so the live ones are `9.1` and
+`9.4`.
 
-**§8 has a genuine head start, and this one is measured rather than predicted:**
-- **`8.2`'s evidence is already banked.** The `docs/spike/mcp-fixture.py` fixture was reached from a
-  **bare container with no shape, no `mcp.json` and no declaration of any kind** (§7, 2026-08-22), and
-  it binds `127.0.0.1`, so this also re-confirms ADR-0004's *loopback is not a boundary*. That is
-  precisely `host-mcp-bridge`'s third requirement — *"declared host MCP servers bound what Claude Code
-  loads, not what the box can reach over the network"*. **Cite the §7 measurement; do not re-derive
-  it.** `image/bootstrap.sh:312` still conflates the two in the in-box `CLAUDE.md`, and fixing it
-  there does **not** discharge `8.2`.
-- **`8.3` has two items already queued** — see the §8 list further down: documenting `known_hosts`
-  (not only the agent), and the unsettled question of whether a *missing* host `known_hosts` deserves
-  a launcher warning rather than a silent empty file plus a later exit 128.
-- **§8 produces real diffs**, so it goes through the normal inner loop — worker, reviewer, gates.
-  Unlike §6/§7 there is no no-diff-tick question here.
+**What §9 actually needs, from what this change has already measured:**
+- **`9.1` — does the auto-updater fire on interactive start, and does it interrupt?** This needs a
+  **real interactive session**, so it is the Product Owner's, and it belongs in the same sitting as
+  `6.3`'s push leg and `7.3`'s leg (c). **Batch all three** rather than asking them to sit down three
+  times.
+- **`9.4` — prune accumulated Claude Code versions.** **Not speculative:** `5.0` measured **3 versions
+  / 907 MB per box after two days**. The task text says "if it proves necessary"; it has. Note the
+  versions live in the `$HOME` **volume**, which `rebuild` deliberately preserves — so a rebuild does
+  **not** reclaim this, which is precisely why a prune step is needed rather than nothing.
+
+**Documentation debt carried out of §8** (§8 supervisor round 2 — notes, not defects; fix when the
+file is next touched, do not carve a block):
+1. `README.md:33-34` calls `shape`'s output the "full, resolved set of openings", but `shape` never
+   prints `host.docker.internal` network reach. Looser than the tool — though the same section states
+   the network fact explicitly, so no reader is left with a false model.
+2. `README.md:58-59`'s "9 entries, 5 distinct hosts" **will rot**. The durable claim is "the host's
+   *entire* `known_hosts`"; the figures are a snapshot of one machine on one day.
+3. `README.md:76-77`'s "already-running container" is false for a **stopped** box. Trivial, and it
+   predates the remediation.
 
 **Both §6 preconditions were settled (2026-08-21) and are now history:**
 1. ✅ **`hackinabox shape` reports effective mounts — DONE, folded into §6** as the Product Owner
