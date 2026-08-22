@@ -205,9 +205,10 @@
 
 - [x] 9.1 Determine whether the auto-updater fires on interactive start and whether it interrupts —
       **measured 2026-08-22**: it **fires** and it does **not** interrupt. Six pty-driven runs against
-      a real box, three through the launcher's own argv (`lib/session.sh:149-151`), with a **negative
-      control** at `latest` that produced no version, no rewritten `.last-update-result.json` and no
-      notice. A new version installs unprompted mid-session; the whole of what reaches the terminal is
+      a real box yielding **three positives** — one under bare `claude`, two through the launcher's own
+      argv (`lib/session.sh:149-151`) — plus a **negative control** at `latest` that produced no
+      version, no rewritten `.last-update-result.json` and no notice. (Two further launcher-argv runs
+      stalled at the bypass modal and produced no reading at all; they are confounds, not evidence.) A new version installs unprompted mid-session; the whole of what reaches the terminal is
       one status line, `✔ Update installed · Restart to update`, and the session keeps running the old
       binary until next start. **The delay is not a property** — 5 s, 7 s and 120 s were all observed.
       `autoUpdates=false` did **not** prevent it (`installMethod=native`,
@@ -224,8 +225,10 @@
       happens to be stopped should not cost a second command. Implemented in `5.4` (block C)
 - [x] 9.4 Add a prune step for accumulated Claude Code versions in the volume, if it proves necessary
       — **it proved necessary. Measured 2026-08-22** on a real box, before anything was changed:
-      **3 versions, 933 MB, after 8 days** of ordinary use, ~320 MB each, in a `$HOME` volume totalling
-      1.5 GB. Claude Code's own housekeeping does **not** remove them — `~/.claude/.last-cleanup` had
+      **3 versions, 933 MB, after 8 days** of ordinary use, ~320 MB each. (The same box measured
+      4 versions / 1.3 GB in a 1.5 GB volume *after* the `9.1` runs — that figure is post-run and is
+      **not** the accumulation-rate evidence, which is the baseline snapshot alone.) Claude Code's own
+      housekeeping does **not** remove them — `~/.claude/.last-cleanup` had
       run hours earlier and all three were still present. Nor can a box opt out: `autoUpdates=false`
       was already set and the updater fired anyway (see `9.1`). **Decided by the Product Owner
       2026-08-22**: a bootstrap-time prune, not a `hackinabox prune` verb. Implemented as

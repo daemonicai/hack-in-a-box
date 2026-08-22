@@ -127,7 +127,9 @@ green over work it had not checked:
   appended sit above the split point and would become interactive-only.
   → Mitigation: lift already-appended lines into the new tail, or report clearly that it has not.
 - **Old Claude Code versions accumulate** under `~/.local/share/claude/versions/` in the volume.
-  → Mitigation: a prune step, if it ever matters.
+  → **Resolved 2026-08-22 (`9.4`)**: measured at 3 versions / 933 MB after 8 days on one box, ~320 MB
+  each, which Claude Code's own housekeeping does not remove. `image/bootstrap.sh` prunes at box
+  start, retaining the version in use together with the two highest-versioned installs.
 
 ## Migration Plan
 

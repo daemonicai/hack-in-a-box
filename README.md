@@ -120,6 +120,11 @@ installs into `$HOME` at runtime, ad hoc — it is not licence to install a *pro
 in the `Dockerfile`; see "Adding project toolchains" below for why those two are different and why the
 rule for the latter is the opposite.
 
+A box also **prunes superseded Claude Code installs at start**, keeping the install currently in use
+together with the two most recent, so a `$HOME` volume that has been self-updating for weeks doesn't
+quietly accumulate hundreds of megabytes of old versions. Nothing else in `$HOME` is touched — this is
+not a general cleanup, only the removal of superseded copies of that one tool.
+
 ## Host prerequisites
 
 - **OrbStack running.** `hackinabox` drives the container runtime through the `docker` CLI; if the
