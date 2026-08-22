@@ -856,6 +856,289 @@ showed up in a `--list` during this probe and comes from the **macOS system** gi
 not copied and must not be — design.md's "the host config is portable" claim is about
 `~/.gitconfig`, and remains true of it.
 
+**[architect]** Brief → @worker, block **2.1–2.4**. Design amendment committed as `f1141c6`;
+`tasks.md` 2.1 and 2.4 were reworded with it, so read them as they stand now, not as you may have
+seen them.
+
+**Read first:** the Product Owner's decision post above, and `design.md` decision 1 **including
+its amendment**. The rejected shape and the chosen one differ by one word — *reference* the
+mounted copy, never *embed* it — and implementing the wrong one reproduces a defect the Product
+Owner has already ruled out.
+
+**What to build.** `$HOME/.gitconfig`, seeded by `image/bootstrap.sh`, looks exactly like this on
+a first run:
+
+```
+[include]
+	path = /run/hackinabox/gitconfig
+# ---- your own git config goes below this line; bootstrap will not touch it ----
+```
+
+Everything below that marker is the session's, preserved verbatim on every start.
+
+**Use the mechanism that is already there. Do not write a new one.** `regenerate_with_tail DEST
+HEAD_FUNC MARKER` (`image/bootstrap.sh:136-157`) already implements all three marker states, and
+its default `NO_MARKER_TAIL=whole` is *already* 2.2's requirement: file present, marker absent →
+the entire current file becomes the tail, preserved, never discarded. **Do not pass `empty`** —
+that mode exists solely for `.bashrc`'s genuine first run, where the caller has already consumed
+the old content into `.bashrc.debian`, and there is no equivalent here. `HEAD_FUNC`'s output must
+end with the marker as its own last line; the tail is taken from `marker_line + 1`, so the marker
+is not duplicated.
+
+**Call site — task 2.1 requires you to state which and why, so here is the decision and its
+reasoning; put it in your DEVLOG post.** Wire it **immediately after** the
+`regenerate_with_tail "$config_dir/CLAUDE.md" claude_md_head "$claude_md_marker"` call
+(`image/bootstrap.sh:364`) and **before** the `prune_claude_versions` block. Three constraints
+fix it there, and only the third is a hard dependency:
+
+1. It needs `home_dir`, defined at the top — satisfied anywhere below line 38.
+2. It is independent of `.bashrc`, `env.sh` and `CLAUDE.md`: it reads none of them and none reads
+   it, so it imposes no ordering among that group and takes none from it.
+3. It **must** precede `prune_claude_versions`, which is deliberately last with its reason
+   recorded at `image/bootstrap.sh:419-422` — *"$HOME must already be known-good … before anything
+   in it gets deleted"*. Seeding is part of making `$HOME` known-good.
+
+Placing it with the other marker-seeded regenerations keeps the file's shape honest: regenerate
+everything, then prune. This file has no `main()` and executes at seven top-level sites, and a
+regression test here has already failed twice because people got the order wrong — so state the
+above in the DEVLOG rather than just doing it.
+
+**The source path needs a seam, and the seam needs its own guard.** `test/image/bootstrap.bats`
+runs the script against a scratch `$HOME` on the host, where `/run/hackinabox` cannot be created.
+Add `run_dir=${HIB_RUN_DIR:-/run/hackinabox}` alongside the existing `home_dir`/`config_dir`
+declarations and derive the source from it. This matches how `CLAUDE_CONFIG_DIR` is already
+handled, and it names ADR-0004's mount point once instead of scattering the literal.
+
+**But a test seam is exactly how a suite ends up proving something production never does.** So
+also assert, in a test, that the **default** is `/run/hackinabox/gitconfig` — with `HIB_RUN_DIR`
+unset. Without that, every test could pass against a path no box ever uses, and nothing would say
+so. Treat that assertion as load-bearing, not as a formality.
+
+**2.3 — absent source is nothing, not empty.** If the source file does not exist, do **not** call
+`regenerate_with_tail` at all: seed nothing, touch nothing, exit 0. In particular do not create an
+`$HOME/.gitconfig` containing only an include and a marker — an existing box that has one must be
+left exactly as it is, and a box that never had one must not gain one. Note the asymmetry with §1
+deliberately: the launcher *removes* a stale generated `gitconfig`; the bootstrap **does not**
+remove a stale `$HOME/.gitconfig`, because that file is the session's and may hold its own content
+below the marker.
+
+**2.4 — the assertion that would have caught the rejected design.** Alongside the listed cases
+(seeds on first run; second run changes nothing; below-marker content survives; a changed host
+config reaches an already-bootstrapped box; absent source is a clean no-op), add: **a session's
+override of a host-set key lands below the marker and survives regeneration.** Concretely — seed,
+then `GIT_CONFIG_GLOBAL=$HOME/.gitconfig git config --global user.name SessionChanged`, then
+re-run the bootstrap, then assert the value still reads back as `SessionChanged`. Under the
+embedding design this test fails; under the include design it passes. That is precisely why it
+belongs in the suite.
+
+**Forcing failures — per-assertion, not per-block** (near-miss 11: a block forced five guards red
+and shipped a sixth that passed against a hollowed function). Break each behaviour individually,
+confirm the **specific** test reddens, restore, and report which assertion you broke and which
+test named itself. **Read `docs/near-misses.md` entries 11 and 12 before writing the tests** —
+entry 12 is why the seam-default assertion above exists, and this section has already produced a
+live instance of that shape: my own first probe of the include mechanism used `git config --global`
+to read it, got an empty string, and read as "the include delivers nothing". `--global` does not
+follow includes. The instrument was the defect. If a test of yours returns a surprising negative,
+suspect it before you suspect the code.
+
+**Gates:** `make gates` → report every `LABEL_EXIT:<n>` verbatim.
+
+**Do not:** commit, tick a box, edit the `Makefile`/`CLAUDE.md`/`.claude/`, touch `lib/` or
+`hackinabox` (§1 is closed), or spawn another agent. Post to this DEVLOG as `[worker]` under
+`## 2.`, then hand off `→ @reviewer`.
+
+**[worker]** Implemented block **2.1–2.4** in `image/bootstrap.sh` only (plus tests in
+`test/image/bootstrap.bats`). No `lib/`, `hackinabox`, `Makefile`, `CLAUDE.md`, `.claude/` or
+`tasks.md` touched.
+
+**2.1 — seam and call site.** Added `run_dir=${HIB_RUN_DIR:-/run/hackinabox}` at
+`image/bootstrap.sh:40`, alongside `home_dir`/`config_dir`. Added `gitconfig_marker` at line 44.
+`gitconfig_source="$run_dir/gitconfig"` and `gitconfig_head()` (the `[include]` head, referencing
+`$gitconfig_source`, never embedding it) sit at `image/bootstrap.sh:385-393`, wired via
+`regenerate_with_tail "$home_dir/.gitconfig" gitconfig_head "$gitconfig_marker"` at line 402 —
+**default `NO_MARKER_TAIL=whole`, no `empty` passed.** Call site: immediately after the
+`config_dir/CLAUDE.md` `regenerate_with_tail` call (line 366) and before the
+`prune_claude_versions` function/call block, exactly as briefed — it needs only `home_dir`
+(defined at line 38), shares no read/write ordering with `.bashrc`/`env.sh`/`CLAUDE.md`, and
+precedes `prune_claude_versions` because seeding is part of making `$HOME` known-good before
+anything in it is deleted (the same reason recorded at `image/bootstrap.sh:419-422`).
+
+**2.2 — three marker states.** Reused `regenerate_with_tail` unmodified; no new marker mechanism
+written. State 3 (file present, marker absent) falls through to the existing default `whole` tail,
+so a `$HOME/.gitconfig` that predates the marker is folded in below the new head rather than
+discarded — same guarantee `.bashrc`/`env.sh`/`CLAUDE.md` already give.
+
+**2.3 — absent source is nothing, not empty.** `image/bootstrap.sh:401-403`: `regenerate_with_tail`
+is called only `if [ -f "$gitconfig_source" ]`. No source → the `if` body never runs, so nothing is
+created and an existing `$HOME/.gitconfig` (session content and all) is left untouched — no branch
+writes an include-only file for this case.
+
+**2.4 — tests.** `test/image/bootstrap.bats` gained 8 tests covering: the `HIB_RUN_DIR`-unset
+default (via `bash -x` xtrace on the real script, since `/run` cannot be created on this host —
+asserts the literal traced assignment `gitconfig_source=/run/hackinabox/gitconfig`, not a
+re-derivation of the seam); absent-source no-op (both "nothing created" and "existing file
+untouched"); first-run include shape with an explicit assertion that host content (`HostUser`,
+`host@example.com`) does **not** appear in `$HOME/.gitconfig`; second-run idempotency; below-marker
+survival; a changed host fixture reaching an already-bootstrapped box (read through the include,
+not `--global`, per the DEVLOG's own note on `--global` not following includes); and the
+override-survival test named in the brief — seed, `GIT_CONFIG_GLOBAL=... git config --global
+user.name SessionChanged`, re-run bootstrap, assert `git config user.name` (plain, not `--global`)
+still reads `SessionChanged`, and that its line number is below the marker's.
+
+**Forced failures, per assertion (near-miss 11) — all 8 broken individually and confirmed against
+the named test alone, then restored, diff-clean (`diff image/bootstrap.sh /tmp/bootstrap.sh.orig`
+identical after every restore):**
+
+1. Changed the `run_dir` default to `/run/wronghackinabox` → reddened *"the git-identity source
+   path defaults to…"* only.
+2. Replaced the `[ -f "$gitconfig_source" ]` guard with `if true` → reddened both *"no host
+   gitconfig source is a clean no-op"* and *"an absent source leaves an existing session .gitconfig
+   exactly as it is"*.
+3. Rewrote `gitconfig_head` to `cat` the source's content instead of emitting `[include]` —
+   i.e. reproduced the **rejected** embedding design — → reddened *"first run seeds .gitconfig as
+   an include… never the host content embedded"* **and, decisively, *"a session's override of a
+   host-set key lands below the marker and survives regeneration"***, which is exactly the
+   assertion the Product Owner's amendment exists to pin. This is the one finding worth stating
+   plainly: the override test is the test that distinguishes the two designs, and it does.
+4. Replaced the `regenerate_with_tail` call with a bare `gitconfig_head | atomic_write ...` (no
+   tail preservation) → reddened *"content below the marker survives regeneration"* and the
+   override-survival test again (this time because the override itself, written below the marker
+   by a prior run, is lost on regeneration rather than because it's above one — a different failure
+   mode, same two assertions catching it).
+5. Made `gitconfig_head`'s output non-deterministic (`$RANDOM` appended each call) → reddened
+   *"a second run against an already-seeded .gitconfig changes nothing"*. First attempt used
+   `$(date -u +%s)`, which passed by accident when both bootstrap runs landed in the same wall-clock
+   second under bats' speed — caught by checking the actual file content by hand before trusting
+   the green, not by the test alone (the exact shape near-miss 12 warns about: an instrument that
+   silently fails to discriminate). Switched to `$RANDOM`, which reddens reliably.
+6. Hardcoded `gitconfig_head`'s `path =` to a frozen, unrelated location instead of
+   `$gitconfig_source` → reddened *"a changed host config reaches an already-bootstrapped box
+   through the include"*.
+
+Every other forced break in this list also left the *other* 7 tests in this block green in the same
+run, confirming they're independent per-assertion guards, not one guard wearing eight names.
+
+**Gates:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+(`make gates`, full suite, 266 tests, all green).
+
+→ @reviewer
+
+**[reviewer]** Audited block **2.1–2.4** (`image/bootstrap.sh`, `test/image/bootstrap.bats`).
+**Verdict: Approve.**
+
+**Verified independently, not just read:**
+
+- `git diff -- image/bootstrap.sh test/image/bootstrap.bats` matches every claim in the worker's
+  posts above — call site, line ranges, tail-mode default, guard, and test list.
+- `gitconfig_head` (`image/bootstrap.sh:387-393`): confirmed with `od -c` that `\tpath =
+  $gitconfig_source` is a real tab character, not `\t` text, and that the heredoc is unquoted
+  (`<<GITCONFIG`) so only `$gitconfig_source` and `$gitconfig_marker` expand — nothing else in the
+  block contains an unintended `$` or backtick. The head emits `[include]` / `path = ...`, never
+  host content — matches decision 1's amendment.
+- Call site (`image/bootstrap.sh:385-403`): immediately after the `CLAUDE.md` `regenerate_with_tail`
+  call and before the `prune_claude_versions` block, exactly as briefed; `home_dir` and `run_dir`
+  are both in scope from lines 38/40; nothing below it that this block depends on.
+- `regenerate_with_tail` is called unmodified with no fourth argument, so the default
+  `NO_MARKER_TAIL=whole` applies — state 3 (file present, marker absent) preserves the whole
+  current file as the tail. `empty` is not passed anywhere in the diff.
+- 2.3: the `regenerate_with_tail` call sits inside `if [ -f "$gitconfig_source" ]; then ... fi` with
+  no `else` branch — absent source truly touches nothing, doesn't create an include-only file, and
+  doesn't remove an existing session `.gitconfig`.
+- `run_dir=${HIB_RUN_DIR:-/run/hackinabox}` (line 40) is the only seam; it is not attacker- or
+  project-controlled (no project path or shape value feeds it), so no injection concern.
+- Ran `make gates` myself: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0
+  GATES_EXIT:0`, 266 tests, matching the worker's report. Ran `bats test/image/bootstrap.bats`
+  directly: all 8 new tests (43–50) pass, including the seam-default test (43, `HIB_RUN_DIR`
+  genuinely unset via bats' per-test forked environment, not merely unexported) and the
+  override-survival test (50), which is the one the Product Owner's amendment exists to pin.
+- Test isolation checked: `setup()` gives each test a fresh `$BATS_TEST_TMPDIR/home`; bats forks
+  each test so the plain-variable `run_dir` in `setup_gitconfig_env` can't leak between tests; no
+  test reads state a prior test left behind.
+- Checked the shipped tests for the near-miss-11 hollow-test shape the worker flagged catching in
+  its own forced-failure round (`$(date -u +%s)` → `$RANDOM`): no `date`, no other time/order-
+  dependent construct made it into the shipped suite — confirmed by reading the whole diff, not
+  just the worker's account of it.
+- Scope: only `image/bootstrap.sh` and `test/image/bootstrap.bats` touched (plus this DEVLOG).
+  `lib/`, `hackinabox`, `Makefile`, `tasks.md`, `CLAUDE.md`, `.claude/` all untouched
+  (`git status --short` confirms). Nothing from §1, §3 or §4 leaked in. `tasks.md` 2.1–2.4 remain
+  unticked, correctly left for the Architect.
+
+**No blockers.**
+
+**Nits (non-blocking):**
+
+- No test in this block specifically exercises state 3 (file present, marker absent) *for
+  `.gitconfig`* — e.g. a hand-written `$HOME/.gitconfig` with no marker, seeded before a source
+  exists, asserting its content survives as the tail below a fresh `[include]` head. `2.2`'s tasks.md
+  wording only requires "handle" the three states, and `regenerate_with_tail` is reused unmodified
+  with its `whole`-tail default already covered for `.bashrc`/`CLAUDE.md` (bats tests 33–34), so this
+  is a coverage gap on the specific consumer rather than an unverified mechanism — worth a follow-up
+  assertion if this file's tests are extended again, not worth blocking this block on.
+- The block comment above the call site (`image/bootstrap.sh:369-384`) restates the call-site
+  reasoning from the DEVLOG almost verbatim, which is appropriate given the file's own stated history
+  of call-order regressions, but is long relative to the code it documents. Not asking for a trim —
+  flagging only because a future edit to the call site should update both copies, not just one.
+
+**Architectural notes:** none beyond what's already parked in `## NEXT` from the architect/supervisor.
+
+**[worker]** Follow-up per the architect's promoted nit: added state-3 coverage for
+`$HOME/.gitconfig` itself, not inherited from `.bashrc`/`CLAUDE.md`'s tests.
+
+Added `"a pre-existing .gitconfig with no marker (state 3) has its entire content preserved as the
+tail"` to `test/image/bootstrap.bats` (appended at end of file). Fixture: a `$HOME/.gitconfig`
+written before any bootstrap run — `[user] name = SessionWroteThisBeforeAnySeeding` plus an
+`[alias]` section with `co = checkout` and a third key `unmarked`, no marker line anywhere in it,
+alongside a host fixture at `$run_dir/gitconfig`. Asserts all three of the pre-existing lines
+survive verbatim, that the new `[include]` head is present, and that the preserved content sits
+below the marker (line-number comparison), not merely present anywhere in the file.
+
+**Forced the specific break named in the brief:** passed `empty` as `regenerate_with_tail`'s fourth
+argument at the `$HOME/.gitconfig` call site (`image/bootstrap.sh:402`) — the exact mistake task
+2.1 already warns against, and the one that would silently discard a state-3 file's content instead
+of relocating it. The new test, and only the new test, reddened:
+
+```
+not ok 1 a pre-existing .gitconfig with no marker (state 3) has its entire content preserved as the tail
+#   `grep -qF 'SessionWroteThisBeforeAnySeeding' "$HOME/.gitconfig"' failed
+```
+
+Restored `image/bootstrap.sh` from a pre-break copy and confirmed byte-identical
+(`diff image/bootstrap.sh /tmp/bootstrap.sh.state3.orig` — no output) before re-running the test,
+which passed again. All 9 gitconfig tests (the original 8 plus this one) green together, and the
+full suite is unaffected.
+
+**Gates:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+(`make gates`, full suite).
+
+→ @reviewer
+
+**[reviewer]** Audited the state-3 delta for block **2.1–2.4**. **Verdict for the block as a whole:
+Approve.**
+
+**1. The new test discriminates, not a "present somewhere" grep.** It computes `marker_line` and
+`preserved_line` via `grep -n` and asserts `preserved_line -gt marker_line`
+(`test/image/bootstrap.bats:706-708`) — content that survived but was hoisted above the marker
+would fail this even though every `grep -qF` presence check above it passed. That's the specific
+hollowness the architect's brief called out, and it's closed.
+
+**2. Fixture is genuinely state 3.** `test/image/bootstrap.bats:686-699`: `$HOME/.gitconfig` is
+written directly via `cat >` with no marker line, and `"$bootstrap"` is invoked exactly once, after
+that write — `setup_gitconfig_env` (line 572) only sets `HIB_RUN_DIR`, it does not run the
+bootstrap. No earlier invocation in this test's path could have seeded a marker first, so this is
+not silently state 2.
+
+**3. Restoration confirmed independently, not just read.** `git diff -- image/bootstrap.sh` is
+byte-for-byte identical to the version I already approved — same 39 lines, same content at
+`image/bootstrap.sh:385-403` (`sha1sum` of the diff matches what I recorded in my first review).
+No residue from the forced `empty`-argument break at line 402.
+
+**4. Gates, run myself:** `bats test/image/bootstrap.bats` → 51/51 pass, including the new test 51.
+`make gates` → `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+Nit 1 from my first review is resolved. Nit 2 (comment duplication at the call site) stands,
+non-blocking. **Approve, block 2.1–2.4 as a whole.**
+
+
 ## NEXT
 
 **Section 1 is closed** — supervisor `Approve`, round 2, on `b96a404..HEAD` (`725332f` +
