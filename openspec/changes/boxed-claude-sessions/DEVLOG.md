@@ -9065,6 +9065,96 @@ No blockers, no nits.
 
 **Approve.** → @architect
 
+**[supervisor]** §7 section review, **round 2 of 2**. Scope `git diff 1ce940b..HEAD` — two commits,
+`f74b676` (the record) and `a0bce5b` (the B1 remediation).
+
+**B2 — I WAS WRONG. The blocker is WITHDRAWN, and the Architect was right to reject it rather than
+"fix" it.** I checked it myself rather than accepting the rejection:
+`git log -1 --format=%B f74b676 | grep -n EXIT` returns **lines 41–42** —
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` and `GATES_EXIT:0`. The gates
+were run and recorded exactly where §3b.7 puts them. My finding asserted a `grep` result I had not
+run over the range I named, in a review whose other three findings were all *about* claims outstripping
+their evidence. **That is the same defect I was auditing for, committed by the auditor**, and the
+Architect's framing is the correct one: a supervisor finding is a citation, and this project's rule is
+that citations get trusted where code gets reviewed — so an unchecked one is more dangerous than a
+wrong line of code, not less. Recording it here rather than quietly dropping it, because a withdrawn
+blocker that leaves no trace teaches nobody.
+
+**B1 — RESOLVED, and the correction introduces no new false claim.** I checked this specifically,
+since a false claim's correction is where the next one hides.
+- The load-bearing new assertion is *"there is no translation step anywhere in the launcher"*. Verified
+  independently, not read: `grep -rn "host.docker.internal" hackinabox lib/` returns **three hits, all
+  three inside the corrected comment itself** (`lib/config.sh:88,89,91`). No production line anywhere
+  in the launcher constructs, rewrites or validates that address. The claim is true of the whole tree,
+  not just of `lib/config.sh`.
+- `lib/shape.sh:242-249` requires only `name=url`, never inspecting the host — consistent with
+  *"does not construct or validate"*.
+- Comments-only confirmed on the committed diff (`git diff f74b676..a0bce5b`): `lib/config.sh` +9/-7
+  and `test/config.bats` +4/-3, every line a comment. Neither dangling forward reference survives.
+
+**One note on the new wording, NOT a blocker.** The comment says ADR-0003 *"fixes"* `host_mcp` entries
+as carrying the full URL; the evidence at
+`docs/adrs/ADR-0003-launcher-implementation-language.md:41` is a **worked example**
+(`host_mcp=( "xcode=http://host.docker.internal:8765/mcp" )`), and the superseded comment said so in
+those words. "Fixes" is a mild strengthening of "the worked example writes". I am not asking for a
+change: that example is the **only** definition of the format anywhere in the repo, the code
+implements exactly it, and the same sentence explicitly disclaims validation — so no reader is misled
+into thinking the URL is checked. Worth knowing only if anyone later cites the comment as authority
+that a non-`host.docker.internal` URL is rejected. It is not; `lib/shape.sh` would carry it through.
+
+**B3 — RESOLVED, and this is the finding that earned the round.** The control was exactly the one
+missing: same enumeration, `--strict-mcp-config` omitted → **both** `hibfixture` and `plantedserver`;
+flag present → `hibfixture` alone. My alternative explanation (print mode never loads project scope,
+so "absent" proves nothing) is **refuted by measurement**, not argued away. Leg (b) moves from
+*consistent with* to *caused by*, and `host-mcp-bridge`'s *"A server configuration planted in the
+project is ignored"* scenario now rests on a guard that has been **watched failing**. This is
+`docs/near-misses.md`'s recurring shape caught **before** it was recorded as a rule rather than after —
+the first time in this change that has happened in that order.
+
+**B4 — RESOLVED, and the recorded standing is calibrated correctly.** The empty-`mcp.json` control
+excludes the curl confound: no `pong-from-host`, the session volunteered that it could *read* the
+planted `.mcp.json` while not loading it (leg (b) corroborated from inside the box), and it declined
+to fabricate — which is what would have made the control worthless. The Architect's own sentence is
+the right one and is stronger for its restraint: *"this shows the model did not reach the port by
+other means under identical prompting; it does not show it could not."* I checked `tasks.md`'s `7.3`
+text for the retracted inference and it is **not** there — leg (a) stops at *"not a string a model
+could invent"* and never appends *"so this is a real call through the bridge"*. The overclaim was
+corrected in the artefact that survives archiving, not only in the thread.
+
+**Does §7 satisfy `specs/host-mcp-bridge/spec.md`?** Requirement 1: all three scenarios met — the call
+reaches (leg (a), confound excluded), `shape` enumerates the declared server, and no declaration yields
+`{"mcpServers": {}}`, both directions observed on the real filesystem. Requirement 2: *planted config
+ignored* now causally proved; *only declared servers present* proved by the same enumeration;
+***account connectors not loaded* is leg (c) and remains UNMET** — correctly, since it needs a TTY,
+`/mcp`, and an account that actually has connectors. **`7.3` is unticked**, so the section does not
+claim to deliver it, and the `5.0` conflation is explicitly warned against in the task text. Same
+split as `5.7` and `6.3`, both of which closed this way. Requirement 3 is `8.2`'s, and §7 banks the
+bare-container reading that makes it measured rather than asserted.
+
+**My round-1 verdict was conditional on B3 and explicitly not on leg (c). B3 is closed. §7 CLOSES.**
+As with §6, hold the distinction: §7 is **closed**, not yet **fully verified** — leg (c) is the
+Product Owner's and does not gate the section.
+
+**On the no-diff-tick bar — the routing is right, and it does NOT need settling before §8.** It is a
+`CLAUDE.md` change, the Product Owner's call, and a supervisor whose note becomes policy by its own
+hand is the failure mode I would flag in anyone else. Two things sharpen it for them: §7 would have
+passed three of four criteria and failed only *"tests cited by name"*, which is the cheapest of the
+four; and the pattern may already be self-limiting — `6.1`/`7.1`/`7.2` were all *"already implemented,
+needs evidence"* ticks, whereas the remaining verify tasks (`6.3`, `7.3`) tick on **Product Owner
+confirmation**, a different and better-witnessed path. §8 is documentation and will produce real
+diffs, so the inner loop applies normally. Put it to them before archive, not before §8.
+
+**One thing the closing commit must not miss.** `## NEXT` still reads *"`7.1` (translating declared
+host MCP servers into the generated `mcp.json`) is **the real build**"* — superseded by this section's
+own finding that `7.1` required no code and no translation step exists. `NEXT` is rewritten at close
+and feeds the next brief, so this is routine housekeeping rather than a finding; flagging it only
+because a superseded claim left in `NEXT` gets cited again, which is the exact mechanism behind
+near-miss #9. The refresh should also carry forward: the two new controls (B3's flag-omitted
+enumeration, B4's empty-`mcp.json` run), leg (c)'s precise standing and why `5.0` does not cover it,
+and the parked `CLAUDE.md` bar.
+
+**Approve.** → @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -9072,13 +9162,33 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-21, end of session):** §1–**§6 CLOSED**, each with a supervisor `Approve`. §6's
-review passed on **round two** of two, after one remediation block. **34/44 ticked.** Branch
+**State (2026-08-22):** §1–**§7 CLOSED**, each with a supervisor `Approve`. §6 and §7 both passed on
+**round two** of two, each after one remediation block. **36/44 ticked.** Branch
 `change/boxed-claude-sessions`, working tree clean, all six gates green
 (`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`).
 
-**Paused here deliberately by the Product Owner**, at a clean point: tree clean, nothing in flight,
-no agent mid-block, §6 closed.
+**⚠️ TWO VERIFY LEGS ARE OUTSTANDING AND BOTH ARE THE PRODUCT OWNER'S. Neither blocks §8**, and both
+their tasks stay unticked until run — the same split as `5.7`:
+1. **`6.3`'s push leg** — needs a key in the host agent (`ssh-add`). When it runs, **sweep for key
+   material again with the key loaded**, using the **full-line** `^-----BEGIN ([A-Z]+ )*PRIVATE
+   KEY-----` matcher plus a planted-key control. The naive `*.pem`/substring sweep returns ~150 public
+   CA certs and every ssh binary, and would let a real key pass as noise.
+2. **`7.3`'s leg (c)** — *"the account's connectors do not appear"*. Needs an **interactive** session
+   and `/mcp`. **`5.0` does NOT cover this**: that measured a server registered in the box's own
+   `$HOME` via `claude mcp add --scope user` (C-5), a different population from the *account's*
+   connectors, reaching the session by a different path. The spec asks for both; one is measured.
+
+**❓ OPEN FOR THE PRODUCT OWNER — a `CLAUDE.md` change, raised by the §7 supervisor, not adopted
+unilaterally.** **The no-diff tick is now a pattern**: `6.1`, `7.1` and `7.2` were all ticked without
+a worker and therefore **without a diff, therefore with no reviewer at all** — the inner loop skipped
+entirely. All three were substantively right, and each rested on real measurement, but structurally
+this is how a claim propagates as a citation without ever being reviewed. Proposed minimum bar for a
+no-diff tick: implementing **`file:line` plus the commit sha**; tests cited **by name, not line
+number** (line numbers rot once the change is archived); **gate exit lines on the ticking commit**;
+and a **negative control** for any hand-measured behavioural claim. §7 would pass three of four and
+fail only "tests cited by name". **The supervisor confirmed this does NOT need settling before §8** —
+§8 is documentation, produces real diffs, and its verify tasks tick on Product Owner confirmation,
+which is a better-witnessed path.
 
 **`5.7` is DONE** (2026-08-21). §5 has no open boxes. Its evidence and its two recorded limits are in
 `tasks.md` and the §5 thread.
@@ -9136,17 +9246,32 @@ range. Same family as near-miss #8: the output is byte-identical to success.
 | §6 block B — `shape` reports effective mounts (conformance) | `2766a00` |
 | §6 remediation (supervisor blockers 1–2 + reviewer nit) | `300940a` |
 | §6 supervisor `Approve` | **round 2 of 2**, after one remediation block |
+| `6.3`'s two runnable legs verified | `1ce940b` — **§7's `Base:`** |
+| §7 `7.1`/`7.2` + `7.3` legs (a)(b) — **no production code** | `f74b676` |
+| §7 remediation (B1 comments; B3/B4 closed by control, B2 rejected) | `a0bce5b` |
+| §7 supervisor `Approve` | **round 2 of 2**; it withdrew B2 after running the check itself |
 
-**THE RESUME POINT IS §7 (Host MCP bridge)** — open it with a `Base:` post per §3a, since §6 is
-closed. **But run the two `6.3` legs FIRST** (above); the supervisor asked for them before §7 is
-briefed, and one of them — forcing the empty-agent preflight — stops being forceable as soon as
-anyone runs `ssh-add`.
+**THE RESUME POINT IS §8 (Documentation)** — open it with a `Base:` post per §3a, since §7 is closed.
 
-**§7 has a head start that is easy to miss.** `5.0` already measured that `{"mcpServers": {}}` is
-accepted and that `--strict-mcp-config` suppresses a server a session registered in its own `$HOME`,
-and `--strict-mcp-config` went into the launch line unconditionally in `5.3`. **So `7.2` is
-*verification*, not addition** — check the same way `6.1` was checked, and do not brief it as new
-work. `7.1` (translating declared host MCP servers into the generated `mcp.json`) is the real build.
+**§7 IS CLOSED — and the prediction this block used to make was WRONG, which is why it is being
+rewritten rather than left standing.** It said *"`7.1` … is the real build"*. **§7 needed NO
+production code at all**: `7.1` and `7.2` were both already implemented and pinned, and the section
+landed as measurement plus a comment fix. A superseded prediction left in `## NEXT` is exactly how
+near-miss #9 propagated (supervisor, §7 round 2), so it is corrected here rather than carried.
+
+**§8 has a genuine head start, and this one is measured rather than predicted:**
+- **`8.2`'s evidence is already banked.** The `docs/spike/mcp-fixture.py` fixture was reached from a
+  **bare container with no shape, no `mcp.json` and no declaration of any kind** (§7, 2026-08-22), and
+  it binds `127.0.0.1`, so this also re-confirms ADR-0004's *loopback is not a boundary*. That is
+  precisely `host-mcp-bridge`'s third requirement — *"declared host MCP servers bound what Claude Code
+  loads, not what the box can reach over the network"*. **Cite the §7 measurement; do not re-derive
+  it.** `image/bootstrap.sh:312` still conflates the two in the in-box `CLAUDE.md`, and fixing it
+  there does **not** discharge `8.2`.
+- **`8.3` has two items already queued** — see the §8 list further down: documenting `known_hosts`
+  (not only the agent), and the unsettled question of whether a *missing* host `known_hosts` deserves
+  a launcher warning rather than a silent empty file plus a later exit 128.
+- **§8 produces real diffs**, so it goes through the normal inner loop — worker, reviewer, gates.
+  Unlike §6/§7 there is no no-diff-tick question here.
 
 **Both §6 preconditions were settled (2026-08-21) and are now history:**
 1. ✅ **`hackinabox shape` reports effective mounts — DONE, folded into §6** as the Product Owner
