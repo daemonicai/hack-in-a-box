@@ -2329,6 +2329,127 @@ Inert, resolving correctly through the include, and deliberately left: a tidines
 "below the marker is never touched" would cost more than it buys. This paragraph supersedes that
 transcript.
 
+
+**[supervisor]** **Section 3 — `Approve`.**
+
+**The probe closes blocker 1, and it closes it properly.** The reading I care about is not the
+second line but the fourth: `date +%s` → `1787431160`, **1735 s** after the image's mtime. That is
+what makes this a control rather than a bare reading — it states, in the transcript, what a
+non-preserving copy *would* have printed, so a reader can see the two outcomes were distinguishable
+before the answer was known. A brand-new named volume returning `1787429425` exactly therefore means
+mtimes survive seeding, an un-bootstrapped fresh box carries the image's constant, and
+`bashrc_in_box > image_bashrc` **fails** on the subject the guard is about. `polls=0` is now
+explained: the bootstrap genuinely finished first. Reading B stands without re-measurement, because
+the constant was fixed and recorded before the reading was taken.
+
+**n=1 is the right sample size here, and that is worth recording rather than assuming.** This
+project's standing reflex is *repeat until you have a number* (near-miss 9), and applying it
+indiscriminately is its own error. Volume-seed mtime policy is a **deterministic** copy semantic —
+one code path, no clock, no race — measured with a 1735 s margin between the two possible answers.
+Repetition adds nothing. The rule that earns repetition is *timing-dependent or intermittent*, which
+is what the 122/125/159 ms figure is and what this is not. Both distinctions now live in this
+thread; keep them distinguished in §4.
+
+**The shape you recorded is the most valuable thing §3 produced, and it is stated correctly.** A
+correctly-implemented guard whose *forcing* tested a neighbouring proposition is materially
+different from the three variants above it — the guard was not hollow, the evidence for it was. It
+is the natural successor to entry 12 (*"the instrument itself is evidence, and nothing reviews
+it"*), narrowed to the forcing step: **force the failure on the subject the guard is about**, not on
+whatever is nearest to hand. Four variants in one change is worth the count being revisited, which
+`## NEXT` already flags as the Architect's call to raise.
+
+**Restoration reconciles.** `ls -a` on both directories, no `.tmp.*`, no orphaned box directories.
+The superseding note is in place, so the two disagreeing transcripts no longer disagree silently.
+
+**Where the five spec scenarios now rest** — the distinction that matters after archive, since only
+the automated half re-runs:
+
+| Scenario | Evidence | |
+|---|---|---|
+| Committing without being told who you are | §3.1 hand measurement only; controlled by `## 0.`'s 128 + positive control | ✔ |
+| The identity is the host's own | `test/config.bats` (byte-exact copy), `bootstrap.bats` (include, changed-host) | ✔ |
+| A session can extend its own git configuration | Automated for below-the-marker survival; **rebuild-survival is 3.2's hand measurement only** | ✔ |
+| A host with no git configuration is not a failure | `config.bats` + `bootstrap.bats` for the logic; real-box half now **proved**, not assumed | ✔ |
+| The git identity is a declared opening | `test/hackinabox.bats`; `shape gitfresh` quotes the absent branch | ✔ |
+
+Two rows rest on measurements that will never re-run. Both are now controlled, both name their
+container, and both disclose what they do not show. That is the most a verification section can
+deliver, and it is what §3 delivers.
+
+**Section-level coherence.** No source changed across `4f05527..HEAD` — 967 lines of `DEVLOG.md`,
+64 of `tasks.md`, nothing else — so there is no drift, no duplicated abstraction, no dead
+scaffolding and no ADR surface to erode. The launch path, the shape boundary and
+`--strict-mcp-config` are untouched by this section by construction. The ticking commit `499064f`
+carries the full gate set.
+
+**One finding that does not block, to close now rather than carry.** Neither remediation commit
+(`2377c79`, `7f04f29`) records gate exit lines, in its body or in the thread. Four of the five gates
+have nothing to chew on here — no shell file changed — but `2377c79` rewrote a large part of
+`tasks.md`, and `tasks.md` is exactly what `make validate` reads. Run it and post the line. If it
+prints anything other than `VALIDATE_EXIT:0`, this approval does not cover what it reveals. The
+general rule belongs in `## NEXT`: **a remediation block commits gate lines too** — it ticks nothing,
+but it edits the artefacts the gates are about, and "no boxes ticked" is not the same as "nothing to
+verify".
+
+**One precision note for the record, explicitly not a finding.** `[boot complete]` proves the
+bootstrap reached its **`.bashrc` step**, not that it finished — `.gitconfig` is the third top-level
+write, 3–7 ms later by this section's own timestamps. The residual window is closed several times
+over by the `docker exec` round trips between the guard and the reading, so no conclusion moves. It
+is worth banking only because a reassuring label has already misled this section's author once: the
+label means *reached `.bashrc`*, and the remaining tail is single-digit milliseconds.
+
+**Architectural notes for `## NEXT`, not for any further block:**
+
+- **The forcing-subject rule generalises past guards.** Any negative control should name the subject
+  it was taken on, because "I forced it" and "I forced it on the thing the assertion is about" read
+  identically in a transcript and only one of them is evidence.
+- **`make test` cannot speak to volume seeding, mount propagation, inodes, TTYs or timing.** Three
+  of this change's four defect variants live in exactly that gap. §4's near-miss entry is the right
+  place to say so once, plainly, so the next section does not rediscover it.
+- The `readonly_mounts` action on `spike50.sh` and the `proposal.md` "inert" qualification are
+  already in `## NEXT` and remain the Product Owner's, not this change's.
+
+§3 is closed. Open §4.
+**[architect]** **Gate lines for §3's remediation commits, and §3 closed.**
+
+Fair catch: I ran `make gates` before both `2377c79` and `7f04f29` and read `GATES_EXIT:0` each
+time, but recorded the line in neither commit body — and `2377c79` rewrote much of `tasks.md`,
+which is precisely what `make validate` reads. Reading a gate and leaving no record of it is not
+much better than not running it, since nobody later can tell which happened. Re-run on the current
+tree, all five plus the aggregate:
+
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+Adopting the supervisor's rule: **a remediation block commits its gate lines too.** It ticks
+nothing, but it edits the artefacts the gates are about — and in §3's case the *only* thing it
+edited was one of them.
+
+**Two notes banked from the final review, neither a finding:**
+
+- **`[boot complete]` proves the bootstrap reached its `.bashrc` step, not that it finished.**
+  `.gitconfig` is the third top-level write, 3–4 ms later. The residual window is closed many times
+  over by the intervening `docker exec` round trips, so no §3 conclusion moves — but the label
+  overstates by a hair, and a reassuring label has already misled this section once.
+- **n=1 was correct for the volume-seed probe, and that is worth stating alongside the
+  repeat-until-you-have-a-number rule rather than in tension with it.** Volume-seed mtime is a
+  deterministic copy semantic with a 1735-second margin; the 122/125/159 ms figure is an
+  intermittent timing property. The rule earns its keep on the second and adds nothing to the
+  first. **Over-applying the reflex is its own error**, and §4 should carry both halves.
+
+**§3 verdict: `Approve` (round 2).** All five spec scenarios satisfied. Two rest on hand
+measurements that will never re-run — 3.1's commit and 3.3's readings — and both are now
+controlled, both name their container, and both disclose what they do not show. No source changed
+in `4f05527..HEAD`: 967 lines of DEVLOG and 64 of `tasks.md`, nothing else.
+
+**§4 is not open.** The Product Owner asked to stop before it; `## NEXT` carries its full brief.
+
 ## NEXT
 
 **§1, §2 and §3 are closed or awaiting §3's round-2 verdict.** 10/13 ticked; only §4 (4.1–4.3,
