@@ -1781,6 +1781,118 @@ what production lacks (entry 13's shape) — it is the harness reading before pr
 finished, and it produces a **false negative** where entry 13 produces a false positive. `## NEXT`
 carries it forward.
 
+**[architect]** **3.3 — PASS, both readings, and the task's own method turned out to measure
+something else.** Run inside a single rename window with restoration on a `trap`, so the Product
+Owner's `~/.gitconfig` returns even on an error path rather than depending on me reaching the end.
+
+**Reading A — stranded** (a box already seeded, whose include source has since gone). Container
+`hackinabox-spike50`, hostname `f498dba91ce4`:
+
+```
+$ ls -1 /run/hackinabox/          # launcher removed the stale generated copy
+known_hosts / mcp.json / settings.json
+$ cat $HOME/.gitconfig            # bootstrap did NOT delete the session's file
+[include]
+	path = /run/hackinabox/gitconfig
+# ---- your own git config goes below this line; bootstrap will not touch it ----
+[user] name = SessionOverride ; [core] pager = less -FRX ; [alias] whoami = config user.name
+$ git config init.defaultBranch   → []          # host-derived values gone
+$ git config push.autoSetupRemote → []
+$ git config user.name            → [SessionOverride]   # session's own tail survives
+$ git config core.pager           → [less -FRX]
+```
+
+The box runs. The stranded include resolves to nothing **silently** — no error, no warning — and
+the session's own content below the marker is untouched. That last part is the useful property: a
+Product Owner who deletes their `~/.gitconfig` loses the host settings and keeps everything the
+session wrote.
+
+**And the rebuild in that reading FAILED, which is the finding.**
+
+```
+$ ./hackinabox rebuild spike50
+hackinabox: declared path(s) not found on host: /Users/rendle/.gitconfig
+REBUILD_RC=1
+```
+
+`spike50`'s shape still carries `readonly_mounts=(/Users/rendle/.gitconfig)` — **the vestigial
+line this change's own `proposal.md` opens by calling inert.** It is inert for *delivering* the
+config, exactly as the proposal says; it is not inert for *preflight*, which fails loudly on a
+declared mount whose host path is missing. That is `session-launcher`'s declared-mount contract
+working as designed, not a defect in this change.
+
+But note what it did to the reading: `hib_box_rebuild` runs `hib_config_generate` **before**
+`hib_preflight_mounts` (`lib/box.sh:308-313`), so the config directory was regenerated — the stale
+`gitconfig` removed — and *then* the rebuild died. **No container was recreated.** Reading A above
+was therefore taken on a still-running container that observed the removal through the directory
+mount, with no restart. That is the corrected propagation claim from `## 2.` demonstrating itself
+unprompted, and it is *not* what I set out to measure. Stated plainly because a reading that
+measures something other than what its command implies is precisely this project's recurring
+defect.
+
+**Consequence for the Product Owner, not for this change:** that `readonly_mounts` line should now
+be dropped from `spike50.sh`. Git identity arrives through the generated config directory, so the
+declaration buys nothing and makes the box unlaunchable whenever `~/.gitconfig` is absent. Carried
+to `## NEXT`.
+
+**Reading B — fresh box, the spec's actual scenario.** A throwaway box `gitnone`, declared with no
+`readonly_mounts` at all, created while the host file was renamed away:
+
+```
+$ ./hackinabox rebuild gitnone
+CREATE_RC=0                                  # a host with no git config is NOT a failure
+$ docker exec -u hib hackinabox-gitnone ...  # hostname 74e9a6818a93
+$ ls -1 /run/hackinabox/
+mcp.json / settings.json                     # no gitconfig written
+$ ls -la $HOME/.gitconfig
+ls: cannot access '/home/hib/.gitconfig': No such file or directory
+$ git config user.name → []                  # exactly as a box behaved before this change
+$ ./hackinabox shape gitnone
+Git identity:
+  … -> /run/hackinabox/gitconfig
+    a wholesale copy of the host's ~/.gitconfig, regenerated every start
+    absent on this host -- no file is written, and a box commits with no identity until one is set
+```
+
+Box created, box started, nothing seeded, nothing invented, and `shape` says so. This is the
+scenario the spec states — *"WHEN a box is created on a host that has no git configuration"* —
+and it is **not** what reading A measures. The task text described only reading A; taking both was
+the Product Owner's call and the right one.
+
+**Restoration, shown on every surface I touched:**
+
+```
+$ ls -la ~/.gitconfig
+-rw-r--r--@ 1 rendle staff 338  7 Jul 09:11 /Users/rendle/.gitconfig
+$ shasum ~/.gitconfig
+1241e065be6ddeafafd0c6befcb4d3d6848474b3       # identical to ## 0.'s pre-change reading
+$ ls ~/.gitconfig.hib33bak → absent            # no backup left behind
+$ docker ps -a | grep -c gitnone   → 0         # throwaway container gone
+$ docker volume ls | grep -c gitnone → 0       # and its volume
+$ ls ~/.hackinabox/boxes/  → spike50.sh, spike50.sh.pre-6.3-bak   # throwaway shape gone
+$ ls -d ~/hib-gitnone → No such file or directory                 # throwaway project dir gone
+$ ./hackinabox rebuild spike50 → REBUILD_RC=0; ls -1 /run/hackinabox/
+gitconfig / known_hosts / mcp.json / settings.json                # spike50 re-seeded
+```
+
+`mv` preserved the original mtime, so even that is unchanged — `7 Jul 09:11`, not today.
+
+**And I cleaned up after my own measurements**, which the earlier tasks' probes make a habit worth
+keeping. 3.2 left `user.name = SessionOverride`, a `core.pager` and a `whoami` alias in the box's
+tail, plus `/home/hib/.v31` and a `.gitconfig.pre-damage`. All removed; the tail is empty again and
+the box's identity reads back through the include:
+
+```
+$ cat $HOME/.gitconfig        →  [include] + marker only, nothing below it
+$ git config user.name        →  [Rendle]
+$ git config user.email       →  [rendle@gmail.com]
+$ git config core.pager       →  []                    # my test value gone
+$ ls -a $HOME | grep -E "v31|pre-damage|negctl"  →  (none)
+```
+
+A box left reading `SessionOverride` would have committed under that name for the next person to
+use it. Restoring one thing is not restoring everything, and the check is per-surface.
+
 ## NEXT
 
 **Sections 1 and 2 are closed** — supervisor `Approve` on each, round 2 in both cases. §3 is open
