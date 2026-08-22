@@ -12529,6 +12529,50 @@ defect, but a box whose author expected their git identity to work would find co
 `Please tell me who you are`. Carried to `## NEXT`; it is the Product Owner's call whether the fix is
 their shape, a doc line, or launcher support for `GIT_CONFIG_GLOBAL`.
 
+**➡️ NEXT CHANGE, SHAPED AND DECIDED (Product Owner, 2026-08-22) — git identity in a box.** Found
+while running `6.3`'s push leg; **not** part of this change, which is 44/44. Recorded here because it
+is decided and must not be re-litigated from scratch.
+
+**The defect.** A box has **no git identity**. `git config --get user.name` returns nothing inside
+`spike50`, whose shape declares `readonly_mounts=(/Users/rendle/.gitconfig)`. The mount lands at the
+**host** path while git reads `$HOME/.gitconfig` = `/home/hib/.gitconfig`, and nothing sets
+`GIT_CONFIG_GLOBAL`. **Declared, present, never read.** `6.3`'s verification commit only succeeded
+because `-c user.name`/`-c user.email` were passed explicitly; a session committing normally gets
+`Please tell me who you are`. The launcher has **no** gitconfig handling of any kind
+(`grep -rn 'gitconfig\|GIT_CONFIG' lib/ hackinabox image/` → nothing), so this is a **new feature**,
+not a bug fix.
+
+**✅ DECIDED — the bootstrap seeds `$HOME/.gitconfig` above a marker.** The launcher copies the host's
+`~/.gitconfig` into the generated config directory (exactly as `known_hosts` already is), and
+`image/bootstrap.sh` regenerates `$HOME/.gitconfig` from it **above a marker line**, preserving
+everything below verbatim — the mechanism `.bashrc` and `~/.claude/CLAUDE.md` already use. The result
+is writable, so `git config --global` in a session works; session additions survive a rebuild; host
+edits arrive at the next start.
+
+**❌ REJECTED — bind-mounting the host `~/.gitconfig` at `/home/hib/.gitconfig`.** It is the obvious
+one-liner and it is **near-miss #9**: `git config --global` on the host writes via lock-file plus
+rename, the same atomic-rename pattern measured at **4/8 failures** for single-file VirtioFS binds. It
+would work until the Product Owner next edited their own git config, then break intermittently. Copy
+into the **directory** mount instead; never add a single-file bind.
+
+**❌ ALSO REJECTED — `GIT_CONFIG_GLOBAL` at a read-only copy.** A third of the work and it does deliver
+the settings, but the global config is then read-only and `git config --global` inside a box fails —
+the exact species of papercut this change is meant to remove. **The stated goal is that a box "should
+feel like it's running as normal as much as possible."** Judge the design against that sentence.
+
+**✅ DECIDED — copy the config WHOLESALE, do not filter it.** `git-lfs` and `git-xet` are both absent
+from the base image and the host config's `[filter "lfs"]` carries `required = true`, so an LFS repo
+will fail in a box until the **project's own Dockerfile** installs `git-lfs` — which is precisely what
+this project's existing toolchain rule already requires (`/usr/local`, project Dockerfile, not
+`$HOME`). Failing loudly and correctly beats a box whose git config silently differs from the host's.
+Document the rule; do not strip stanzas.
+
+**Measured, so the next brief need not re-derive it:** box git is **2.39.5**, so `GIT_CONFIG_GLOBAL`
+is supported (needs ≥ 2.32) — and it was **verified by forcing**, not by reading the docs:
+`user.name` empty without it, `ProbeName` with it. The host config is portable — no `osxkeychain`
+helper, no GPG signing, no macOS paths — which is what makes a wholesale copy safe here and might not
+hold for another host.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
