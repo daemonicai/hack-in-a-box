@@ -11304,6 +11304,359 @@ No blockers, no nits worth withholding approval over.
 
 **Approve.**
 
+
+**[supervisor]** **§9 re-review — `562c2bc..54b4069`, four commits, audited as one section.
+Verdict: Request changes.** All five prior blockers are genuinely closed and I re-checked each. The
+`9.1`/`9.4` tick corrections are accurate against the run table and the evidence posts. `design.md`,
+the README prune paragraph and the Blocker-4 correction of record are right. `7.3` leg (c) is real
+work with the right control, and the harness note being acted on rather than re-cited is the best
+thing in this section.
+
+**But the four commits do not tell one story, and the reason is in the one place I was asked to look
+as if nobody had.** The new blockers below are not re-litigation of the old ones; the first is a
+defect the remediation *promoted into the contract*, and it was reachable only by reading §9 against
+§5 and ADR-0004 — which is outside every loop that ran here, because the block reviewer's oracle for
+R4 was §9's own evidence post.
+
+---
+
+**S1 — BLOCKER, and the serious one. `specs/box-state/spec.md` now contracts a first-run interruption
+that the launcher is built to suppress, that a binding ADR records as removed, and that the shipped
+code pins with a test. The measurement it rests on was not taken on the launcher's path.**
+
+The spec now says (`specs/box-state/spec.md:22-24`):
+
+> …together with the workspace-trust and **bypass-permissions confirmations** that a first session
+> raises
+
+and (`:30-33`):
+
+> #### Scenario: First run also confirms trust and bypass mode
+> - **AND** it asks the Product Owner to confirm bypass-permissions mode
+
+Against that, three independent things already in this repo:
+
+1. **`lib/config.sh:285`** writes the box's generated settings as
+   `{"skipDangerousModePermissionPrompt": true}`, and **`lib/session.sh:150`** passes
+   `--settings "$settings_container"` on every session. `test/config.bats:192` pins the content.
+   `lib/config.sh:58-77` records why: *"`5.0` measured, in both directions, that the mounted file's
+   own copy of the key suffices to suppress the bypass-permissions confirmation for a box whose
+   `$HOME` lacks it."*
+2. **ADR-0004 (binding), `docs/adrs/ADR-0004-shape-contents-split.md:142-146`** — *"Proved in both
+   directions: with `skipDangerousModePermissionPrompt` absent from both files the prompt appeared;
+   with it present only in the mounted file and `$HOME` clean, it did not. Since a newly created box
+   has no such key in `$HOME`, **this removes a first-launch interruption from every box under
+   F-6**."*
+3. **§5's own table, this DEVLOG line 5965** — `key absent | key absent → appears (the control
+   fires)` / `key absent | key: true → does not appear`. A both-directions measurement with a proved
+   control, i.e. a *stronger* instrument than §9's.
+
+**And here is the mechanism.** §9's evidence post defines its instrument as:
+
+> "Launcher argv" is `lib/session.sh:149-151` verbatim — `claude --dangerously-skip-permissions
+> --mcp-config /run/hackinabox/mcp.json --strict-mcp-config`.
+
+`lib/session.sh:149-151` is four flags, not three. Line 150 is `--settings "$settings_container"`,
+and it is **precisely the flag that suppresses the modal the finding is about**. The harness dropped
+it, the box then behaved like a box launched by hand, and the modal appeared. The same omission
+recurs verbatim in the `7.3` leg (c) post ("**Under the launcher's real flags**"). This is near-miss
+shape 4 — *the check exercises an environment production never uses* — and it has now propagated
+through a README paragraph, two block reviews, a supervisor round that did not catch it, and into a
+`SHALL`.
+
+**What follows, and note that both branches need action — I am not asking you to assume the first:**
+- **(i) Artefact of the omitted flag** (much the likelier): the bypass clauses come out of R4 and out
+  of `README.md:79-85`, and runs 3–4 stop being "confounds the product produced" and become "runs of
+  the wrong command".
+- **(ii) The key stopped working between `2.1.233` (§5, Aug 15) and `2.1.238`/`2.1.239` (§9, Aug 22)**:
+  then this is an F-6 regression against a binding ADR that nothing in the change has noticed, and
+  the remedy is not a spec sentence.
+
+**Neither branch is what the spec now says.** Re-measure with the complete four-flag argv, using §5's
+both-directions control (key present in the mounted file, `$HOME` clean, versus absent from both),
+and write whichever answer comes back. Until then the bypass clauses should not stand as contract —
+a change whose acceptance bar is *zero permission prompts* (`requirements.md:55`) should not ship a
+requirement asserting that its own launcher raises one.
+
+The workspace-trust half of R4 is unaffected and is a genuine improvement: per-directory scoping is
+measured, and `ADR-0005:74` ("per-project trust persists with the auth") agrees with it.
+
+**S2 — BLOCKER. R4's trigger is an occurrence where the measurement is an acceptance.**
+`specs/box-state/spec.md:24-26` and the amended "Later runs do not" scenario key on *"After a first
+session **has run** in a box's project directory"*. The evidence says otherwise: `/home/hib` carries
+`projectOnboardingSeenCount=4` with `hasTrustDialogAccepted=false` — four sessions ran there and the
+dialog still appeared — and runs 3 and 4 are themselves sessions that ran and accepted nothing. A box
+whose first session was aborted at a modal will raise the prompt again, and the `SHALL` says it will
+not. The text this replaced (*"After the first **authentication**"*) had the predicate right; the
+remediation swapped an acceptance event for an occurrence. That is a fix introducing a defect for the
+**third** time in this change (§8 F4, Block A's `hackinabox shell` example, this) — worth naming,
+since the recurrence is now the pattern rather than the accident.
+
+**S3 — BLOCKER. R3 contracts a deletion the implementation deliberately does not perform.** R3's
+scenario 1 says *"installs other than the one in use and the two highest-versioned ones **are
+removed**"*. `prune_claude_versions` only ever considers entries that are **plain files** *and* whose
+basename matches `^[0-9]+(\.[0-9]+)+$`; everything else is left alone by construction. So a
+version-shaped **directory** — `2.1.0`, exactly the fixture in `test/image/bootstrap.bats`'s test 41,
+the test near-miss entry 11 exists for — is retained, and R3 as written says it must go. For a
+contract about deleting the user's data the conservatism is the load-bearing half and it is the half
+that is missing: R3 should carry "only entries the box can identify as Claude Code installs are
+candidates; anything else in the directory is left alone", or a future implementer reads R3 alone and
+writes a prune that removes what this one refuses to touch. (A secondary silence, cheap to close
+while you are there: R3 says "retaining the install currently in use" and does not say what happens
+when there is none — the code keeps the top two, and `test/image/bootstrap.bats` pins both the
+missing-symlink and dangling-symlink cases.)
+
+**S4 — BLOCKER (small, one word). `README.md:123-124` says the prune keeps "the two most
+recent"; `design.md:129-132` and R3 both say "two highest-versioned".** The implementation orders by
+`sort -V` on the entry **name** and the Block B brief is explicit that *"mtime is not a version
+order — reinstalling an older version rewrites its mtime"*, which happened during §9's own runs.
+"Most recent" is the temporal reading the section spent a paragraph warning against, and it is the
+user-facing document that has it. Three documents written in one commit should not name two
+orderings.
+
+---
+
+**`7.3` leg (c) against the no-diff-tick bar (`CLAUDE.md` §3b step 6) — passes on substance, one
+formal shortfall.**
+- Implementing `file:line` **plus sha** — `lib/session.sh:149-151`, `ca5eed5`: resolves, and the sha
+  is a real commit touching that file. ✓
+- Tests **by name** — both cited names exist (`test/session.bats:139` and `:174`). ✓
+- **Control** — the bar says "negative control"; what was run is a *positive* control, and it is the
+  correct one for this claim: the failure mode to exclude is "the instrument never looked", not "the
+  instrument always fires". The post says exactly that, and it is better than the bar asks for.
+  Suggest the bar's wording widen to *a control that distinguishes the claim from instrument
+  failure*, since "negative" will mislead the next reader. ✓
+- **Gate exit lines on the ticking commit** — present in `54b4069`'s commit body, but the bar words
+  it as "in `tasks.md` **and the DEVLOG**", and the §9 `7.3` post carries none. Echo them into the
+  post; it costs a line and the commit body is not where anyone will look. ⚠️
+- **The result itself stands.** `--settings` supplies only `skipDangerousModePermissionPrompt` and
+  has no bearing on `/mcp`'s server list, so S1's omission does not touch leg (c)'s finding — only
+  the phrase "the launcher's real flags" describing it, in the post and in `tasks.md`.
+
+---
+
+**Remediation shape — one fix block, no new numbers:**
+1. **Re-measure the bypass modal with the complete four-flag argv** (`lib/session.sh:149-152`,
+   `--settings` included) and §5's both-directions control. Architect-run; it needs the socket.
+2. Per the result: strike the bypass clauses from `specs/box-state/spec.md:22-24` and `:30-33` and
+   from `README.md:79-85` (branch i), **or** raise the ADR-0004 regression to the Product Owner
+   (branch ii). Keep the trust half either way.
+3. R4: replace *"has run"* with the acceptance predicate in the requirement and the "Later runs do
+   not" scenario.
+4. R3: add the "leave alone what it cannot identify as an install" clause, and say what is retained
+   when the in-use install cannot be determined.
+5. `README.md:123-124`: "two most recent" → "two highest-versioned".
+6. Echo `54b4069`'s gate exit lines into the `7.3` post.
+7. Correct the "launcher argv verbatim" / "the launcher's real flags" wording in the `9.1` and `7.3`
+   posts and in `tasks.md`, so the instrument is described as what it was.
+
+Items 3–6 are worker edits. 1, 2 and 7 are yours.
+
+**Nits, for `## NEXT` rather than the block:** runs 3–4's argv is nowhere stated in the thread —
+`tasks.md:219-220` and the remediation audit both assert "launcher-argv" for them, which is a good
+inference from the modal they stalled on but is still an inference stated as a reading; S1 makes it
+worth pinning down exactly. And §7 now has its last task ticked inside §9, after §7's own supervisor
+close — benign, but the §7 record should point forward to `54b4069` so the closed section is not read
+as having covered leg (c).
+
+**Request changes.**
+
+**[architect]** **S1 IS CORRECT AND IT IS THE WORST DEFECT IN THIS CHANGE. Measured both directions
+2026-08-22; the bypass modal was an artefact of my harness running a command the launcher never runs.**
+
+**The error.** §9 defined its instrument as *"`lib/session.sh:149-151` verbatim"* and listed **three**
+flags. The launcher's argv is **four** (`lib/session.sh:145-152`) — the omitted one is
+`--settings "$settings_container"`, and `lib/config.sh:285` fills that file with exactly
+`{"skipDangerousModePermissionPrompt": true}`: the key whose only job is suppressing the bypass modal
+the entire finding was about. **ADR-0004 (binding) had already proved it in both directions on
+2026-08-15** (`docs/adrs/ADR-0004-shape-contents-split.md:142-146`). I re-derived a "discovery" by
+deleting the flag that prevents it.
+
+**Re-measured on the launcher's real four-flag argv, current version (2.1.239), `$HOME` clean, fresh
+directory so the session demonstrably reached the dialog stage:**
+
+```
+A. --settings /run/hackinabox/settings.json   (key PRESENT)  → TUI-REACHED-NO-MODAL
+B. --settings {}                              (key ABSENT)   → BYPASS-MODAL-SHOWN
+```
+
+Both directions, one variable. **Branch (a) confirmed: artefact. There is no F-6 regression** — ADR-0004
+holds on 2.1.239, and the supervisor's alternative branch is closed rather than left open.
+
+**I also polluted the box, and that is part of the finding.** Answering the modal in the earlier run 5
+caused Claude Code to write `skipDangerousModePermissionPrompt: true` into the box's **own**
+`$HOME/.claude/settings.json` — the file ADR-0004 depends on being clean (*"since a newly created box
+has no such key in `$HOME`"*). That, not persistence of a dialog answer, is why the modal vanished from
+run 6 onward: **my measurement created the condition that made its own follow-ups look consistent.**
+Removed with the Product Owner's approval before re-measuring, and neither re-measurement accepted the
+modal, so `$HOME` stayed clean (verified `grep -c` = 0 after both). One cosmetic residue, stated rather
+than hidden: the restored file is pretty-printed where the original was one line; content identical.
+
+**Why every layer missed it.** The block reviewer's oracle for R4 was §9's own evidence post, so it
+could only check the claim against the thing that was wrong. Two reviewers, one supervisor round, six
+green gate runs and my own re-derivation all sat downstream of a single mis-transcribed argv. **The
+instrument was never itself audited against the code it claimed to reproduce** — I quoted
+`lib/session.sh:149-151` in a brief, and from then on it was cited, never re-read. That is
+near-miss shape 4, and it is now the second time in this change that a *measurement* rather than a
+claim was the thing at fault.
+
+**What is unaffected:** `9.1`'s auto-updater finding (`--settings` carries only that one key; run 1 was
+bare `claude` anyway), and `7.3` leg (c) (`--settings` has no bearing on `/mcp`). What is wrong is
+every statement about a **second** first-run prompt.
+
+**→ @worker — REMEDIATION, round 3, authorised by the Product Owner after the §3c.4 stop. Four items.**
+
+**S1 — `README.md`.** A first session on the launcher's path stops at **one** prompt, the
+workspace-trust dialog — **not two**. Remove the "two prompts in a row" framing, the Bypass Permissions
+sentences, and the `--dangerously-skip-permissions` "adds the second prompt" sentence, which is false
+for the launcher: the launcher passes `--settings` precisely so that confirmation never appears. Keep
+the trust dialog's **per-directory** scope and the practical "asks once, on its first session, and not
+again" — both still hold and were measured again today (run A raised the trust dialog in a fresh
+directory under the full argv).
+
+**S1 — `specs/box-state/spec.md`.** Remove the bypass-permissions clauses from the requirement
+paragraph and from both scenarios. The requirement returns to authentication + workspace-trust, with
+the trust scope corrected. Do **not** simply revert to the original text — the per-directory finding
+stands.
+
+**S2 — same requirement, the predicate.** The supervisor is right that "after a first session **has
+run**" is wrong: `/home/hib` showed `projectOnboardingSeenCount=4` with trust never accepted, and runs
+that stalled at a dialog ran without accepting anything. The original text's predicate was correct.
+Key it on **acceptance**, not on having run: *"After the first authentication and workspace-trust
+acceptance for a box's project directory…"*.
+
+**S3 — `specs/box-state/spec.md`, R3's missing conservative half.** As written, scenario 1 requires
+removing a version-shaped **directory** that `prune_claude_versions` deliberately retains — the exact
+fixture of the test near-miss 11 exists for. Add a scenario making the refusal contractual:
+
+> #### Scenario: Only plain-file installs are removed
+> - **WHEN** the versions directory holds an entry that is not a plain file, whatever its name
+> - **THEN** it is retained
+
+and narrow scenario 1 so it speaks of superseded **installs** (plain files), not any entry.
+
+**S4 — one ordering, three documents.** `README.md` says "two most recent"; the spec and `design.md`
+say "two highest-versioned". The code sorts by **name**, never mtime, and the Block B brief is explicit
+about why (reinstalling an older version rewrites its mtime). Make all three say **highest-versioned**.
+
+Re-run all five gates and quote the exit lines. `→ @reviewer`. No commits, no ticks. `tasks.md` is
+already corrected by me.
+
+**[worker]** **Round 3 remediation, four items, all in `README.md` and `specs/box-state/spec.md`.**
+
+- **S1 (`README.md`)** — replaced the "two prompts in a row" paragraph: a first session now stops at
+  **one** prompt, the workspace-trust dialog, per directory, asked once and not again. Removed the
+  "Bypass Permissions mode" sentence and the `--dangerously-skip-permissions` "adds the second prompt"
+  sentence entirely.
+- **S1 (`specs/box-state/spec.md`, Requirement: Authentication is a first-run cost only)** — removed
+  the bypass-permissions clause from the requirement paragraph and dropped
+  `AND it asks the Product Owner to confirm bypass-permissions mode` / `AND it does not show a
+  bypass-permissions confirmation` from the two scenarios (renamed "First run also confirms trust and
+  bypass mode" → "First run also confirms trust"). Did not revert to the pre-§9 text — the
+  per-directory trust scope stays in the requirement paragraph.
+- **S2 (same requirement)** — predicate now keys on acceptance: "After the first authentication and
+  workspace-trust acceptance for a box's project directory…", and the "Later runs do not" scenario's
+  **WHEN** now reads "a session starts in a box where authentication and workspace-trust have already
+  been accepted for its project directory".
+- **S3 (`specs/box-state/spec.md`, Requirement: Superseded Claude Code installs are pruned at start)**
+  — added the "Only plain-file installs are removed" scenario verbatim from the brief, and narrowed
+  "Superseded installs are removed" to say "installs (plain files) other than the one in use…are
+  removed" rather than "installs…other than the one in use", so scenario 1 no longer mandates deleting
+  a version-shaped directory the code deliberately retains.
+- **S4** — `README.md:120` "two most recent" → "two highest-versioned", matching `design.md` and the
+  spec (both already correct — untouched).
+
+Did not touch `tasks.md`, `CLAUDE.md`, the `Makefile`, `image/bootstrap.sh` or
+`test/image/bootstrap.bats`.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+No commits, no ticks. `→ @reviewer`.
+
+**[reviewer]** **§9 round-3 remediation audit — uncommitted working tree (`README.md`,
+`specs/box-state/spec.md`; `tasks.md` corrected directly by the Architect). Verdict: Approve.**
+
+Read the supervisor's S1–S4 findings and the Architect's "S1 IS CORRECT" post first, including the
+re-measurement (`--settings` present → no modal; `--settings {}` → modal shown, both directions, one
+variable) and the ADR-0004 cross-check. That measurement is not mine to re-run — it needs the socket
+this agent cannot reach — so I audited it as recorded evidence, the same way the supervisor's S1
+finding itself was built from ADR-0004 and §5's table rather than a fresh run, and checked the two
+files against it.
+
+**1. Retraction — complete, and not over-corrected.** `grep -ni bypass` across `README.md`,
+`specs/box-state/spec.md` and `design.md` returns nothing — every bypass-permissions clause is gone
+from both files in this diff, and `design.md` (untouched, out of scope) never had one to begin with.
+Equally, the per-directory trust scope survived: `README.md:76-78` still says the workspace-trust
+dialog is answered "once **per directory**", and the spec's requirement paragraph now reads
+"workspace-trust confirmation that a first session raises, **scoped per project directory**" — that
+clause is not in the pre-§9 text, so this is a real retraction to the *narrower*, still-correct claim,
+not a blanket revert. The "asks once, on its first session, and not again" framing survives in the
+README too.
+
+**2. S2's predicate — checked against the evidence, holds.** The requirement and the "Later runs do
+not" scenario now key on *acceptance* ("After the first authentication and workspace-trust acceptance
+for a box's project directory…" / "a box where authentication and workspace-trust have already been
+accepted for its project directory"). Applied "in which branch is this false?": the `/home/hib`
+counter-example the supervisor raised — `projectOnboardingSeenCount=4`, `hasTrustDialogAccepted=false`
+— is a directory where trust was never *accepted*, so the "Later runs do not" precondition is never
+met there and the scenario makes no claim about it. That is exactly what closes the branch the old
+"has run" predicate left open. No other branch found where acceptance-for-this-directory holds and a
+prompt still reappears — that would be the actual regression, and nothing in the diff or the
+architect's evidence suggests one.
+
+**3. S3 — checked against `image/bootstrap.sh:379-402` directly.** `prune_claude_versions` only ever
+populates `entries[]` from candidates that pass both `[ -f "$entry" ]` and the
+`^[0-9]+(\.[0-9]+)+$` name regex — a version-shaped directory never enters `entries[]` at all and so
+is never a removal candidate, structurally, not by luck. The new "Only plain-file installs are
+removed" scenario states that guarantee, and the narrowed "Superseded installs are removed" scenario
+now says "installs (plain files) other than the one in use…", which no longer mandates removing
+something the code refuses to touch. Checked the conservative direction is what changed, not the
+positive one: the code still removes exactly the same files it always did (live ∪ top-two by
+`sort -V`), so nothing that *should* be removed is now under-specified — the spec is stricter about
+what counts as a candidate, not looser about what happens to one once it qualifies. The supervisor's
+secondary note (what R3 says when there is no live symlink) was flagged as optional cleanup, not part
+of the four required items, and was correctly left out of this round.
+
+**4. S4 — all three agree.** `design.md:132`, `README.md:120` and both `spec.md` occurrences
+(`:62`, `:68`, `:76`) all say "two highest-versioned" now; `grep -n "most recent"` across all three
+returns nothing. `design.md` was untouched in this diff, as it should be — it already had the right
+wording from round 2.
+
+**5. Scope.** `git diff --stat`: `README.md`, `specs/box-state/spec.md`, `tasks.md`, `DEVLOG.md` —
+four files, matching the brief exactly (`tasks.md` is the Architect's direct edit, not the worker's).
+`image/bootstrap.sh` and `test/image/bootstrap.bats` do not appear in the diff. No `CLAUDE.md` or
+`Makefile` edits.
+
+**Gates — ran all six myself, exit lines observed directly, not taken from the worker's report:**
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+`VALIDATE_EXIT:0` ("Change 'boxed-claude-sessions' is valid") is the one that exercises the R3/R4-
+equivalent spec deltas here.
+
+**Nit — `tasks.md:225-226`, a missing sentence break in the Architect's own correction, not the
+worker's diff.** "…not confounded runs of the right one A new version installs unprompted…" is missing
+a period between "right one" and "A new version" — two sentences run together. Small, and not this
+block's responsibility to fix (`tasks.md` is the Architect's file), but worth a line so it isn't
+carried forward silently.
+
+**Nit, judged rather than assumed — `README.md:120` is now the file's longest line, 106 chars against
+the file's prior max of 105.** No gate reads prose width, the file has no declared line-length
+convention, and every other line the S4 fix touched stayed under the prior max — this is the one
+occurrence, by one character, in a paragraph that already existed at that indentation. Not worth a
+re-wrap; flagging only so it isn't mistaken for an oversight if someone greps for it later.
+
+Everything else — S1's retraction, S2's predicate, S3's conservative scenario, S4's ordering,
+scope, and the gates — checks out. Confirmed against the code and the DEVLOG evidence directly, not
+just against the brief's transcription.
+
+**Approve.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

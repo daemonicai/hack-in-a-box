@@ -76,13 +76,9 @@ reasoning, and `docs/adrs/` for the decisions this project treats as binding.
 A box is a long-lived container tied to one project. First use creates it; every later use attaches
 to the already-running container in seconds.
 
-**First run in a box** stops at two prompts in a row: a workspace-trust dialog, then a "Bypass
-Permissions mode" warning whose default option is `No, exit`. The workspace-trust dialog is answered
-once **per directory**; the Bypass Permissions warning is answered once **per box** and does not
-return in another directory. Because the launcher always opens a session in the box's project
-directory, in practice a box asks both on its first session and neither again. Note the direction of
-`--dangerously-skip-permissions` here: it *adds* the second prompt rather than removing the first,
-which is the opposite of what the flag's name suggests.
+**First run in a box** stops at one prompt: a workspace-trust dialog, answered once **per directory**.
+Because the launcher always opens a session in the box's project directory, in practice a box asks
+once, on its first session, and not again.
 
 ```
 hackinabox <box> [claude-args...]   start (or attach to) the box and launch Claude Code in it
@@ -121,7 +117,7 @@ in the `Dockerfile`; see "Adding project toolchains" below for why those two are
 rule for the latter is the opposite.
 
 A box also **prunes superseded Claude Code installs at start**, keeping the install currently in use
-together with the two most recent, so a `$HOME` volume that has been self-updating for weeks doesn't
+together with the two highest-versioned, so a `$HOME` volume that has been self-updating for weeks doesn't
 quietly accumulate hundreds of megabytes of old versions. Nothing else in `$HOME` is touched — this is
 not a general cleanup, only the removal of superseded copies of that one tool.
 

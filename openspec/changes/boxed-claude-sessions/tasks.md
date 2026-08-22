@@ -217,9 +217,14 @@
 - [x] 9.1 Determine whether the auto-updater fires on interactive start and whether it interrupts —
       **measured 2026-08-22**: it **fires** and it does **not** interrupt. Six pty-driven runs against
       a real box yielding **three positives** — one under bare `claude`, two through the launcher's own
-      argv (`lib/session.sh:149-151`) — plus a **negative control** at `latest` that produced no
-      version, no rewritten `.last-update-result.json` and no notice. (Two further launcher-argv runs
-      stalled at the bypass modal and produced no reading at all; they are confounds, not evidence.) A new version installs unprompted mid-session; the whole of what reaches the terminal is
+      argv — plus a **negative control** at `latest` that produced no version, no rewritten
+      `.last-update-result.json` and no notice. **Correction 2026-08-22 (supervisor, S1):** those two
+      runs used a **three**-flag command, omitting `--settings` — the launcher's argv is the four flags
+      at `lib/session.sh:145-152`. The update finding is unaffected (`--settings` carries only
+      `skipDangerousModePermissionPrompt`, which has no bearing on the updater), but the runs that
+      stalled did so at a modal **the omitted flag suppresses**, so they were runs of the wrong
+      command, not confounded runs of the right one.
+      A new version installs unprompted mid-session; the whole of what reaches the terminal is
       one status line, `✔ Update installed · Restart to update`, and the session keeps running the old
       binary until next start. **The delay is not a property** — 5 s, 7 s and 120 s were all observed.
       `autoUpdates=false` did **not** prevent it (`installMethod=native`,

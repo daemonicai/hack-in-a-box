@@ -20,25 +20,24 @@ rebuild. Each box SHALL have its own persisted state, shared with no other box.
 ### Requirement: Authentication is a first-run cost only
 
 Authenticating Claude Code once per box SHALL be accepted as a first-run cost, together with the
-workspace-trust and bypass-permissions confirmations that a first session raises. The host's Claude
-Code credentials and session store SHALL NOT be mounted into a box. After a first session has run in
-a box's project directory, no further authentication, workspace-trust or bypass-permissions
-interruption SHALL occur for that box on the launcher's path.
+workspace-trust confirmation that a first session raises, scoped per project directory. The host's
+Claude Code credentials and session store SHALL NOT be mounted into a box. After the first
+authentication and workspace-trust acceptance for a box's project directory, no further
+authentication or workspace-trust interruption SHALL occur for that box on the launcher's path.
 
 #### Scenario: First run asks for authentication
 - **WHEN** a session starts in a newly created box
 - **THEN** it asks the Product Owner to authenticate
 
-#### Scenario: First run also confirms trust and bypass mode
+#### Scenario: First run also confirms trust
 - **WHEN** a session starts in a newly created box
 - **THEN** it asks the Product Owner to trust the workspace
-- **AND** it asks the Product Owner to confirm bypass-permissions mode
 
 #### Scenario: Later runs do not
-- **WHEN** a session starts in a box that has already run one in its project directory
+- **WHEN** a session starts in a box where authentication and workspace-trust have already been
+  accepted for its project directory
 - **THEN** it does not ask for authentication
 - **AND** it does not show a workspace-trust dialog
-- **AND** it does not show a bypass-permissions confirmation
 
 #### Scenario: Host credentials stay on the host
 - **WHEN** a box is created
@@ -66,7 +65,12 @@ removed.
 
 #### Scenario: Superseded installs are removed
 - **WHEN** a box holding more than two Claude Code installs starts
-- **THEN** installs other than the one in use and the two highest-versioned ones are removed
+- **THEN** installs (plain files) other than the one in use and the two highest-versioned ones are
+  removed
+
+#### Scenario: Only plain-file installs are removed
+- **WHEN** the versions directory holds an entry that is not a plain file, whatever its name
+- **THEN** it is retained
 
 #### Scenario: The install in use is retained even when it is not the newest
 - **WHEN** the install currently in use is not among the two highest-versioned ones
