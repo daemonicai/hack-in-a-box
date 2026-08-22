@@ -9471,6 +9471,104 @@ coordinator reported.
 to the Dockerfile-rebuild and volume-rm claims it didn't name), and both edge cases the coordinator
 raised are sound as written — no further changes needed on block A (`8.1`+`8.2`).
 
+**[worker]** `8.3`+`8.4` — extended `README.md` with two new sections, not touching block A's text.
+
+- **`8.3` "Host prerequisites"** — five bullets, each checked against the code rather than the brief's
+  prose: OrbStack (`hib_preflight_docker`, `lib/preflight.sh:42-45`); `jq` (`hib_preflight_jq`,
+  `:53-55`, exact die message quoted); the SSH agent — named `AddKeysToAgent`/`UseKeychain` as the
+  reason a *running* agent can still hold nothing, then `hib_preflight_ssh_agent`'s three-way
+  `ssh-add -l` exit-status split (`:92-106`) and its two named messages; confirmed via
+  `lib/box.sh:249-259` that `hib_preflight` runs before `hib_config_generate`/`hib_box_create`, so a
+  die here creates no container, volume, or config directory — matches the brief exactly.
+  `known_hosts` — cited `lib/config.sh:289-299` verbatim (empty-file-on-missing-host-file is
+  commented there as deliberate, not a bug) and stated the prerequisite plainly per the Product
+  Owner's 2026-08-22 decision, with **no** proposed launcher warning.
+  First-run cost — cited DEVLOG `5833-5845` (onboarding state lives in `~/.claude/.claude.json`,
+  pre-seeding `settings.json` doesn't suppress the interactive pass) and `5881-5889` (cloned `$HOME`
+  credentials fail minutes later; DEVLOG's own words: "the precise mechanism is not established and
+  is not worth establishing" — so the README states the observed outcome and explicitly does not
+  claim a mechanism, to avoid re-deriving what the DEVLOG deliberately left open).
+- **`8.4` "Adding project toolchains"** — states the `/usr/local`-not-`$HOME` rule and grounds it in
+  the actual mechanism: `ADR-0005-persistence-model.md:55-57` ("a named volume seeds from the image
+  only when it is first created and empty — after that, anything a rebuild writes into `$HOME` never
+  reaches an existing box"), quoted almost verbatim rather than paraphrased into something looser.
+  Named Claude Code's own `$HOME` install as the deliberate, documented exception, matching
+  `CLAUDE.md`'s binding-non-negotiables list.
+
+Read every absolute word before writing it, per the brief's warning — the one I nearly overclaimed was
+the credential-cloning mechanism, walked back to match the DEVLOG's own "not established" framing
+instead of asserting a cause. Documentation only: `git status --porcelain` shows only `README.md`
+modified, no `lib/`, `image/`, `hackinabox`, `tasks.md`, `Makefile`, or `CLAUDE.md` touched.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
+**[reviewer]** `8.3`+`8.4` audit. Scope confirmed first: `git status --porcelain` shows only
+`README.md` and this DEVLOG modified — no `lib/`, `image/`, `hackinabox`, `tasks.md`, `Makefile`, or
+`CLAUDE.md` touched; ticks still 38/44 (`8.3`/`8.4` correctly left unticked, that's the Architect's
+call). Verified every behavioural sentence against the code it describes, independently of the
+worker's own citations, hunting specifically for the "nearly true, false in a branch" shape that cost
+block A four blockers.
+
+- **Preflight messages (`README.md:90-99`) — verbatim-checked against `lib/preflight.sh`.** Docker
+  die string (`:44`), `jq` die string (`:55`), and both `ssh-add -l` exit-status messages (`:100-101`)
+  all match. Confirmed independently rather than trusting the worker's line citations.
+- **"No container, volume, or config directory gets created" (`README.md:97-98`) — checked the
+  ordering, not just the existence of a preflight call.** `hib_box_ensure_running` (`lib/box.sh:249-258`,
+  the entry point for every normal `hackinabox` session start, both first-creation and later
+  attach) runs `hib_preflight` — which includes the ssh-agent check — **before**
+  `hib_config_generate` (writes settings.json/mcp.json) and before either `hib_box_create` or
+  `hib_box_start` runs a `docker` command. A die at the ssh-agent check therefore genuinely precedes
+  every one of the three things the sentence names, for the path the sentence describes. Worth
+  flagging as an architectural note rather than a blocker: `hib_box_rebuild` (`lib/box.sh:308-320`)
+  deliberately skips `hib_preflight_ssh_agent` (comment at `:283-285`, on purpose — recreating a
+  container is "genuinely irrelevant" to agent launchability) while still calling `hib_config_generate`
+  and `hib_box_create`. The README's sentence is scoped to the create-a-session path it's describing
+  and doesn't claim anything about `rebuild`, so it isn't false — but a careless reader could
+  over-generalise "before creating anything" to every verb. Not a blocker since the sentence as
+  written doesn't make that claim; noting it because this is exactly the shape the brief asked me to
+  hunt for and I want the Architect to see I checked the branch, not just the main case.
+- **`known_hosts` paragraph (`README.md:100-106`) — checked against `lib/config.sh:284-299`.** Empty
+  file written silently when `~/.ssh/known_hosts` is absent, comment there confirms it's deliberate
+  ("let ssh warn, rather than trust"), no launcher diagnostic exists on that path. Matches exactly,
+  and — per the Product Owner's decision — no warning was added; `git diff` confirms `lib/config.sh`
+  is untouched by this block.
+- **First-run/credentials paragraph (`README.md:107-122`) — checked against
+  `docs/architecture-notes.md:144-152` and DEVLOG `5881-5889`.** `hasCompletedOnboarding`/
+  `hasTrustDialogAccepted` in `~/.claude/.claude.json` matches the DEVLOG record verbatim.
+  `OAuth session expired and could not be refreshed` matches the source's `Failed to authenticate:
+  OAuth session expired and could not be refreshed` (partial quote, prefix dropped, meaning
+  unchanged). "Minutes later" for the source's single "four minutes later" reading is the right call
+  — one hand-measured timing sample should not become a precise property in a doc nobody will
+  re-measure (near-miss #9's exact shape); generalising loses nothing a reader needs and avoids
+  implying the interval is reproducible. The worker's restraint on mechanism is accurate: the source
+  says in as many words "the exact mechanism wasn't pinned down and doesn't need to be," and the
+  README states only the outcome, nowhere implying a cause.
+- **`8.4` toolchain rule (`README.md:126-137`) — checked against `ADR-0005-persistence-model.md:55-59`
+  and `image/Dockerfile:4,52`.** "A named volume seeds from the image only when it is first created
+  and empty — after that, anything a rebuild writes into `$HOME` never reaches an existing box" is
+  quoted near-verbatim from the ADR's rule 1, and the ADR's rule 2 ("Claude Code itself is the
+  deliberate exception and lives in `$HOME`. Its updater migrates the install there, so putting it in
+  the persistent volume is what lets F-5 work") supports the README's "so its own self-update
+  mechanism survives a rebuild" — same claim, not a stretch. `image/Dockerfile:52`
+  (`curl -fsSL https://claude.ai/install.sh | bash`, no `/usr/local` redirection) confirms Claude
+  Code really does install into `$HOME` by the installer's own default, matching the stated mechanism
+  rather than an assumption.
+- **Nothing missing against `tasks.md:199-202`.** `8.3`'s task text names OrbStack and the SSH-agent
+  identity check explicitly; the Architect's brief (this section, above) legitimately widened it to
+  `jq`, `known_hosts`, and first-run cost, and all four are present. `8.4`'s task text ("install
+  outside the home directory, or they will never update on an existing box") is covered in full,
+  mechanism included.
+
+No absolute ("cannot"/"never"/"only"/"always") in the two new sections found false in any branch I
+could construct, including the rebuild-path check above. No quote misrepresents its source. No
+behavioural claim goes beyond what was actually measured or actually verified in code.
+
+**Verdict: Approve.** No blockers, no nits beyond the architectural note above (not blocking).
+
+→ @architect
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

@@ -196,9 +196,9 @@
       not (anything handed into a box), per the trust model
 - [x] 8.2 State that host MCP declaration bounds what Claude Code loads, not what the box can reach
       over the network
-- [ ] 8.3 Document the host prerequisites: OrbStack running, and an SSH agent loaded with the key
+- [x] 8.3 Document the host prerequisites: OrbStack running, and an SSH agent loaded with the key
       (`AddKeysToAgent` / `UseKeychain`, which are not set by default)
-- [ ] 8.4 Document the `dmons:scaffold` contract: project toolchains install outside the home
+- [x] 8.4 Document the `dmons:scaffold` contract: project toolchains install outside the home
       directory, or they will never update on an existing box
 
 ## 9. Close the open questions

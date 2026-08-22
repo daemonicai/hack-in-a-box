@@ -86,3 +86,52 @@ but only a human rebuild (`hackinabox rebuild`) applies a change to it.
 `hackinabox rebuild` resets `/` to the image and keeps the `$HOME` volume, so a session's own installed
 tools and shell customisations under `$HOME` survive; `hackinabox reset` is the only command that
 removes that volume, and asks for an explicit `yes` before it does.
+
+## Host prerequisites
+
+- **OrbStack running.** `hackinabox` drives the container runtime through the `docker` CLI; if the
+  daemon isn't reachable, preflight fails immediately with "the container runtime is not running" and
+  nothing else runs.
+- **`jq` on `PATH`.** Generating a box's `settings.json`/`mcp.json` needs it at runtime; preflight
+  checks for it before generation starts and fails with a named "'jq' is required but was not found on
+  `PATH`" if it's missing, rather than letting generation fail mid-way with a confusing `jq: command
+  not found`.
+- **An SSH agent loaded with the key you intend to use, if the box declares `ssh_agent=yes`.**
+  A *running* agent is not enough — `AddKeysToAgent`/`UseKeychain` are not set by default on macOS, so
+  an agent can be reachable and hold no identities. `hackinabox` checks this before creating anything:
+  it runs `ssh-add -l` against the host's own agent and, for an empty or unreachable agent, dies with a
+  message naming the problem and the fix ("run `ssh-add`" / "is one running?") — no container, volume,
+  or config directory gets created on that path.
+- **`~/.ssh/known_hosts`, if the box declares `ssh_agent=yes`.** A box with `ssh_agent=yes` receives a
+  copy of the host's whole `~/.ssh/known_hosts`, regenerated on every start, so the box's first
+  connection to a host you've already verified from this Mac just works. **If the host has no
+  `known_hosts` file, the launcher writes an empty one silently** — this is not a launcher defect
+  requiring a fix, it's the correct behaviour (ssh warns rather than trusts on an unknown host either
+  way) — but it means the *first* push to a host you haven't connected to from this Mac before will
+  fail inside the box with `Host key verification failed.`, exit 128, and no launcher diagnostic names
+  the cause. If that happens, connect to the host once from the host shell (or otherwise populate
+  `~/.ssh/known_hosts`) and start the box again.
+- **Budget for a first-run login and onboarding pass, on every new box, even a project you've already
+  authenticated in another box.** Claude Code's onboarding state (`hasCompletedOnboarding`,
+  `hasTrustDialogAccepted`) lives in `~/.claude/.claude.json` inside the box's own `$HOME` volume, so
+  it cannot be pre-seeded — a freshly created box always interrupts its first launch for an interactive
+  login and the onboarding prompts, regardless of what `settings.json` was seeded with. Credentials
+  can't be shortcut by copying another box's `$HOME` either: one OAuth credential does not stay usable
+  in two boxes — a `$HOME` volume cloned from an already-authenticated box worked at first, then failed
+  minutes later with `OAuth session expired and could not be refreshed`, while the source box's own
+  credentials were untouched. The exact mechanism wasn't pinned down and doesn't need to be; the
+  practical rule is simpler — log in once per box, and don't try to clone credentials between boxes.
+  This is expected, not something to debug.
+
+## Adding project toolchains
+
+A box's contents come from the project's own `Dockerfile`, `FROM hackinabox-base` — but **where** a
+tool installs inside that image matters. Install project toolchains under `/usr/local` (or anywhere
+else outside `$HOME`), never into `$HOME` itself. The reason is mechanical, not a style preference: the
+`$HOME` volume is created once, the first time a box is created, and seeds from the image only at that
+moment — every later `hackinabox rebuild` replaces everything outside `$HOME` with a fresh copy of the
+image but leaves the volume untouched. A toolchain installed into `$HOME` in the `Dockerfile` is
+therefore frozen at whatever version was current the day the box was first created: a later `Dockerfile`
+change to it never reaches an existing box, no matter how many times you rebuild. Claude Code itself is
+the deliberate, documented exception — it installs into `$HOME` precisely so its own self-update
+mechanism survives a rebuild.
