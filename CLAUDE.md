@@ -99,17 +99,38 @@ Neither hook constrains you. You commit, you tick, you spawn the agents.
 **A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
 failure and watch it fire, or you have not checked it — you have only read it.
 
-This is not a general maxim; it is this project's most expensive recurring defect. Nine instances so
-far, **three of them fixes for the previous one**, and **none was ever caught by a passing test suite** —
-by construction, because each *is* a passing suite that isn't measuring what it claims. They were
-caught by forcing failures, by reading across blocks, once by the Product Owner asking a question, and
-once by the Product Owner running the tool for real.
+This is not a general maxim; it is this project's most expensive recurring defect. **Twelve instances
+so far — `docs/near-misses.md` is the count of record, and this line rots the moment it disagrees with
+it.** Fixes for a previous instance keep producing the next one, and **none was ever caught by a
+passing test suite** — by construction, because each *is* a passing suite that isn't measuring what it
+claims. They were caught by forcing failures, by reading across blocks, once by the Product Owner
+asking a question, once by the Product Owner running the tool for real, and once by a supervisor
+reading a section's *instrument* against the code it claimed to reproduce.
 
 **Forcing the failure once is necessary and not always sufficient.** Entry 9 is the Architect
 observing an *intermittent* property a single time and recording the lucky reading as a rule — which
 then propagated into a block brief as a prohibition, steering the work away from the correct design.
 For anything timing-dependent, repeat until you have a *number*; and treat a recorded measurement as
 more dangerous than wrong code, because code gets reviewed while a measurement gets cited.
+
+Three later instances sharpen that, and the last two are about **measurements**, not code:
+
+- **Forcing the failure is per-assertion, not per-block** (entry 11). One guard in a block was
+  genuinely forced red, and a *different* test in the same suite still passed against the function
+  replaced by `return 0`. Four of the others did go red — which is the only reason the hollow one
+  was visible at all.
+- **The instrument itself is evidence, and nothing reviews it** (entry 12). A brief described the
+  launcher's argv as three flags when it passes four; the omitted flag was precisely what suppressed
+  the thing then "discovered". It survived a reviewer, a supervisor round and six green gate runs,
+  because each checked the claim against the evidence post — and **the evidence post was the defect**.
+  No gate reads a citation against the file it cites. The line above was already right: a measurement
+  gets cited, not reviewed. Re-read the instrument against the code before trusting anything it produced.
+- **A measurement can change the state it measures** (shape 6, the newest and worst). Answering a
+  prompt wrote the key that suppresses it into the box's own `$HOME`, so every later run agreed with
+  the run that answered for a reason that run had created. **Repetition is no defence against this** —
+  it is exactly what it defeats. Ask not only *"did I repeat it"* but *"did measuring change what the
+  next measurement would see"*, and where state can accumulate, restore before re-measuring — checking
+  that restoring **one** thing actually left it clean.
 
 The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
 writing a guard, a trap, a gate, or a test — the specific shapes recur.

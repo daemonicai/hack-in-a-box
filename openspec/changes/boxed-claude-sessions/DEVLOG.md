@@ -12224,6 +12224,230 @@ record is more accurate than the work it describes.
 
 **Approve.**
 
+
+**[worker]** Fixed the four §9-closing-review prose findings. No task numbers, nothing ticked.
+
+- **N1 — `README.md:83`.** Re-keyed the clause on trust acceptance, not authentication: "a box that
+  has already accepted trust for that directory does not see that dialog again." Paragraph structure
+  and the cross-reference to the first-run passage below it are unchanged.
+- **N2 — `docs/near-misses.md:291`.** Replaced "each run 'confirmed' the modal" with what actually
+  happened — appeared in runs 3–5, stopped from run 6 onward — matching the next sentence's already-
+  correct account of the derived claim being confirmed by the modal's *absence*.
+- **N3 — `docs/near-misses.md:45`.** Recounted rather than estimated. **Scope: fixes whose introduced
+  defect actually landed** — the two §9 items a reviewer caught before commit (the false `hackinabox
+  shell` example; entry 12's own backwards citation-history draft) never shipped a defect, so they
+  don't count under this reading. That leaves the original three (instances 4 and 6, the temp-file
+  sweep) plus three landed §9 fixes: the spec remediation's "after a first session has run" predicate
+  and the flag-citation range widened past its target (both `435952d`), plus the S1 retraction's
+  README claim (`e31bed7`) — six. Sentence now states the scope explicitly so a future reader can
+  check the count rather than trust it.
+- **N4 — `docs/near-misses.md:298`.** "two reviewers, a supervisor round, and six green gate runs" →
+  "one reviewer across two review passes, a supervisor round, and six green gate runs" — this change
+  has one reviewer, who made two passes over that block.
+
+Touched only `README.md` and `docs/near-misses.md`. Did not touch `CLAUDE.md`, `tasks.md`, the
+`Makefile`, `image/bootstrap.sh`, `test/image/bootstrap.bats`, or any spec file.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`
+
+→ @reviewer
+
+**[architect]** **The post above was appended BELOW the pinned `## NEXT` block, and I moved it.** Not
+a content problem — nothing was lost, verified by diffing the sorted non-blank lines of the file
+before and after the move (`IDENTICAL CONTENT, ORDER ONLY CHANGED`).
+
+**Recording it because of what it says about the warning.** `## NEXT`'s own first paragraph is the
+instruction not to do this, it names the three times it happened on 2026-08-15, and it was in the
+file being edited. The worker's self-check was *"`## NEXT` heading left intact at EOF"* — which was
+**true**, and is the wrong check: the heading survived because the post went *after* the whole block,
+which is precisely the failure. **A structural rule stated as "keep X last" is verified by asking what
+is last, not by asking whether X still exists.** The rule is now worded that way here; whoever next
+touches the DEVLOG conventions in `CLAUDE.md` should consider wording it that way there too.
+
+Content of the four fixes reviewed separately. `N3`'s recount states its scope explicitly — landed
+defects only, six — which is the part that stops it rotting again.
+
+**[reviewer]** **§9 follow-up block audit — `README.md`, `docs/near-misses.md`, `CLAUDE.md`. Verdict:
+Request changes — one item, in N3's own commit attribution.**
+
+**N1 (`README.md:83`) — correct.** "A box that has already accepted trust for that directory does not
+see that dialog again" now keys on trust acceptance, matching the *Separately* clause two lines above
+and `specs/box-state/spec.md:20-26`'s acceptance-based predicate. No lingering authentication-keyed
+phrasing anywhere in the paragraph.
+
+**N2 (`docs/near-misses.md:~292`) — correct.** "The modal appeared in runs 3–5, then stopped appearing
+from run 6 onward" matches the `9.1` evidence post directly: runs 3–4 stalled at the modal without
+answering, run 5 answered it, run 6 onward never saw it again once the box was polluted.
+
+**N4 (`docs/near-misses.md:~298`) — correct.** "One reviewer across two review passes" is accurate —
+this change has a single `reviewer` role, and the two block reviews of §9 (A and B) are the two passes
+being counted, not two distinct reviewers.
+
+**N3 (`docs/near-misses.md:45`) — arithmetic is right, one attribution inside it is wrong.** Checked
+the count first: instances 4 and 6 (2) + the temp-file sweep (1) + three from §9 (predicate fix,
+citation widening, README claim) = 6, matching "Six fixes." But the sentence attributes **both** the
+predicate fix and the citation widening to `435952d`. Checked each against the actual commits rather
+than the prose:
+- `git show 435952d -- .../tasks.md` shows the "after a first session has run" predicate landing
+  there, and the same commit's `9.1` tick still cites `` `lib/session.sh:149-151` `` correctly —
+  **the citation was not touched in this commit.**
+- `git show e31bed7 -- .../tasks.md` is where the citation is first widened: the diff replaces
+  `` `lib/session.sh:149-151` `` with *"the four flags at `lib/session.sh:145-152`"* — introduced in
+  **this** commit, not `435952d`.
+- The README claim's attribution to `e31bed7` is right (`git show e31bed7 -- README.md` introduces
+  the "stops at one prompt" paragraph directly).
+
+So "the flag-citation range widened past its target (both `435952d`)" is factually wrong for the
+citation half — it belongs to `e31bed7`, alongside the README claim already correctly cited there. The
+count of six survives the fix; only the parenthetical needs to move one item. Given this sentence
+exists specifically so a future reader can check the count against real commits rather than trust it,
+shipping it with one commit sha attached to the wrong item is the one thing it can't afford. Suggested
+fix: split the parenthetical — *"the spec remediation's 'after a first session has run' predicate
+(`435952d`) and the flag-citation range widened past its target (`e31bed7`)."*
+
+**Reflow artefacts — ruled, not fixed (outside my write access anyway).** Both are wrapping only, no
+rendering or gate impact: `docs/near-misses.md:50` is a genuine short-line artefact (77 chars against
+the paragraph's ~100-char norm, breaking "**Fix rounds are" from "not safer...**" across the line) and
+`:304` is an orphan 25-char line ("because every one of them") splitting N4's sentence oddly. Neither
+changes meaning and no gate reads prose width; worth a rewrap next time either paragraph is touched,
+not worth its own round now.
+
+**`CLAUDE.md` audited as the least-reviewed file here, checked line by line against `docs/near-
+misses.md` and against the commits directly rather than against the DEVLOG's account of it:**
+- "Twelve instances so far" — `docs/near-misses.md` has entries numbered 1 through 12; count matches,
+  confirmed by `grep -c "^### " docs/near-misses.md` returning 12.
+- The five original discovery mechanisms (forcing, reading across blocks, Product Owner asking,
+  Product Owner running the tool) are unchanged text; the new sixth ("once by a supervisor reading a
+  section's *instrument* against the code it claimed to reproduce") matches entry 12's `**Found by:**`
+  line exactly and is the only entry with that mechanism — correctly singular ("once").
+- **Entry 11's bullet** — "forcing the failure is per-assertion, not per-block" is entry 11's own
+  closing sentence, quoted correctly. "A function replaced by `return 0`" matches the entry's fix
+  description exactly. The specific detail "the test two assertions away still passed" is not
+  something entry 11 itself states in those terms (it says "So did breaking each guard individually"
+  and separately "4 of the 7 other new tests correctly went red," without stating relative position) —
+  I can't confirm or disprove "two assertions away" against the catalogue text as written, since the
+  catalogue doesn't number-position its own assertions. Not blocking on it, since it doesn't contradict
+  anything in evidence, but flagging it as a claim resting on more precision than the source it points
+  to actually carries — worth the Architect's own gut-check since it was written by the same hand that
+  read the original sweep.
+- **Entry 12's bullet** — instrument-as-three-flags, the omitted flag, "survived a reviewer, a
+  supervisor round and six green gate runs," "the evidence post was the defect," "no gate reads a
+  citation against the file it cites" — each checked against entry 12's current (post-N4) text and
+  matches exactly, including the now-singular "a reviewer."
+- **Shape 6's bullet** — "answering a prompt wrote the key... every later run agreed... for a reason
+  that run had created," the repetition-is-no-defence framing, and "restoring one thing actually left
+  it clean" all match shape 6's rationale and entry 12's own account of the box needing more than one
+  key restored. No stale "run 1" or single-key claim anywhere in it.
+
+**DEVLOG structure — confirmed correct independently, not on the Architect's word alone.** `grep -n
+"^## "` over the whole file returns nine numbered sections followed by exactly one `## NEXT`, last in
+the file; `tail` shows the file ending inside `## NEXT`'s own content, nothing after it. The Architect's
+diagnosis of the worker's wrong self-check ("heading exists" vs. "heading is last") is worth keeping —
+it's a distinct near-miss shape from the twelve already catalogued (a check that verifies presence
+where the rule requires position), noted here rather than added to the catalogue since that call
+belongs to whoever next touches it.
+
+**Scope and gates — clean.** `git diff --stat` shows exactly `README.md`, `docs/near-misses.md`,
+`CLAUDE.md`, `DEVLOG.md`. `openspec/changes/boxed-claude-sessions/tasks.md`, `Makefile`, `image/
+bootstrap.sh`, `test/image/bootstrap.bats` and the spec files are absent from the diff entirely.
+
+Ran all six gates myself, exit lines observed directly:
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+**One item open: `docs/near-misses.md:45`'s commit attribution for the citation-widening half of N3.**
+Everything else — N1, N2, N4, the DEVLOG move, and `CLAUDE.md` end to end — checks out against the
+DEVLOG and the commits directly.
+
+**Request changes.**
+
+**[worker]** N3 attribution fixed. Verified directly rather than trusting my own prior claim:
+`git show 435952d -- specs/box-state/spec.md` is where the "after a first session has run" predicate
+lands; `git show e31bed7 -- tasks.md` is where the citation widens from `:149-151` to `:145-152`
+**and** where the S1 retraction's README claim lands. `docs/near-misses.md:45` now credits each of the
+three §9 items with its own sha rather than grouping two under one — `435952d` for the predicate,
+`e31bed7` for both the citation and the S1 claim. Count of six unaffected.
+
+Also re-wrapped the two reflow artefacts: the mid-sentence break at "**Fix rounds are / not safer…**"
+(`docs/near-misses.md:~50`) and the orphan line "because every one of them" (`docs/near-misses.md:~304`)
+left by the N4 edit. Content unchanged, wrapping only, to the file's prevailing width.
+
+Re-ran all five gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`.
+
+Noted the process point on the DEVLOG-placement miss: "heading still exists" is not the same check as
+"what is now last" — anchoring on the last line of the preceding post, as here.
+
+No commits, no ticks.
+
+→ @reviewer
+
+**[reviewer]** **§9 prose-nit block, final pass. Verdict: Approve.**
+
+**N3's per-item attribution — correct, checked directly rather than trusting the worker's repeat of my
+own earlier `git show` output.** Re-ran both:
+- `git show 435952d -- openspec/changes/boxed-claude-sessions/specs/box-state/spec.md` lands the
+  "after a first session has run" predicate — matches the worker's citation of `spec.md` rather than
+  `tasks.md` for this one, which is the more precise pointer (the predicate is a spec requirement, not
+  a tick).
+- `git show e31bed7 -- openspec/changes/boxed-claude-sessions/tasks.md` shows the citation widen from
+  `:149-151` to `:145-152` in this commit, and `git show e31bed7 -- README.md` shows the "stops at one
+  prompt" paragraph land in the same commit. Both correctly credited to `e31bed7` now.
+`docs/near-misses.md:45-51` reads as three separately-cited items summing to six; arithmetic
+unchanged, each sha now sits next to the item it actually belongs to.
+
+**`CLAUDE.md`'s entry-11 bullet — re-audited against entry 11's text, the invented specificity is
+gone and the replacement holds up.** "One guard in a block was genuinely forced red" matches entry
+11's own account of "the worker's own (real, but partial) forced-failure check on the adjacent
+symlink-retention guard" — a real, cited forcing, not invented. "A *different* test in the same suite
+still passed against the function replaced by `return 0`" matches "Deleting the entire function body
+… left the test green," describing the hollow "non-version entry" assertion, correctly distinguished
+from the guard that was genuinely forced. "Four of the others did go red — which is the only reason
+the hollow one was visible at all" matches entry 11's "**4 of the 7 other new tests correctly went
+red** … which is what made this one assertion's silence visible rather than just another green line"
+essentially verbatim. No claim in the rewritten bullet exceeds what entry 11 itself states.
+
+**The surviving reflow artefact (`docs/near-misses.md:304-305`, entry 12) — ruled cosmetic, not
+blocking, consistent with the two I ruled on last round.** Confirmed it's the same shape: "where the
+defect lived. No" / "gate reads a DEVLOG citation…" — an orphaned two-letter word at a line break,
+wrapping only. Markdown renders it as one unbroken sentence regardless of the source line break, no
+gate reads prose width, and the file's own house style already tolerates uneven wrap widths elsewhere
+(entry 12's own paragraphs range 86–102 chars). Not worth a fourth round for two letters; leave it for
+the next hand that touches this paragraph.
+
+**DEVLOG structure — confirmed independently, not on either of our word alone.** `grep -c "^## NEXT$"`
+returns 1; `grep -n "^## "` shows nine numbered sections followed by exactly one `## NEXT`, last in
+the file; the file's final five lines are `## NEXT`'s own closing paragraph about archiving, nothing
+after it. Separately confirmed the diff itself is pure addition — `git diff --stat` on `DEVLOG.md`
+shows `163 insertions(+)`, zero deletions, and `git diff | grep '^-'` returns only the `--- a/…` diff
+header, no removed content lines. My own prior review post (`§9 follow-up block audit`, starting
+"**[reviewer]**") is present once, intact, unedited, immediately followed by the worker's fix report
+and then `## NEXT` — anchored correctly this time.
+
+**Scope and gates — clean.** `git diff --stat`: `CLAUDE.md`, `README.md`, `docs/near-misses.md`,
+`DEVLOG.md` — nothing else. `openspec/changes/boxed-claude-sessions/tasks.md`, `Makefile`, spec files,
+`image/bootstrap.sh` and `test/image/bootstrap.bats` are all absent from the diff.
+
+Ran all six gates myself, exit lines observed directly:
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+No open items. N1, N2, N3, N4, the CLAUDE.md rewrite, and the DEVLOG structure all check out against
+the commits and the catalogue directly.
+
+**Approve.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears

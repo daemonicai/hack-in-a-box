@@ -42,10 +42,14 @@ instance 12's box was restored by cleaning `skipDangerousModePermissionPrompt` f
 that alone still left it dirty — `hasCompletedOnboarding` and the credential store were untouched, so
 login and onboarding stayed invisible to the instrument a second time.
 
-Three fixes in this project introduced the next blocker: instances 4 and 6, plus a temp-file sweep
-added to tidy a cosmetic leftover that could delete a concurrent run's in-flight file. **Fix rounds are
-not safer than the code they repair; they are less reviewed.** Twice the correct answer turned out to
-be deleting the mechanism rather than repairing it — both times it was solving a problem nobody had.
+Six fixes in this project introduced the next blocker — counting only ones whose introduced defect
+actually landed, not the two §9 drafts a reviewer caught before they landed: instances 4 and 6; a
+temp-file sweep added to tidy a cosmetic leftover that could delete a concurrent run's in-flight file;
+and three from §9's own remediation work — the spec fix's "after a first session has run" predicate
+(`435952d`), the flag-citation range widened past its target (`e31bed7`), and the S1 retraction's
+README claim (also `e31bed7`), each caught downstream by the supervisor. **Fix rounds are not safer
+than the code they repair; they are less reviewed.** Twice the correct answer turned out to be
+deleting the mechanism rather than repairing it — both times it was solving a problem nobody had.
 
 ---
 
@@ -288,15 +292,17 @@ contradicted a decision the change had already settled, in the direction that de
 covers.
 
 **Re-measuring made it worse before it made it better.** The three-flag harness was run several times
-across §9, and each run "confirmed" the modal — because answering it by hand wrote
-`skipDangerousModePermissionPrompt: true` into the box's **own** `$HOME/.claude/settings.json`, the
-exact file ADR-0004's proof depends on staying clean. From the run after that, the modal no longer
-needed to appear at all, three-flag harness or not — the polluted `$HOME` alone would have suppressed
-it. Every later run agreed with the run that answered it, not because the finding was confirmed
-independently, but because that run had manufactured the agreement (near-miss shape 6, below).
+across §9: the modal appeared in runs 3–5, then stopped appearing from run 6 onward — because
+answering it by hand wrote `skipDangerousModePermissionPrompt: true` into the box's **own**
+`$HOME/.claude/settings.json`, the exact file ADR-0004's proof depends on staying clean. From the run
+after that, the modal no longer needed to appear at all, three-flag harness or not — the polluted
+`$HOME` alone would have suppressed it. Every later run agreed with the run that answered it, not
+because the finding was confirmed independently, but because that run had manufactured the agreement
+(near-miss shape 6, below).
 
-It survived **two reviewers, a supervisor round, and six green gate runs**, because every one of them
-checked the claim against the evidence post, and the evidence post was where the defect lived. No
+It survived **one reviewer across two review passes, a supervisor round, and six green gate runs**,
+because every one of them checked the claim against the evidence post, and the evidence post was
+where the defect lived. No
 gate reads a DEVLOG citation against the file it cites; nobody re-counted the flags in
 `lib/session.sh` itself, and nobody re-read ADR-0004 against a finding that contradicted it head-on.
 The nit is sharper than "wrong count": the original citation (`lib/session.sh:149-151`) was
