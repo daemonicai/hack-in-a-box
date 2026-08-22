@@ -141,7 +141,7 @@
       over a declared single-file mount because `ssh-keygen -R` rewrites `known_hosts` by
       `mktemp`+`mv`, which is near-miss #9; and over mounting `~/.ssh`, which this section's own spec
       forbids. Measured end-to-end with a negative control — see DEVLOG §6
-- [ ] 6.3 Verify: a session can push, no private key material is present in the box, and an agent
+- [x] 6.3 Verify: a session can push, no private key material is present in the box, and an agent
       holding no identity is reported at launch rather than at push time — **two of three legs
       verified by the Architect against real containers 2026-08-22** (neither needs a TTY, so unlike
       `5.7` neither was the Product Owner's). **(a) Empty agent reported at launch: PASS** — a box
@@ -152,10 +152,25 @@
       `ssh_agent=yes` box found nothing, and found a planted key immediately, so the negative result
       is a measurement rather than a silence; `~/.ssh` is absent. The first sweep attempt was
       discarded for matching ~150 public CA certs and every binary mentioning the string.
-      **OUTSTANDING: the push leg**, which needs a key in the host agent and is the Product Owner's.
-      **Two limits, recorded because one looks tested and is not**: `ssh-add -L` in the box is vacuous
-      as evidence the agent cannot export key material (nothing is loaded), and no box with a key
-      loaded has been swept — that nothing changes is reasoning, not measurement. See DEVLOG §6
+      **(c) A session can push: PASS with a negative control** — **2026-08-22**, with the Product
+      Owner's `id_rsa` in the host agent. `git push -u origin main` from inside the box → `* [new
+      branch] main -> main`, exit 0; the **same push with `SSH_AUTH_SOCK` unset → exit 128**, so the
+      success is attributable to the forwarded agent and not to some other credential. Landing
+      confirmed from three independent vantage points all reporting `41ef17bc` — the box's local
+      `HEAD`, `git ls-remote` inside the box, and `git ls-remote` from the **host**. Remote:
+      `git@github.com:daemonicai/temp-scratch.git`. Three prerequisites had to be created first and
+      only one was on record: the shape did not declare `ssh_agent="yes"` (so forwarding was **off**),
+      there was no `known_hosts`, and the project was not a git repository — **the leg could not have
+      passed even with the key loaded**.
+      **BOTH RECORDED LIMITS ARE NOW CLOSED.** A box **with a key loaded** was swept — clean, with a
+      planted-`ssh-keygen` control that fired, and swept **again after the push** so "nothing is
+      cached by using the key" is measured too. And `ssh-add -L` with a key loaded returns the
+      **public** half only; the agent protocol has no operation returning a private key.
+      Implemented by `lib/box.sh:219-231` (socket mount, `SSH_AUTH_SOCK`, `GIT_SSH_COMMAND`) and
+      `lib/config.sh:288-300` (`known_hosts`); pinned by `test/box.bats`'s *"create forwards the SSH
+      agent socket only when ssh_agent=yes"* and *"create sets GIT_SSH_COMMAND at the known_hosts
+      container path only when ssh_agent=yes"*, and by `test/preflight.bats`'s *"ssh agent check dies
+      with an 'empty agent' message when the agent is reachable but holds nothing"*. See DEVLOG §6
 
 ## 7. Host MCP bridge
 

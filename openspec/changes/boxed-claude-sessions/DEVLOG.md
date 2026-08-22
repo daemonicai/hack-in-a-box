@@ -12448,6 +12448,87 @@ the commits and the catalogue directly.
 
 **Approve.**
 
+**[architect]** **`6.3` IS COMPLETE — all three legs, measured 2026-08-22 against a real box with a
+real key in the host agent.** The Product Owner ran `ssh-add ~/.ssh/id_rsa` (RSA 2048,
+`SHA256:vJ8XZ7Xb…`); everything below follows from that.
+
+**The leg had never been runnable, and nothing said so.** `## NEXT` carried it for days as *"needs a
+key in the host agent"* — true, and not the whole list. Three prerequisites were missing and only the
+first was recorded:
+1. **`spike50`'s shape did not declare `ssh_agent="yes"`.** No socket mount, `SSH_AUTH_SOCK` and
+   `GIT_SSH_COMMAND` both unset in the box. The forwarding path the leg exists to test **was switched
+   off**, and had been for the whole change.
+2. **No `known_hosts` in the box** — it is only generated under `ssh_agent=yes`, so it arrived with
+   the same fix.
+3. **`~/hib-spike/project` was not a git repository at all** — `fatal: not a git repository`. There
+   was nothing to push.
+
+**Worth stating plainly: for as long as this leg sat in `## NEXT` blamed on a missing key, the box
+could not have passed it even with the key loaded.** A blocker recorded as one thing was three, and
+nobody could see that without trying to run it. Shape edited (`ssh_agent="yes"`, backup at
+`~/.hackinabox/boxes/spike50.sh.pre-6.3-bak`) and `hackinabox rebuild spike50` → `REBUILD_EXIT:0`,
+**silent** — which is exactly the shape that can mean "did nothing", so it was verified rather than
+trusted.
+
+**Forwarding proven end to end:** `/ssh-agent.sock` mounted, `SSH_AUTH_SOCK=/ssh-agent.sock`,
+`GIT_SSH_COMMAND` pinning both known-hosts files at `/run/hackinabox/known_hosts` (9 entries, 3 for
+`github.com`), and — the actual proof — **`ssh-add -l` inside the box returns the host's fingerprint**.
+
+**LEG (a) — a session can push: PASS, with a negative control.**
+
+```
+NEGATIVE CONTROL  SSH_AUTH_SOCK= git push -u origin main
+                  → fatal: Could not read from remote repository.   CONTROL_EXIT:128
+REAL PUSH         git push -u origin main
+                  → * [new branch]  main -> main                    PUSH_EXIT:0
+```
+
+The control is what makes this evidence rather than an anecdote: it establishes the push succeeded
+**because of** the forwarded agent, not because of some other credential the box happened to hold.
+Landing verified from **three** independent vantage points, all reporting
+`41ef17bce7a5d6693ef9ee67c3540d1caf76541a` — the box's local `HEAD`, `git ls-remote` from inside the
+box, and `git ls-remote` from the **host**, which shares no process, environment or config with the
+box's git. Pushed to `git@github.com:daemonicai/temp-scratch.git`, a scratch repo the Product Owner
+created for this.
+
+**LEG (b) — no private key material in the box: PASS, and this closes the change's longest-standing
+recorded limit.** `tasks.md` and `## NEXT` both carried the caveat that **no box with a key loaded had
+ever been swept**, and that the expectation nothing changes was *"reasoning, not measurement."* It is
+now measurement:
+
+```
+1. sweep before planting     → (clean)
+2. plant ssh-keygen ed25519  → -----BEGIN OPENSSH PRIVATE KEY-----
+3. sweep                     → HIT: /tmp/plant-control    ← CONTROL FIRED
+4. remove control, sweep     → (clean)
+5. sweep AFTER the push      → (clean)
+```
+
+Full-line matcher `^-----BEGIN ([A-Z]+ )*PRIVATE KEY-----` over `/` minus `proc`/`sys`/`dev`,
+**including the bind-mounted host paths**. Step 3 is the load-bearing one: without it, step 4's
+"clean" is indistinguishable from a broken matcher — which is precisely how the naive `*.pem` sweep
+would have failed, returning ~150 CA certs and every `ssh` binary. Step 5 is new and was not asked
+for: it re-sweeps *after* a successful authenticated push, so "nothing is cached by actually using the
+key" is measured too, not assumed.
+
+**The other recorded limit is also closed.** `ssh-add -L` inside the box was called *vacuous* while
+nothing was loaded. With a key loaded it returns `ssh-rsa AAAAB3Nza…` — **the public half only**. The
+agent protocol has no operation that returns a private key, which is the whole point of forwarding an
+agent rather than mounting `~/.ssh`: the box gets *use* of the key without the key.
+
+**LEG (c) — an empty agent is reported at launch: PASS**, banked 2026-08-22 while the host agent still
+held no identities. That window is now shut and cannot be reopened without unloading the key.
+
+**❗ INCIDENTAL FINDING, not part of `6.3` — the `.gitconfig` mount is inert.** `git config --get
+user.name` and `--get user.email` both return **nothing** inside the box. The shape declares
+`readonly_mounts=(/Users/rendle/.gitconfig)`, which mounts it at its **host** path, but git reads
+`$HOME/.gitconfig` = `/home/hib/.gitconfig`. Nothing sets `GIT_CONFIG_GLOBAL`. So the mount is
+declared, present, and **never read** — the commit above only succeeded because `-c user.name`/`-c
+user.email` were passed explicitly. This is the spike shape's own declaration rather than a launcher
+defect, but a box whose author expected their git identity to work would find commits refused with
+`Please tell me who you are`. Carried to `## NEXT`; it is the Product Owner's call whether the fix is
+their shape, a doc line, or launcher support for `GIT_CONFIG_GLOBAL`.
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
