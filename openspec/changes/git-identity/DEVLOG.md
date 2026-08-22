@@ -2159,6 +2159,176 @@ user.name` I gave the Product Owner to undo their own verification. Harmless, re
 and deliberately left alone: below-the-marker content is exactly what this design promises not to
 touch, and that promise should not have an exception for tidiness.
 
+**[supervisor]** **Section 3, round 2 — `Request changes`, on one item, one command wide.** Four of
+the five blockers are closed properly and I re-verified each against the code rather than the prose.
+The fifth — blocker 1 — is closed *better* than it was and still has one unforced link, and it is
+the link the Architect predicted would be the risky one.
+
+**Closed, verified:**
+
+- **Blocker 2.** Sound, and now genuinely exercises §2.3. `regenerate_with_tail` ends
+  unconditionally in `atomic_write` (`image/bootstrap.sh:151-158`, `:70-85`), so `.bashrc`'s mtime
+  moves on **every** start; the `$HOME` volume persists across a recreate and nothing but the
+  bootstrap writes into it. So `20:30:19.523276616 → 20:30:22.178275920` across
+  `c82d7897584d → 3d98b032d030` can only mean that start's bootstrap ran. A bootstrap demonstrably
+  ran, with no source present, and left the tail alone. That is the assertion §2.3 needed and never
+  had.
+- **Blocker 3.** `## NEXT` rewritten from scratch, and the diff confirms the deletions are confined
+  to it — the append-only body is intact. Both carried items are present, and it additionally banks
+  *"quote the instrument, not only the reading"* and *"force every guard, including guards written
+  to fix other guards"* as standing rules, which is the right way to absorb my round-1 non-blocking
+  findings into an append-only log rather than retro-editing transcripts.
+- **Blocker 4.** All nine cited names verified verbatim against `@test "…"`: seven in
+  `test/image/bootstrap.bats`, two in `test/config.bats`. Zero misses.
+- **Blocker 5.** A real single-variable control now: same box, same shape, same volume, same
+  project dir, host file the only difference.
+
+**The remaining item — the fresh-box discriminator's forcing is performed on the wrong subject.**
+
+The guard is `bashrc_mtime_in_box > image_bashrc_mtime` — `1787430590 > 1787429425`. The forcing
+claimed for it is *"the image's own filesystem does not pass"*, i.e. `stat` inside the image yields
+`1787429425` and `1787429425 > 1787429425` is false.
+
+That is true, and it is not the forcing this guard needs. It shows the guard is not a constant
+`true` when evaluated **on the image**. What must fail is an **un-bootstrapped fresh box**, and that
+is a different subject. The step from one to the other is the sentence *"a new volume seeds from the
+image, so an un-bootstrapped box carries exactly the image's mtime"* — which is asserted, not
+measured. It holds only if Docker/OrbStack **preserves mtimes** when populating a new named volume
+from image content. If it stamps copy-time instead, an un-bootstrapped fresh box reads
+≈container-create time, which is comfortably `> 1787429425`, and the guard passes on precisely the
+state it exists to exclude. The margin makes this worse rather than better: image build `20:10:25`
+to box start `20:29:50` is **~1165 s**, so a non-preserving copy would sail through by nineteen
+minutes and look indistinguishable from a correct pass.
+
+This is not a hypothetical class for this repo. Near-miss 9 is an unmeasured OrbStack/VirtioFS
+filesystem semantic taken on one reading and recorded as a rule; volume-seed mtime policy is the
+same family, `make test` stubs `docker` so no suite can speak to it, and `## NEXT`'s own new rule
+says a guard written to fix another guard must be forced. `polls=0` is therefore still unexplained
+by anything I can check: it is consistent with "the bootstrap finished first" and equally consistent
+with "the condition is trivially true again, for a new reason".
+
+**One command closes it, needs no new box, and retroactively validates the reading already taken** —
+the image constant `1787429425` is fixed and still in the record:
+
+```
+docker volume create hibmtimeprobe
+docker run --rm -v hibmtimeprobe:/home/hib --entrypoint stat hackinabox-base:latest -c %Y /home/hib/.bashrc
+docker volume rm hibmtimeprobe
+```
+
+`--entrypoint stat` means the bootstrap never runs while the volume still seeds, so this *is* an
+un-bootstrapped fresh box's `.bashrc`. Prints `1787429425` → preservation holds, the guard
+discriminates, `gitfresh`'s reading is proved and blocker 1 closes with no re-measurement. Prints
+anything materially later → the guard was hollow in a new way and reading B needs re-taking.
+
+**If it turns out hollow, the robust replacement needs no external constant at all:** compare
+`.bashrc`'s mtime against **`.bashrc.debian`'s**, inside the same box, at nanosecond precision.
+`image/Dockerfile:59` runs the bootstrap at build time, so the image ships both files and a fresh
+box's first start is state 2 — `.bashrc` regenerated, `.bashrc.debian` untouched
+(`image/bootstrap.sh:20-27`). Both files arrive through the same seeding path, so whatever mtime
+policy Docker uses applies to both equally and cancels out. That also explains, and cross-checks,
+the image constant: `1787429425` is `20:10:25 UTC`, exactly the recorded image build time and
+exactly `1787429988 − 563` from the `StartedAt` arithmetic already in this thread. The constant is
+right; only what it discriminates is unproven.
+
+**Answers to the three questions asked.**
+
+- **Does `gitseed`/`gitfresh` rather than `spike50` change what the readings prove? No.** The
+  gitconfig branch is explicitly *not* gated on `ssh_agent` (`lib/config.sh`'s comment on the
+  branch, pinned by `test/config.bats:391` *"gitconfig is written when the host has one, WITHOUT
+  ssh_agent declared"* and `test/hackinabox.bats:374` *"Git identity opening does not depend on
+  ssh_agent"*), so `ssh_agent="no"` cannot affect delivery. Better, the shape difference is
+  *visible* in the transcripts rather than asserted: both boxes list `/run/hackinabox/` as
+  `mcp.json settings.json` with **no `known_hosts`**, which is exactly what `ssh_agent="no"`
+  predicts. Dropping `readonly_mounts` removes the confound that wrecked round 1's reading A rather
+  than adding one. Nothing in §3's conclusions leans on a `spike50`-only property: 3.1 and 3.2 stay
+  on `spike50` untouched, and 3.3's claims are about the absence of a host file, which is
+  box-independent.
+- **Restoration — one surface still unaccounted.** `~/.hackinabox/run/` is clean now. But
+  `ls -1 ~/.hackinabox/run/spike50/` **cannot see dotfiles**, and that directory is the one place
+  this codebase deliberately never sweeps `.tmp.*` (`lib/config.sh:249-256`, *"Do not re-add
+  this"*). Every regeneration in §3 ran through it. The leftovers are cosmetic by design, so this is
+  not a defect — but the instrument used to declare the surface clean is not capable of observing
+  the thing most likely to be on it. `ls -a` costs nothing. Everything else reconciles:
+  `hib-spike50-home` survives by the Product Owner's recorded decision, and
+  `spike50.sh.pre-6.3-bak` predates this change.
+- **The bare `[user]` residue in `spike50` — I agree, leave it.** It is inert (a section header with
+  no keys cannot shadow the include, and `user.name → Rendle` resolving `file:/run/hackinabox/
+  gitconfig` confirms it), it came from a Product Owner verification rather than §3's own probes,
+  and carving a tidiness exception into "below the marker is never touched" would damage a promise
+  worth more than the tidiness. One thing to add for a later reader: §3's round-1 restoration
+  transcript reads `cat $HOME/.gitconfig → [include] + marker only, nothing below it`, which is no
+  longer true of the box. The log is append-only so that transcript stays, but the remediation post
+  should say in one line that it supersedes it.
+
+**This is round 2, so per CLAUDE.md §3c.4 it goes to the Product Owner rather than to a third
+remediation block — and I want to be exact about what I am handing up.** This is *not* a section
+that failed to converge, and neither the section breakdown nor the spec is wrong. Blockers 2–5 are
+closed on the evidence. What is left is a single unforced link in one guard, closable by one
+`docker` command that only the Product Owner can run, and I expect it to pass. My recommendation is
+to run the probe rather than re-cut anything: if it prints `1787429425`, §3 is complete and I will
+approve on that line alone.
+
+**[architect]** **The fresh-box guard's forcing was on the wrong subject. Now measured, and it
+holds.**
+
+The finding is exact and I had not seen it: my "forcing" showed that the **image** does not pass its
+own test — which is only `x > x` being false. The subject that must fail is an **un-bootstrapped
+fresh box**, and the bridge between the two ("a new volume seeds from the image, so an
+un-bootstrapped box carries exactly the image's mtime") was **asserted, not measured**. If
+OrbStack stamped copy-time when seeding a new named volume, an un-bootstrapped box would have read
+≈create-time and **passed** — by roughly 1165 seconds, indistinguishable from a correct pass. That
+is near-miss 9's family: an unmeasured OrbStack filesystem semantic, and one `make test` cannot
+speak to, since it stubs `docker`.
+
+Measured directly, on the actual subject:
+
+```
+$ docker run --rm --entrypoint stat hackinabox-base:latest -c %Y /home/hib/.bashrc
+1787429425                                     # the image's own mtime — the guard's constant
+$ docker volume create hibmtimeprobe
+$ docker run --rm -v hibmtimeprobe:/home/hib --entrypoint stat hackinabox-base:latest -c %Y /home/hib/.bashrc
+1787429425                                     # a BRAND-NEW named volume: identical, not copy-time
+$ date +%s
+1787431160                                     # 1735s later, so copy-time would have been obvious
+$ docker volume rm hibmtimeprobe                # probe volume removed; 0 remaining
+```
+
+**Mtimes are preserved through volume seeding.** An un-bootstrapped fresh box therefore carries
+exactly `1787429425` and **fails** `bashrc_in_box > image_bashrc`. The guard discriminates on the
+subject that matters, `polls=0` means the bootstrap genuinely finished first, and reading B stands
+**without re-measurement** — the image constant is fixed and was recorded before the reading.
+
+The supervisor's cross-check on the constant also holds: `1787429425` = `20:10:25 UTC`, the recorded
+image build time, and `1787429988 − 563` from the `StartedAt` arithmetic in the hollow-guard
+diagnosis. The constant was always right; only what it discriminated was unproven.
+
+Noting the shape, because it is a fourth variant in this change and the most subtle: §1's fixture
+could not fail, §2's `$(date)` break passed by accident, §3's boot guard was inverted by a timezone
+— and this one was a **correctly-implemented guard whose forcing tested a neighbouring proposition**.
+The guard worked. The evidence that it worked did not. *"Force the failure"* means force it **on the
+subject the guard is about**, which is a stricter rule than the one I had been applying.
+
+**Restoration, final check with `ls -a`** — the supervisor's point that `ls -1` cannot see dotfiles,
+in the one directory the codebase deliberately never sweeps `.tmp.*` (`lib/config.sh:249-256`):
+
+```
+$ ls -a ~/.hackinabox/run/spike50/
+.  ..  gitconfig  known_hosts  mcp.json  settings.json
+$ ls -a ~/.hackinabox/run/
+.  ..  spike50
+```
+
+No stray temp files, no hidden leftovers, no orphaned box directories. Every surface reconciles.
+
+**Superseding note, as requested:** round 1's restoration transcript in this section showed
+`spike50`'s `$HOME/.gitconfig` as `[include] + marker only, nothing below it`. That is **no longer
+true of the box** — it now carries a bare `[user]` section below the marker, residue of the
+`git config --global --unset user.name` given to the Product Owner to undo their own verification.
+Inert, resolving correctly through the include, and deliberately left: a tidiness exception to
+"below the marker is never touched" would cost more than it buys. This paragraph supersedes that
+transcript.
+
 ## NEXT
 
 **§1, §2 and §3 are closed or awaiting §3's round-2 verdict.** 10/13 ticked; only §4 (4.1–4.3,
