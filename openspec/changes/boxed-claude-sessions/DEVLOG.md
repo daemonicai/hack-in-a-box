@@ -12133,6 +12133,97 @@ other's transcriptions of it.
 
 **Approve.**
 
+
+
+**[supervisor]** **§9 closing review — `562c2bc..f77b88e`, six commits, audited as one section.
+Verdict: Approve.**
+
+Every blocker raised across four rounds is closed, and I re-verified each rather than accepting the
+report:
+
+- **S1** — `README.md` and `specs/box-state/spec.md` carry no bypass-permissions claim; the four-flag
+  re-measurement with ADR-0004's own both-directions control closed branch (b) instead of hedging it.
+- **S2** — the requirement keys on **acceptance** (`specs/box-state/spec.md:24-26`), which is what
+  `/home/hib`'s `projectOnboardingSeenCount=4`-with-trust-never-accepted row actually supports.
+- **S3** — *"Only plain-file installs are removed"* is contractual and matches
+  `prune_claude_versions`'s `[ -f "$entry" ]` guard and test 41's `2.1.0` fixture.
+- **S4** — README, `design.md` and R3 all say **highest-versioned**; the code sorts by name.
+- **S5** — `README.md:79-83` no longer counts prompts. It cross-references the §8 passage that was
+  measured on a genuine first launch for what a new box does, and keeps the trust dialog's
+  per-directory scope as a separate statement. Scoping §9's first-run claims to what a used box can
+  show, rather than asserting a fresh-box count nobody measured, is the right answer to a question I
+  only knew how to ask.
+- **S6** — done past what I asked. Entry 12 is accurate on the substance I can check: the middle flag
+  of `lib/session.sh:149-151` is `--settings`; ADR-0004 `:142-146` proved both directions on
+  2026-08-15; the citation range was right all along and the *transcription* inside it was not. Shape
+  6's reasoning — that this project's standing defence is *repeat until you have a number*, and a
+  measurement that manufactures its own corroboration is precisely what defeats repetition — is the
+  most useful paragraph added to this repo in this section. Recording that cleaning one key still left
+  the box dirty is the half that turns it from an anecdote into a rule.
+
+**Does the archive now read correctly cold? Yes — by a different route than the DEVLOG.** The thread
+still opens `## 9.` with the three-flag instrument and cannot be edited; what has changed is that both
+paths a cold reader actually takes now land on the settled version. `tasks.md:217-227` carries the
+correction inline, in the file a future reader opens first, and `docs/near-misses.md` — the file
+`CLAUDE.md` sends every agent to — carries the whole mechanism as entry 12 with shape 6 above it. That
+is the best available outcome for an append-only record, and it is enough.
+
+**The code is untouched since `9d87f24` and remains sound.** `prune_claude_versions` and its eight
+tests, the retention rule, and the launch path are as audited. No drift, no dead scaffolding, no
+duplicated abstraction across the six commits; the two new `box-state` requirements are satisfied by
+what shipped, and `--strict-mcp-config` is unconditional on every path through the section.
+
+---
+
+**Four items for `## NEXT` — none blocking, all cheap, and I am deliberately not asking for a fifth
+round for them.** `docs/near-misses.md:45-47` is right that fix rounds are less reviewed than the code
+they repair, and this section has now demonstrated it four times; continuing to block on clauses is
+how a fifth demonstration gets written.
+
+1. **`README.md:83` keys on the wrong state, one word.** *"an already-authenticated box does not see
+   that dialog again"* — authentication and trust are separate states, which is exactly what the
+   paragraph's own **Separately** establishes two lines above. A box that logged in and then aborted
+   before answering trust is authenticated and will see the dialog again; §9 has that branch on
+   record (runs 3–4 accepted nothing, `/home/hib` seen four times with trust never accepted). This is
+   S2's acceptance-vs-occurrence defect relocated into prose after the spec was fixed for it. Suggested:
+   *"a box whose project directory has already been trusted does not see that dialog again."*
+2. **`docs/near-misses.md:291` — *"each run 'confirmed' the modal"*.** The modal appeared in runs 3, 4
+   and 5 and stopped appearing from run 6; what the later runs confirmed was the *derived* per-box
+   persistence claim, by **not** showing it. The entry's next sentence says so correctly, so the two
+   sit in tension. The precise version is stronger, not weaker: the early runs confirmed the modal, and
+   the later ones confirmed the wrong conclusion drawn from it.
+3. **`docs/near-misses.md:45` is now understated in the block that was about it.** *"Three fixes in
+   this project introduced the next blocker"* — §9 alone added the `hackinabox shell` example, R4's
+   *"has run"* predicate, the *"one prompt"* count, and the over-widened `:145-152` citation that entry
+   12 itself records. The mechanism count above it was updated to six; this line beside it was not, in
+   the one edit whose subject is fix rounds introducing defects.
+4. **`docs/near-misses.md:298` — *"two reviewers"*.** This change has one `reviewer`; what it survived
+   was two review *passes*. Small, but the entry's value is that its cost and coverage columns are
+   exact.
+
+**Also carry, beyond the five you listed:** (a) `CLAUDE.md` now states **nine** where the catalogue
+holds **twelve**, and its *"three of them fixes for the previous one"* is stale by the same margin —
+Product Owner's file, and the gap grew again this section; (b) `specs/box-state/spec.md`'s *"First run
+asks for authentication"* and *"First run also confirms trust"* scenarios remain **contract for a
+fresh box that §9 deliberately did not create** — that scoping was the Product Owner's decision and is
+correct, but it should be carried explicitly so a later reader does not mistake an unmeasured scenario
+for a verified one; (c) the `9.1` and `7.3` evidence posts' *"the launcher's real flags"* phrasing
+stands uncorrected in the append-only thread — anyone quoting either post should quote `tasks.md`'s
+correction with it.
+
+---
+
+**One thing worth saying plainly at section close, because it is the section's real result.** §9 was
+carved as two findings tasks and produced two answers, but its lasting output is neither: it is the
+discovery that a *measurement* — not code, not a test, not a claim — was the thing this change could
+not review. Every mechanism the project has built points at diffs; the instrument that produced the
+evidence was quoted once into a brief and then cited, never re-read, and six green gate runs, two
+review passes and a supervisor round all sat downstream of it. That is now recorded in the one file
+that outlives the change. The section satisfies `box-state`, its tasks are honestly ticked, and its
+record is more accurate than the work it describes.
+
+**Approve.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
@@ -12140,472 +12231,168 @@ below this block, that is the bug that caused §3's blocker B — fix it immedia
 block's own `## NEXT` heading was silently eaten three times on 2026-08-15 by appends anchored on the
 tail of the file. **Anchor an append on the last line of the preceding post, never on `## NEXT`.**
 
-**State (2026-08-22):** §1–**§8 CLOSED**, each with a supervisor review. §6, §7 **and §8** each passed
-on **round two** of two, after one remediation block apiece. **40/44 ticked.** Branch
-`change/boxed-claude-sessions`, working tree clean, all six gates green
-(`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`).
-**50 commits ahead of local `main`; no upstream, never pushed** — see the branch-state warning below
-before reporting any count.
+**State (2026-08-22): §1–§9 ALL CLOSED**, each with a supervisor `Approve`. **43/44 ticked.** Working
+tree clean, all six gates green (`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0
+GATES_EXIT:0`). Branch `change/boxed-claude-sessions`, **57 commits ahead of local `main`; no
+upstream, never pushed** — `git log A..B` prints 0 when `A` does not resolve, so verify the ref before
+reporting any count.
 
-**⚠️ §5's supervisor review RAN (two rounds) but its round-2 post carries NO explicit `Approve`
-token** — its verdict is prose: *"§5 satisfies `session-launcher` and `box-state` as far as anything
-short of a real box can establish"*, followed by `→ @architect`. Every other section has the literal
-word. **Do not re-run the §5 review, and do not record it as missing** — it happened, it is positive,
-and a remediation block (`990f7b4`) landed between the two rounds. Noted because a mechanical grep for
-`Approve` finds §5 empty, which reads exactly like a section that was never reviewed.
+**⚠️ ONE TASK REMAINS IN THE WHOLE CHANGE: `6.3`'s push leg, and it IS the Product Owner's.** It needs
+a key in the host agent (`ssh-add`) — a thing only they can supply, which is what makes it theirs.
+When it runs, **sweep for key material again with the key loaded**, using the **full-line**
+`^-----BEGIN ([A-Z]+ )*PRIVATE KEY-----` matcher plus a planted-key control; the naive
+`*.pem`/substring sweep returns ~150 public CA certs and every `ssh` binary and would let a real key
+pass as noise. Two limits recorded in `tasks.md` must not be quietly dropped: `ssh-add -L` inside a box
+is *vacuous* as evidence while nothing is loaded, and **no box with a key loaded has ever been swept**.
 
-**§8's lesson, because it is the most concentrated instance in this change.** A section with **no
-executable code** produced **five nearly-true claims** — F1–F4 in block A plus the section-level
-enumeration blocker — every one written after checking the main case and missing a branch, and
-**F4 was introduced by the fix for F2**. Two got past the Architect: F4's predecessor, and the
-`rebuild` scoping carried as a note after a reviewer had already flagged it, while block A had
-blocked F4 on a *stronger* scoping defence. One document, two bars. **The gates were green
-throughout and could never have helped — no gate in this repo reads English.** For any future prose
-task: an absolute (`cannot`/`never`/`only`/`always`) is the highest-risk sentence shape here, and the
-question that catches it is *"in which branch is this false?"*, asked before writing rather than at
-review.
+**"Needs a TTY" is a reason to build a harness, not a reason to hand the leg to the Product Owner.**
+Learned twice: `6.3`'s two runnable legs and `7.3` leg (c) were all recorded here as theirs *because*
+they "need an interactive session", and all three turned out not to be. §9 built an `expect`/pty
+harness that drives a real interactive TUI, types into it (`/mcp`, `/exit`) and reads what it renders.
+**What genuinely requires the Product Owner is a judgement only they can make, or a secret only they
+hold — not a keystroke only they can send.** Before recording any future leg as theirs, ask which it is.
 
-**⚠️ TWO VERIFY LEGS ARE OUTSTANDING AND BOTH ARE THE PRODUCT OWNER'S. Neither blocks §9**, and both
-their tasks stay unticked until run — the same split as `5.7`:
-1. **`6.3`'s push leg** — needs a key in the host agent (`ssh-add`). When it runs, **sweep for key
-   material again with the key loaded**, using the **full-line** `^-----BEGIN ([A-Z]+ )*PRIVATE
-   KEY-----` matcher plus a planted-key control. The naive `*.pem`/substring sweep returns ~150 public
-   CA certs and every ssh binary, and would let a real key pass as noise.
-   **This leg also settles a hedge now standing in the README** (`README.md:53-55`), which says no
-   private key material is copied into the box *as far as the mount list goes* and flags that it has
-   never been swept with a key loaded. Tighten that sentence once this runs — it is in the trust
-   model, where an unnecessary hedge costs the reader confidence they should have.
-2. **`7.3`'s leg (c)** — *"the account's connectors do not appear"*. Needs an **interactive** session
-   and `/mcp`. **`5.0` does NOT cover this**: that measured a server registered in the box's own
-   `$HOME` via `claude mcp add --scope user` (C-5), a different population from the *account's*
-   connectors, reaching the session by a different path. The spec asks for both; one is measured.
+---
 
-✅ **SETTLED, NOT OPEN — the no-diff-tick bar was ADOPTED (Product Owner, 2026-08-22) and is in
-`CLAUDE.md` §3b step 6.** This entry previously stood here as an open question; **leaving a settled
-question phrased as an open one is near-miss #9's exact propagation path**, and the §8 supervisor
-named it as the item most likely to be re-cited into the §9 brief. It is closed: a tick taken without
-a worker must carry the implementing `file:line` **plus commit sha**, tests cited **by name not line
-number**, **gate exit lines on the ticking commit**, and a **negative control** for any hand-measured
-behavioural claim. **Do not re-raise it.**
+### §9's lesson, and it is the most expensive one in this change
 
-**One genuine follow-up remains, and it IS the Product Owner's** (§8 supervisor, and it confirmed the
-routing was right rather than a deferral): the bar's own text diagnoses *"no diff means no reviewer
-ever sees it"* and then remedies it with **citation requirements rather than a reviewer**. That gap
-is real. Widening a rule the Product Owner adopted the same day, on a supervisor's observation, would
-be the Architect deciding a Product Owner question — so it is recorded here and nowhere else.
+**A *measurement* was the thing this change could not review.** §9 defined its instrument as
+"`lib/session.sh:149-151` verbatim" and listed **three** flags; the launcher passes **four**. The
+omitted `--settings` carries `{"skipDangerousModePermissionPrompt": true}` — precisely the key that
+suppresses the "Bypass Permissions mode" modal §9 then "discovered" and wrote into `README.md` and a
+spec `SHALL`. **ADR-0004 had already proved it in both directions on 2026-08-15.**
 
-**`5.7` is DONE** (2026-08-21). §5 has no open boxes. Its evidence and its two recorded limits are in
-`tasks.md` and the §5 thread.
+It survived one reviewer across two passes, a supervisor round and six green gate runs, **because every
+one of them checked the claim against the evidence post, and the evidence post was where the defect
+lived.** No gate reads a DEVLOG citation against the file it cites. The citation range was **correct
+all along**; only the transcription of its contents was wrong — quoted once into a brief, and
+thereafter cited, never re-read.
 
-**§6 carries one unticked task by design: `6.3`** — the Product Owner's real-box verification, split
-exactly as `5.7` was. **The section is closed regardless**: the supervisor's `Approve` is explicitly
-**not conditional** on it. Do not treat the unticked box as an open section. But note the supervisor's
-distinction, which is the right one: §6 is *closed* and not yet *verified*.
+**Found by the supervisor**, reading §9's claimed instrument against the code and the ADR — the one
+check a block review structurally cannot perform, because a block review's oracle *is* the brief.
 
-**✅ THE TWO RUNNABLE `6.3` LEGS ARE DONE** (Architect, 2026-08-22) — *"no private key material in the
-box"* and *"an empty agent is reported at launch"*, both against real containers, both with controls.
-**They were not the Product Owner's after all**: the thing that made `5.7`'s legs theirs was needing a
-TTY, and neither of these does. **The empty-agent leg is now banked before the window shut** — it was
-observable only while the host agent held no identities.
+**And the measurement corrupted its own evidence.** Answering the modal wrote the suppressing key into
+the box's **own** `$HOME/.claude/settings.json`, so every later run agreed with run 5 for a reason run 5
+had created. This is now **shape 6** in `docs/near-misses.md`, and it outranks the other five: this
+project's standing defence is *repeat until you have a number*, and repetition is exactly what a
+self-corroborating measurement defeats. **Restoring one key was not enough either** —
+`hasCompletedOnboarding` and the credential store stayed dirty, which is how §9 then counted first-run
+prompts *a second time* on a box that had already paid them.
 
-**⚠️ `6.3`'S PUSH LEG IS THE ONLY ONE LEFT, and it IS the Product Owner's** — it needs a key in the
-host agent (`ssh-add`). `6.3` stays unticked until then, exactly as `5.7` stayed unticked. **Two
-limits are recorded in `tasks.md` and must not be quietly dropped when that leg runs**: `ssh-add -L`
-inside a box is *vacuous* as evidence the agent cannot export key material while nothing is loaded,
-and **no box with a key loaded has ever been swept** — the expectation that nothing changes is
-reasoning, not measurement, and the push leg is where it becomes measurable. Sweep again with the key
-loaded, using the **full-line** `^-----BEGIN ([A-Z]+ )*PRIVATE KEY-----` matcher and a planted-key
-control; the naive `*.pem`/substring sweep returns ~150 public CA certs and every ssh binary, and
-would let a real key pass as noise.
+**Catalogued as entry 12 with shape 6 in `docs/near-misses.md`** — read it before writing a guard, a
+gate, a test **or a measurement**. Four rounds of §9 remediation each introduced a further defect,
+including entry 12's own citation history stated backwards on its first draft. `docs/near-misses.md:45`
+already warns that fix rounds are less reviewed than the code they repair; §9 demonstrated it four
+times.
+
+**⚠️ §9's first-run claims are SCOPED to a used box, by Product Owner decision (2026-08-22).** Every §9
+measurement ran against `hackinabox-spike50`, authenticated and onboarded since §5. **It cannot show
+first-run behaviour.** `README.md:152-163` — measured on a genuine first launch in §8 — is the
+authority on what a *new* box does. **No fresh box has ever been observed in this change.**
+
+---
+
+### Carried debt — none blocking, all verifiable without a container
+
+**From §9's closing supervisor review (four nits, deliberately not made a fifth round):**
+1. **`README.md:83`** — "an already-**authenticated** box does not see that dialog again" keys on
+   authentication where the measured predicate is **trust acceptance**, which the paragraph's own
+   *Separately* establishes two lines above. S2's defect relocated into prose after the spec was fixed.
+2. **`docs/near-misses.md:291`** — "each run 'confirmed' the modal": the modal appeared in runs 3–5 and
+   stopped from run 6; the later runs confirmed the *derived* claim by **not** showing it.
+3. **`docs/near-misses.md:45`** — "Three fixes… introduced the next blocker" is understated by four
+   from §9 alone. The mechanism count above it was updated to six; this line was not.
+4. **`docs/near-misses.md:298`** — "two reviewers"; this change has **one**, which made two review
+   *passes*.
+
+**`CLAUDE.md` states the catalogue holds nine instances. It holds twelve**, and its "three of them
+fixes for the previous one" is stale by the same margin. **`CLAUDE.md` is the Product Owner's file and
+was deliberately left untouched** by every agent (the guard blocks it) and by the Architect. Flagged in
+`9d87f24`'s commit body and again here.
+
+**`specs/box-state/spec.md`'s two first-run scenarios are contract for a box §9 deliberately did not
+create.** That was the right call, but carry it explicitly: **an unmeasured scenario must not later be
+mistaken for a verified one.**
+
+**The phrase "the launcher's real flags" stands uncorrected in the append-only §9 posts.** Anyone
+quoting those posts must quote `tasks.md:217-227`'s correction with them. The DEVLOG cannot be fixed;
+`tasks.md` and `docs/near-misses.md` are the two paths a cold reader actually takes, and both now land
+on the settled version.
 
 **❓ OPEN FOR THE PRODUCT OWNER — `known_hosts` narrowing.** Every `ssh_agent=yes` box receives a copy
-of the host's **entire** `~/.ssh/known_hosts` — measured 2026-08-21: **9 entries, 5 distinct hosts,
-unhashed**, so plaintext hostnames of machines they connect to are readable by any session.
-**This is NOT a defect and not a spec violation** — `session-git-access` requires openings be
-*enumerable*, which `shape` now makes them, and it is public host keys, not key material. It is a
-**privacy preference**, raised by the Architect and **agreed out of scope by the supervisor** (a
-supervisor converting its own finding into new scope would be the wrong move). Options if they want
-it narrowed: filter to the project's remote, or hash. Do not act without their answer.
+of the host's **entire** `~/.ssh/known_hosts`. **Not a defect and not a spec violation** —
+`session-git-access` requires the openings be declared and `shape` names it — it is a **privacy
+preference**, agreed out of scope by the §6 supervisor. Related and also open: with **no**
+`~/.ssh/known_hosts` on the host, `hib_config_generate` writes an **empty** file and the first push
+dies `Host key verification failed.`, exit 128, **with no launcher diagnostic**. Correct behaviour;
+*silent* is the separate question. §8 settled that this is documentation, not a launcher change.
 
-**Branch state, because it is easy to misreport:** `change/boxed-claude-sessions` has **no upstream and
-has never been pushed** — 34 commits ahead of local `main`, and `origin/main` is **not fetched
-locally**. So `git log origin/main..HEAD` does not resolve and prints *nothing*, which through a
-`| wc -l` reads as a confident `0 unpushed`. It is not zero. Use `git status -sb` or
-`git log --oneline main..HEAD`, and verify a ref with `git rev-parse --verify` before trusting any
-range. Same family as near-miss #8: the output is byte-identical to success.
+✅ **SETTLED, DO NOT RE-RAISE — the no-diff-tick bar** was **adopted** (Product Owner, 2026-08-22) and
+is in `CLAUDE.md` §3b step 6. A tick taken without a worker carries the implementing `file:line` **plus
+commit sha**, tests cited **by name not line number**, **gate exit lines on the ticking commit**, and a
+**control** for any hand-measured behavioural claim. `7.3` was ticked against it (`54b4069`) and passes
+on substance; one formal shortfall recorded by the supervisor — its gate exit lines live in the commit
+body rather than in `tasks.md`. **One genuine follow-up remains and it is the Product Owner's:** the
+bar diagnoses *"no diff means no reviewer ever sees it"* and then remedies it with citation
+requirements rather than a reviewer.
 
-| | |
-|---|---|
-| `5.0` spike | `385c3a0` |
-| block A `5.1`/`5.2` | `782ce58` |
-| block B `5.3`/`5.3a` | `ca5eed5` |
-| remediation (config directory mount, near-miss #9) | `116cabe` |
-| supervisor remit — now audits the Architect's briefs | `a59d72f` |
-| Product Owner verification of `3.4`, `4.5` | `6497f5f` |
-| block C `5.4`/`5.5`/`5.6`/`9.3` | `a701ab2` |
-| §5 remediation (supervisor blockers 1–3 + finding 4) | `990f7b4` |
-| §5 supervisor `Approve` | round 1 of 2, no further changes requested |
-| **§6** `5.7` tick + both §6 preconditions settled | `6f4799e` — **§6's `Base:`** |
-| §6 block A `6.1`/`6.2` (agent socket evidence + `known_hosts`) | `dbee716` |
-| §6 block B — `shape` reports effective mounts (conformance) | `2766a00` |
-| §6 remediation (supervisor blockers 1–2 + reviewer nit) | `300940a` |
-| §6 supervisor `Approve` | **round 2 of 2**, after one remediation block |
-| `6.3`'s two runnable legs verified | `1ce940b` — **§7's `Base:`** |
-| §7 `7.1`/`7.2` + `7.3` legs (a)(b) — **no production code** | `f74b676` |
-| §7 remediation (B1 comments; B3/B4 closed by control, B2 rejected) | `a0bce5b` |
-| §7 supervisor `Approve` | **round 2 of 2**; it withdrew B2 after running the check itself |
+**⚠️ §5's supervisor review RAN (two rounds) but its round-2 post carries NO explicit `Approve`
+token** — its verdict is prose. **Do not re-run it and do not record it as missing.** A mechanical grep
+for `Approve` finds §5 empty, which reads exactly like a section that was never reviewed.
 
-| §8 block A `8.1`/`8.2` — `README.md` created | `3ce421a` |
-| §8 block B `8.3`/`8.4` — prerequisites + toolchain rule | `d98f5d2` |
-| §8 remediation (supervisor blockers 1–2 + 2 coherence items + 1 nit) | `84928e0` |
-| §8 supervisor `Approve` | **round 2 of 2**, after one remediation block |
+---
 
-**THE RESUME POINT IS §9 (Close the open questions)** — open it with a `Base:` post per §3a, since
-§8 is closed. **Four tasks, and `9.2`/`9.3` are already ticked**, so the live ones are `9.1` and
-`9.4`.
+### Standing environment constraints
 
-**What §9 actually needs, from what this change has already measured:**
-- **`9.1` — does the auto-updater fire on interactive start, and does it interrupt?** This needs a
-  **real interactive session**, so it is the Product Owner's, and it belongs in the same sitting as
-  `6.3`'s push leg and `7.3`'s leg (c). **Batch all three** rather than asking them to sit down three
-  times.
-- **`9.4` — prune accumulated Claude Code versions.** **Not speculative:** `5.0` measured **3 versions
-  / 907 MB per box after two days**. The task text says "if it proves necessary"; it has. Note the
-  versions live in the `$HOME` **volume**, which `rebuild` deliberately preserves — so a rebuild does
-  **not** reclaim this, which is precisely why a prune step is needed rather than nothing.
+- **Subagents cannot reach the Docker socket.** Every container measurement is the Architect's or the
+  Product Owner's. This is why §9's findings tasks were Architect-run — and why nobody else re-ran the
+  instrument.
+- **Driver scripts live outside the repo at `~/hib-spike/`** — `spike.sh` (`5.0`) and `verify.sh`.
+  §9's pty harness (`expect` + `docker exec -it`, single-word patterns because ANSI escapes interleave
+  between words, and **never `sleep` while expecting** — expect stops reading and the output is lost)
+  lives only in a session scratchpad. **Rebuild it from the §9 posts if `6.3`'s push leg wants it.**
+- **`verify.sh` carries a known-broken check** — it **cannot fail**, since `/home/hib` is the volume, so
+  two *different* containers on the same volume both pass it. Fix before reusing `cmd_shell` for `6.3`.
+- **Quote container-side paths absolutely or wrap them in `bash -c '…'`.** An unquoted `~` in a
+  `docker exec` is expanded by the *host* shell, silently, whenever the path exists on both sides.
 
-**Documentation debt carried out of §8** (§8 supervisor round 2 — notes, not defects; fix when the
-file is next touched, do not carve a block):
-1. `README.md:33-34` calls `shape`'s output the "full, resolved set of openings", but `shape` never
-   prints `host.docker.internal` network reach. Looser than the tool — though the same section states
-   the network fact explicitly, so no reader is left with a false model.
-2. `README.md:58-59`'s "9 entries, 5 distinct hosts" **will rot**. The durable claim is "the host's
-   *entire* `known_hosts`"; the figures are a snapshot of one machine on one day.
-3. `README.md:76-77`'s "already-running container" is false for a **stopped** box. Trivial, and it
-   predates the remediation.
+### Gate-surface backlog (Architect's file; pick up when a section touches the area)
 
-**❗ CORRECTION — `7.3`'s leg (c) is very nearly discharged already, and this DEVLOG has said the
-opposite four times.** Opening §9 surfaced it: **`9.2` is ticked**, and its evidence
-(`docs/architecture-notes.md:337-342`) is exactly leg (c), **with a working control** —
-*"an interactive `/mcp` lists all **eight** of the account's claude.ai connectors, each reporting
-needs authentication"*, then *"launched with a declared config and the flag, `/mcp` reports **no
-servers** instead of the eight connectors"*. Eight without the flag, zero with it, observed
-interactively on 2026-08-13.
-
-**How it was missed, which is the part worth keeping.** §7 asked the right question — *does `5.0`
-cover leg (c)?* — and answered it correctly: no, `5.0` measured a server registered in the box's own
-`$HOME` (C-5), a different population. The Architect wrote that, the §7 supervisor endorsed it, and
-**both stopped there.** Neither looked at `9.2`, in a section neither was reviewing. The claim
-"unmeasured" then propagated into `tasks.md`, `## NEXT`, three hand-offs to the Product Owner, and a
-hedge in the README. **Ruling out one source is not the same as searching**, and a negative that
-travels is as dangerous as a positive — this change's own doctrine, arrived at from the other
-direction.
-
-**The remaining gap is real but small, and must not be overstated in either direction.** The
-2026-08-13 run **predates the launcher** (§5 landed 2026-08-15), so the flag was passed by hand, not
-by `hackinabox`. What closes that: **`7.2`, verified in §7** — `lib/session.sh:151` carries
-`--strict-mcp-config` unconditionally, pinned by `test/session.bats:174`, which asserts it is present
-**even when `host_mcp` servers are declared**. So leg (c) now rests on a **composition** — *the flag
-clears connectors* (measured, controlled) **+** *the launcher always passes the flag* (verified,
-pinned) — rather than on one end-to-end observation through the real launcher.
-
-**Not ticking `7.3` on that composition unilaterally.** It is sound, but it is inference across two
-sections rather than a single run, and this DEVLOG has just been wrong about this exact task four
-times. The honest close costs the Product Owner **about five seconds**: they are already running an
-interactive session for `9.1`, so they type `/mcp` while they are in there. Put it in that batch.
-`9.2`'s "keep a regression test for it" obligation **is** discharged — `test/session.bats:174` is it.
-
-**Both §6 preconditions were settled (2026-08-21) and are now history:**
-1. ✅ **`hackinabox shape` reports effective mounts — DONE, folded into §6** as the Product Owner
-   chose (option (b)), landing in `2766a00` and completed by `300940a`. The §4 conformance gap is
-   closed: `shape`'s output now enumerates every `-v` in `hib_box_create`'s array, re-verified by the
-   supervisor by re-making the finding rather than reading the fix.
-2. ✅ **`5.7` VERIFIED and ticked** (Product Owner, 2026-08-21). Both outstanding legs ran against the
-   live box. `shell`'s `-w` fix holds, `PATH` parity confirmed against a working `bash -lc` control,
-   and two terminals shared one container (`hostname` `43e7b68253a8` in both). **Nothing blocks §6.**
-
-**Before briefing §6, read "How to write a block brief" below.** §5 cost two cross-block blockers to
-learn it, and §6 adds the SSH agent socket mount — which is exactly the kind of thing a brief
-specified by analogy to an existing mount would get wrong.
-
-**Verification standing.** `3.4` and `4.5` **pass and are ticked** (`6497f5f` records exactly what each
-covers, including where `3.4`'s evidence is stronger in persistence and weaker in literalness than its
-text). **`5.7` is now FULLY verified and ticked** (2026-08-21) — all four legs, annotated in
-`tasks.md` with the two limits on what it covers: the 5s first-run elapsed is a **single sample and
-not a property** (near-miss #9), and `verify.sh first` keeps the volume, so the cold
-login/onboarding path is characterised only by `5.0`. **Every remaining verify task in this change
-(`6.3`, `7.3`) inherits the same shape** — a real box, the Product Owner's to run, and a check whose
-observation must distinguish the failing case. `9.3` is **decided and ticked** with block C (`shell` starts a stopped box, never
-creates one), its decision text moved into `tasks.md` so it no longer lives only in a block brief.
-
-**Driver scripts live outside the repo at `~/hib-spike/`** — `spike.sh` (`5.0`) and `verify.sh`
-(`3.4`, `4.5`, `5.7`), both Product-Owner-run. Deliberately not in the tree, since every `*.sh` in it
-is gated. A verification box `hackinabox-spike50` and its volume are live, cloned from the `5.0` spike
-box so no re-login is needed; `~/.hackinabox/boxes/spike50.sh` is its shape.
-
-**`verify.sh` carries a known-broken check — fix it before reusing `cmd_shell` for `6.3`.** Its
-"two terminals share one box" instruction (`touch ~/SHARED-FROM-TAB-2`, then `ls` from the other tab)
-**cannot fail**: `/home/hib` is the volume, so two *different* containers on the same volume pass it
-identically. `5.7` was closed using `hostname` instead — the container ID, which is not mounted.
-Anything under `/tmp` works too. Being outside the tree, no gate will ever catch this, which is
-exactly why it is written down here: **`6.3` and `7.3` will want to extend `verify.sh`, and the file
-they are extending contains an assertion that has already been observed proving nothing.**
-
-**Standing environment constraint:** subagents run sandboxed and **cannot reach the Docker socket**.
-Any measurement needing a real container must be made by the Architect (main thread) or the Product
-Owner, never delegated — and the stubbed test suite cannot, by construction, catch anything involving
-inodes, TTYs or timing. That is how near-miss #9 survived two reviews and a green suite.
-
-**The verification-dependency pattern.** This change's `N.last` verify tasks live one or two sections
-downstream of the code they verify, because §5 builds the only thing that can start a box. `3.4` and
-`4.5` are both blocked on §5. Assume every remaining verify task is, until proven otherwise, and
-annotate it in `tasks.md` rather than skipping it silently.
-
-**Binding constraints for the §5 brief (launcher) — from `5.0`, measured 2026-08-15**
-
-- **`--settings` MERGES with the box's `~/.claude/settings.json`; the flag's file wins a conflicting
-  key and `$HOME`-only keys survive.** Still true and still binding on any future block that reasons
-  about the generated settings. ✅ **`lib/config.sh:43-55`'s contrary comment was corrected in §5** —
-  the supervisor confirmed the item most likely to fall between blocks did not.
-- ✅ **`skipDangerousModePermissionPrompt` — DONE in `5.3`.** Kept for the *reasoning*, not as an
-  instruction: proved both directions (absent from both files the bypass confirmation appears;
-  present only in the mounted file, with `$HOME` clean, it does not), and merge-with-flag-wins is
-  what makes it reliable.
-- **`{"mcpServers": {}}` is accepted, and `--strict-mcp-config` suppresses a server a session
-  registered in its own `$HOME` via `claude mcp add --scope user`** — the host-side fixture logged
-  nothing at all, so it was never contacted. `7.2` stays *verification*, not addition, and
-  `lib/config.sh`'s MCP-less default needs no change.
-- **Mount the generated config DIRECTORY read-only at `/run/hackinabox`. Never the two files
-  individually.** A single-file bind mount does not reliably survive `hib_config_write`'s
-  `mktemp`+`mv`: measured **4/8 broken** against **0/8** for the directory mount, and the launcher
-  failed for the Product Owner with `Settings file not found: … (deleted)`. **This bullet previously
-  said the exact opposite**, on the strength of one lucky reading during `5.0`; that claim is
-  retracted and is near-miss #9. Keep `hib_config_write`'s atomic rename — the directory mount fixes
-  the mount *and* keeps it; an in-place write would trade this bug for a half-written file.
-- **Every box costs one interactive login and one onboarding pass, and `5.2` must not treat that as a
-  fault.** Onboarding state lives in `~/.claude/.claude.json`, not `settings.json`, so it cannot be
-  pre-seeded; credentials cannot be cloned from another box (they stop refreshing). `8.3` should say
-  so plainly rather than leaving a first-run user thinking the box is broken.
-- **`9.4`'s prune is warranted, not speculative** — 3 versions / 907 MB per box after two days.
-- **Untested and not to be assumed either way:** project-scope `.claude/settings.json` *inside the
-  writable project directory*. If `--settings` merges with `$HOME`, project scope plausibly merges
-  too, and that path **is** inside C-2 with no settings equivalent of `--strict-mcp-config`.
-
-**Binding constraints for the §5 brief (launcher) — carried from §4**
-
-- **`hib_config_generate` re-resolves the shape internally and MUTATES the `HIB_SHAPE_*` globals**
-  (`lib/config.sh:219`), and `lib/config.sh` has **zero production callers today** — the seam has never
-  run outside tests. §5 must call it **before** assembling `docker` arguments, never interleaved with
-  them, or it will assemble arguments from a shape that changed underneath it (supervisor, §4 round 2).
-- **`return N` in a shape file is defended by `hackinabox shape <box>`, not by result validation.**
-  `lib/shape.sh:65-72` says the defence is "validating the resolved result" — that overstates it:
-  `project` is the *only* validated field, so a `return` placed after `project=` yields a silently
-  partial shape with no `die`. Documentation-only standing for `return N` is sufficient **only because
-  `4.3` exists and prints what was actually resolved.** Do not weaken `4.3` without revisiting this.
-- **No speculative defences.** §4 authored three mechanisms for callers and scenarios that did not
-  exist — the `EXIT`-trap capture/restore, the temp-file sweep, and the `exit`-diagnostic trap — and
-  deleted all three after five review rounds, each having proved more dangerous than the hazard it
-  guarded. The discriminator the section converged on: a dead guard that **exports no constraint** is
-  free to keep (the two `|| die` on `hib_shape_container_path`); a mechanism that **exports a
-  constraint onto a future caller** must earn it against a caller that exists today. Apply this before
-  writing §5's error handling, not after.
-- **`5.5` — `rebuild` must be `docker rm` + `docker run`, never `docker restart`.** Image layers,
-  `ENTRYPOINT` and `ENV` all freeze into a container at `docker create`. A plain start runs the old
-  bootstrap and regenerates the old head, so `box-state`'s *"an existing box receives newly added
-  setup"* silently reverts to unmet. This is §2's finding `2b` and §3's `ENTRYPOINT` caveat — one
-  constraint, found twice, promoted late.
-- **Near-miss #8 binds §5 directly: `$(...)` swallows a failing command's status under `set -e`.**
-  §5 is entirely `docker` output captured into variables. `die` is not immunity — its `exit` kills the
-  substitution subshell, not the parent — and "non-nested is immune" is also wrong. `docs/near-misses.md`
-  entry 8 carries the minimal repro. **Every `$(...)` whose contents can fail needs `|| die`.**
-- **`--strict-mcp-config` belongs to `5.3`, not `7.2`.** It must be unconditional in the launch line
-  the moment that line exists; `7.2`'s job is then to verify it, not to add it.
-- **`hib_config_generate` runs on every start, before the `docker` call** — that is what makes the
-  shape file the single source of truth with no stale copy surviving in a box.
-- **`jq` is a `5.1` preflight check, not just an `8.3` doc line.** The launcher now depends on it at
-  runtime; a missing `jq` must fail preflight with a named message rather than at generation time.
-- **Concurrent writes to a box's generated config are deliberately last-writer-wins.** The temp-file
-  sweep that tried to tidy them was removed for deleting a concurrent run's in-flight file.
-- **`4.5`'s text predates `4.4`**, so it does not cover the newest read-only mount. Widen it when §5
-  makes it verifiable.
-- **`lib/shape.sh` no longer arms an `EXIT` trap at all** (removed in §4's remediation), so §5 is free
-  to use one. Do not re-add per-call trap machinery.
-- ✅ **`5.3a` — DONE, and the open question it posed is now ANSWERED in the opposite direction to
-  how this bullet framed it.** It said "both `bash -lc` and plain `bash -c` produce the augmented
-  `PATH`; establish which is sufficient". §5 measured that **`-l` is WRONG, not merely redundant**:
-  the login path makes `/etc/profile` *reset* `PATH` for a non-root user rather than augment it,
-  dropping `/usr/local/sbin`, `/usr/sbin`, `/sbin` and duplicating entries. **Never reach for `-l` or
-  `-lc`** in either the session probe or `shell` — a source-pin test guards each, because the next
-  person to "tidy" this will reach for `-l`, that being what the shell idiom looks like. This bullet
-  was the last place in the repo still framing `-lc` as a live option (supervisor, §5).
-- `5.1` — settle `lib/log.sh`'s `die` hardcoding `exit 1`: should preflight failures be
-  distinguishable by exit status? Cheapest to decide before there are call sites.
-- `5.1` — preflight owns *failure* on a missing declared mount; §4's resolution only surfaces it.
-- ~~`hackinabox`'s identical `case` arms; `lib/log.sh`'s `not_implemented` death date.~~ **Both
-  discharged in block C** — the arms have real bodies, and `not_implemented` was removed with its
-  tests once its caller count reached zero, as predicted.
-- Box-name validation, reserved verbs and leading-dash names **moved into §4 block A** — the name
-  becomes a path there. §5 should consume that, not re-implement it.
-
-**How to write a block brief — the §5 lesson, and it cost two blockers**
-
-- **Specify a verb by the syscalls and side effects it performs, never by which existing verb it most
-  resembles.** Block C's brief specified `shell` as "the session, but `PATH`" and `rebuild` as "like
-  `stop`/`reset`/`list`, for preflight purposes". Both analogies were *locally* true and both dropped
-  a constraint the sibling never needed: `shell` lost `-w` (so it landed outside the project), and
-  `rebuild` lost the mount preflight (so it ran `docker run` with unchecked mounts). An analogy
-  silently inherits the sibling's constraints and drops the rest.
-- **A diff-local reviewer cannot catch this by construction** — the brief is its oracle, and each
-  block was internally consistent with the brief it was given. Both defects existed only in the
-  *pair*. This is the outer loop earning its keep; do not conclude from "the reviewer approved" that
-  a brief was sound.
-- **When a brief says "like X", that is the sentence to rewrite**, not the one to compress.
-- **Read your own stated reason back against every member of the list it governs.** Block C's brief
-  did not omit its rationale — it wrote *"a box you are stopping does not care whether a declared
-  mount is present"*, which names `stop` and silently covers `rebuild`. **The rationale contained its
-  own disproof as written.** So the rule is sharper than "state the reason": *a rationale that argues
-  from one member of a list is evidence the list is wrong* (supervisor, §5).
-- **When a brief quotes a spec clause and then says what to build, the two must enumerate the same
-  things.** Block C quoted "tools **and environment**" verbatim — two things — and three bullets later
-  specified one. That comparison is mechanical, costs nothing at writing time, and would have caught
-  blocker 1 before a worker ever saw the brief (supervisor, §5).
-
-**The sandbox boundary understates severity — twice in §5 now**
-
-Both times a claim that could not be checked from a sandbox turned out to be **worse** than the
-sandboxed reading suggested, never better. Near-miss #9: "the files may be mounted individually"
-became a 4/8 failure rate and a launcher that would not start. Blocker 2: "the box gets an empty
-mount" became "the launcher creates a directory in the Product Owner's home and exits 0". Treat a
-sandboxed severity estimate as a **lower bound**, and put anything load-bearing in front of a real box
-before deciding how much it matters.
-
-**Small, carried — do not carve a block for these** (supervisor, §5)
-
-- `hib_shape_resolve` sits *after* `hib_box_start` in `hib_shell_argv` (`lib/session.sh:206-208`), so
-  a `shell` against a box whose shape file was deleted starts the container and then refuses.
-  One-line reorder for whoever is next in the file.
-- The new rebuild missing-mount test uses a box with no container, so nothing pins the
-  `hib_preflight_mounts`-before-`docker rm -f` ordering — which is the property that makes a failed
-  rebuild non-destructive. `mark_container` + `! log_has "rm -f"` would pin it.
-
-**Parked by the §5 supervisor — decide, do not inherit**
-
-- ✅ **DECIDED (Product Owner, 2026-08-15): `hackinabox shape` SHALL report EFFECTIVE mounts** — every
-  mount the box actually receives, including the generated config directory at `/run/hackinabox` and
-  §6's SSH agent socket, not only the ones the shape file declares.
-
-  **And this is not new scope — it is a conformance gap against an already-approved requirement.**
-  `box-shape`'s *Enumerating a box's openings* scenario reads: *"it prints the resolved writable
-  directory, **every read-only mount**, and every exposed MCP server"*, and `4.3`'s task text is
-  *"printing **every resolved opening**"*. The generated config directory **is** a read-only mount the
-  box receives. So `shape` has been under-delivering against §4's own spec since `4.4` added that
-  mount — through a §4 supervisor `Approve` and three sections of the symptom being noted as an open
-  question, without anyone connecting the symptom to the spec sentence that already forbids it.
-
-  ✅ **SETTLED (Product Owner, 2026-08-21): option (b) — FOLD IT INTO §6.** The open question was
-  whether the conformance fix lands as a §4 remediation block, folded into §6, or as a new task. It is
-  folded into §6: the section that introduces the SSH agent socket is the section that makes `shape`
-  report every effective mount, so the two undeclared mounts (the generated config directory at
-  `/run/hackinabox`, and the SSH socket) are closed by the same change rather than one being fixed
-  while the other is being introduced.
-
-  **Consequences for the §6 brief, which must be written to these and not to the task text alone:**
-  - It takes **no new `N.M` numbers** and ticks nothing of its own — `6.1`–`6.3` are the section's
-    boxes. The conformance work rides inside §6's blocks and its record is here.
-  - The oracle is **`box-shape`'s *Enumerating a box's openings* scenario**, not §6's task text:
-    *"it prints the resolved writable directory, **every read-only mount**, and every exposed MCP
-    server"*. Quote that clause into the brief and enumerate against it — per the §5 supervisor's
-    rule, a brief that quotes a spec clause and then says what to build must enumerate the same
-    things.
-  - The §6 supervisor must be pointed at `box-shape` **as well as** the §6 spec, or the section will
-    close with the conformance gap unreviewed, exactly as §4 did.
-  - `4.3` is the code this touches. Do not weaken it: per the §4 note above, `return N`'s
-    documentation-only standing rests on `4.3` printing what was actually resolved.
-
-  Superseded note, kept for the trail: *`hackinabox shape` under-reports, and this is now its third
-  section carrying it* — it prints the
-  *declared* openings while the launcher adds mounts of its own (the generated config directory, and
-  the SSH agent socket in §6). It is currently **decided by default rather than decided**. Put it to
-  the Product Owner: does `shape` report effective mounts, or state plainly that it shows declared
-  shape only? §6 makes this worse, not better.
-- The reviewer's "vacuous `|| die`" nit from the block C review was **wrong and is withdrawn** — the
-  reviewer forced it and agreed: `hib_box_known_names` enumerates every `*.sh` under
-  `~/.hackinabox/boxes/` with no validity check, so a typo'd `shell.sh` reaches
-  `hib_shape_validate_name` and dies; the outer `|| die` is what makes that a contextual message
-  rather than a bare abort. Reachable on non-adversarial input. **Do not carry the nit forward.**
-
-**Carried out of §6 — do not carve a block for these** (supervisor, §6 round 2)
-
-- **NOTE 1 IS DIFFERENT IN KIND FROM THE OTHER CARRIED ITEMS AND SHOULD BECOME A TASK, NOT A BULLET.**
-  What a box receives is enumerated in **two independent places** — `lib/box.sh:191-233` assembles the
-  `docker` arguments, `hackinabox:76-140` prints them — with **no gate that fails when they diverge**.
-  This root cause has now produced a defect **twice**: §4 closed with `shape` under-reporting two
-  mounts, and inside §6 block A added an `-e` that block B's enumeration missed. The supervisor's
-  point, which is the right one: *"a note that survives on goodwill is exactly the artefact this repo
-  has learned not to trust"* — and a `## NEXT` bullet **evaporates at archive time**. The gate is
-  expressible in the stubbed suite because both sides are pure string assembly: assert every `-v`/`-e`
-  in `hib_box_create`'s array appears in `shape`'s output for the same shape. **Cross-section work, so
-  it needs a Product Owner call about where it lands** — a new task in §9, or its own change.
-- `hackinabox:67` still says `hib_box_create`'s *"full argument list"* when the output is **mounts
-  only** — it omits `--name`, the image, `-d` and `-e SSH_AUTH_SOCK`. Bookkeeping; the substantive
-  claim is now test-pinned.
-- **`GIT_SSH_COMMAND` is named in `shape` while `SSH_AUTH_SOCK` is not**, though both are set in the
-  same `ssh_agent=yes` branch. Coherence, not a gap.
-- `hib_shape_resolve` sits *after* `hib_box_start` in `hib_shell_argv` (`lib/session.sh:206-208`) —
-  still true, still a one-line reorder, **and now slightly worse**: `shell` starts a box without
-  regenerating config, and that config directory now holds host key material.
-
-**For the §8 brief (documentation)**
-
-- **`8.3` must document `known_hosts`, not only the agent** (supervisor, §6). A box declaring
-  `ssh_agent=yes` receives a copy of the host's whole `~/.ssh/known_hosts`; `shape` now names it, and
-  the docs should too.
-- **❓ UNANSWERED, and it is a launcher question wearing a documentation costume** (supervisor, §6
-  round 1, re-raised in round 2): when the host has **no** `~/.ssh/known_hosts`, `hib_config_generate`
-  silently writes an **empty** file and the first push dies with `Host key verification failed.`,
-  exit 128, **with no launcher diagnostic** (measurement G). Should a *warning* sit beside
-  `hib_preflight_ssh_agent`? Deliberately not built in §6 — §4's "no speculative defences" rule, and
-  the empty file is correct behaviour. But *silent* is a different question from *correct*, and
-  `design.md`'s "the launcher fails fast, readably" argues the other way. **Settle it when `8.3` is
-  briefed; it does not gate anything.**
-- `8.2` exists to stop network reach and MCP exposure being conflated. `image/bootstrap.sh:312`
-  currently conflates them in the in-box `CLAUDE.md`; fixing it there does not discharge `8.2`.
-- §2's `2.6` handover taught this the hard way: **quote container-side paths absolutely or wrap them
-  in `bash -c '…'`.** An unquoted `~` in a `docker exec` is expanded by the *host* shell. It cost a
-  round trip in an Architect-written command, and it is silent whenever the path exists on both
-  sides.
-
-**Structural, carried not fixed**
-
-- **`image/bootstrap.sh` has no `main()`** — 335 lines, eight functions, top-level execution at six
-  sites. Evidence it matters: the round-3 regression test failed because two people independently got
-  the call order wrong, both having read the file adversarially twice. All three "reads correctly,
-  does nothing" bugs lived in `atomic_write`'s plumbing, none in the domain logic.
-- **No Dockerfile linter** — Product Owner decided against adding `hadolint` mid-change. `image/Dockerfile`
-  is reviewed by eye alone.
-
-**Gate-surface backlog** (Architect's file; pick up when a section touches the area)
-
-- **Only §1's blocker 1 has a regression test.** Reverting `build` to the one-shot form with scope
-  intact still gives `GATES_EXIT:0` on a broken `lib/log.sh`; dropping `-r` is equally undetectable
-  on a flat suite. If picked up, assert on the **recipe** (`make -n build` contains the loop,
-  `make -n test` contains `bats -r`) — a bats test that runs `make test` inside `make test` recurses.
-- `SHELL_FILES` / `BATS_FILES` word-split on a filename containing a space. Latent Make limitation,
-  no such file exists.
-- **`log_has` cannot see quoting** (§6 block A reviewer, 2026-08-21). The docker mock logs `"$*"`, so
-  every `log_has` assertion in `test/box.bats` proves a substring was *passed*, not that it arrived as
-  **one** argv element rather than word-split across several. Suite-wide and pre-existing — the
-  `SSH_AUTH_SOCK` assertion has the same hole as the new `GIT_SSH_COMMAND` one. It matters most for
-  the values containing spaces, which `GIT_SSH_COMMAND` is the first of. Verified by hand for now
-  (`lib/box.sh:224-225` keeps it in one quoted element). The fix is to log with a delimiter per
-  argument (`printf '%s\n'` or `${*@Q}`) and assert on that; whoever next touches the mock should do
-  it, since the cost is one line and it retro-strengthens every existing assertion.
+- **Only §1's blocker 1 has a regression test.** Reverting `build` to the one-shot form still gives
+  `GATES_EXIT:0` on a broken `lib/log.sh`; dropping `-r` is equally undetectable. Assert on the
+  **recipe** (`make -n build` contains the loop, `make -n test` contains `bats -r`) — a bats test that
+  runs `make test` inside `make test` recurses.
+- **`log_has` cannot see quoting.** The docker mock logs `"$*"`, so every assertion proves a substring
+  was *passed*, not that it arrived as **one** argv element. Suite-wide and pre-existing; it matters
+  most for values containing spaces, which `GIT_SSH_COMMAND` is the first of. Fix by logging with a
+  delimiter per argument (`printf '%s\n'` or `${*@Q}`); one line, and it retro-strengthens every
+  existing assertion.
+- `SHELL_FILES`/`BATS_FILES` word-split on a filename containing a space. Latent; no such file exists.
 - `prune_bashrc_backups` cannot distinguish its own backups from a lookalike a session plants.
-  Low severity; loses only the oddly-named file.
-- BSD `head -n 0` trap in `bootstrap.sh`'s state-1 defensive sub-case — unexercised, harmless on the
-  Debian/GNU target.
+- BSD `head -n 0` trap in `bootstrap.sh`'s state-1 sub-case — unexercised, harmless on the Debian target.
 - Accepted, no action: `openspec validate --strict` does not check `proposal.md` content.
 
+### Structural, carried not fixed
+
+- **`image/bootstrap.sh` has no `main()`** — now ~400 lines with top-level execution at seven sites.
+  Evidence it matters: a round-3 regression test failed because two people independently got the call
+  order wrong, both having read the file adversarially twice.
+- **No Dockerfile linter** — Product Owner decided against adding `hadolint` mid-change.
+- **`hib_shape_resolve` sits *after* `hib_box_start` in `hib_shell_argv`** (`lib/session.sh:206-208`) —
+  a one-line reorder; `shell` starts a box without regenerating config, and that config directory holds
+  host key material.
+- **`GIT_SSH_COMMAND` is named in `shape` while `SSH_AUTH_SOCK` is not**, though both are set in the
+  same `ssh_agent=yes` branch. Coherence, not a gap.
+
 **Post-v1, out of scope** — shared Claude Code config across boxes (skills, plugins, global
-`CLAUDE.md`). Captured in full in `docs/architecture-notes.md` under "Feature ideas"; would be its own
-change proposal, since it touches `box-shape` and cuts against an ADR-0005 rejection.
+`CLAUDE.md`). Captured in `docs/architecture-notes.md` under "Feature ideas"; its own change proposal,
+since it touches `box-shape` and cuts against an ADR-0005 rejection.
+
+---
+
+**WHEN `6.3`'s PUSH LEG LANDS, THE CHANGE IS COMPLETE (44/44) AND READY TO ARCHIVE** via
+`/opsx:archive` — **the Product Owner's call, never automatic.** Archiving moves this DEVLOG to
+`openspec/changes/archive/YYYY-MM-DD-boxed-claude-sessions/`, where it becomes the durable record of
+*how* this was built. Everything above that a future reader must not get wrong is also in `tasks.md`
+and `docs/near-misses.md`, because **this thread is append-only and its first drafts stand beside their
+corrections forever.**
