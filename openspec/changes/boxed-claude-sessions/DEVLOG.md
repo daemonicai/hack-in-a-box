@@ -10123,6 +10123,37 @@ file is next touched, do not carve a block):
 3. `README.md:76-77`'s "already-running container" is false for a **stopped** box. Trivial, and it
    predates the remediation.
 
+**❗ CORRECTION — `7.3`'s leg (c) is very nearly discharged already, and this DEVLOG has said the
+opposite four times.** Opening §9 surfaced it: **`9.2` is ticked**, and its evidence
+(`docs/architecture-notes.md:337-342`) is exactly leg (c), **with a working control** —
+*"an interactive `/mcp` lists all **eight** of the account's claude.ai connectors, each reporting
+needs authentication"*, then *"launched with a declared config and the flag, `/mcp` reports **no
+servers** instead of the eight connectors"*. Eight without the flag, zero with it, observed
+interactively on 2026-08-13.
+
+**How it was missed, which is the part worth keeping.** §7 asked the right question — *does `5.0`
+cover leg (c)?* — and answered it correctly: no, `5.0` measured a server registered in the box's own
+`$HOME` (C-5), a different population. The Architect wrote that, the §7 supervisor endorsed it, and
+**both stopped there.** Neither looked at `9.2`, in a section neither was reviewing. The claim
+"unmeasured" then propagated into `tasks.md`, `## NEXT`, three hand-offs to the Product Owner, and a
+hedge in the README. **Ruling out one source is not the same as searching**, and a negative that
+travels is as dangerous as a positive — this change's own doctrine, arrived at from the other
+direction.
+
+**The remaining gap is real but small, and must not be overstated in either direction.** The
+2026-08-13 run **predates the launcher** (§5 landed 2026-08-15), so the flag was passed by hand, not
+by `hackinabox`. What closes that: **`7.2`, verified in §7** — `lib/session.sh:151` carries
+`--strict-mcp-config` unconditionally, pinned by `test/session.bats:174`, which asserts it is present
+**even when `host_mcp` servers are declared**. So leg (c) now rests on a **composition** — *the flag
+clears connectors* (measured, controlled) **+** *the launcher always passes the flag* (verified,
+pinned) — rather than on one end-to-end observation through the real launcher.
+
+**Not ticking `7.3` on that composition unilaterally.** It is sound, but it is inference across two
+sections rather than a single run, and this DEVLOG has just been wrong about this exact task four
+times. The honest close costs the Product Owner **about five seconds**: they are already running an
+interactive session for `9.1`, so they type `/mcp` while they are in there. Put it in that batch.
+`9.2`'s "keep a regression test for it" obligation **is** discharged — `test/session.bats:174` is it.
+
 **Both §6 preconditions were settled (2026-08-21) and are now history:**
 1. ✅ **`hackinabox shape` reports effective mounts — DONE, folded into §6** as the Product Owner
    chose (option (b)), landing in `2766a00` and completed by `300940a`. The §4 conformance gap is
