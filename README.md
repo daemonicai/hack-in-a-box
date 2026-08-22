@@ -76,9 +76,11 @@ reasoning, and `docs/adrs/` for the decisions this project treats as binding.
 A box is a long-lived container tied to one project. First use creates it; every later use attaches
 to the already-running container in seconds.
 
-**First run in a box** stops at one prompt: a workspace-trust dialog, answered once **per directory**.
-Because the launcher always opens a session in the box's project directory, in practice a box asks
-once, on its first session, and not again.
+**A newly created box** always interrupts its first launch for an interactive login and the onboarding
+prompts — see "Budget for a first-run login and onboarding pass" below for what that involves and why
+it can't be pre-seeded. **Separately**, first use of any box — new or already authenticated — answers
+a workspace-trust dialog, once **per directory**. Because the launcher always opens a session in the
+box's project directory, an already-authenticated box does not see that dialog again.
 
 ```
 hackinabox <box> [claude-args...]   start (or attach to) the box and launch Claude Code in it

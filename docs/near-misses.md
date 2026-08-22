@@ -15,7 +15,7 @@ archived change — which is where nobody looks.
 
 ## The shapes that recur
 
-Five distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
+Six distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
 
 1. **Scoped to nothing.** The check runs, passes, and covers almost none of the material — because
    its scope was derived from what existed when it was written. Instances 1, 7.
@@ -24,9 +24,23 @@ Five distinct mechanisms so far. Recognising the shape is faster than rediscover
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
    10, 11.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
-   never uses. Instance 7.
+   never uses. Instance 7, 12.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
    around it, and the caller proceeds as if it succeeded. Instance 8.
+6. **The measurement changed the state it was measuring.** Answering the prompt wrote the key that
+   suppresses it into the box's own `$HOME`, so every later run agreed with the run that answered it
+   for a reason that run had created. Instance 12.
+
+**Shape 6 outranks the rest.** This project's standing defence against a lucky single reading (entry
+9) is *repeat until you have a number* — and shape 6 is exactly what defeats that defence. Runs 6
+onward agreed with run 5, and their agreement was manufactured by run 5, not independent of it:
+repeating the measurement did not surface the defect, because the state the later runs read had
+already been overwritten by run 5. Recognising this shape means asking not just "did I
+repeat it" but "did the act of measuring change what the next measurement would see" — and, where a
+box can accumulate suppressive state, restoring it before re-measuring is not enough on its own:
+instance 12's box was restored by cleaning `skipDangerousModePermissionPrompt` from its `$HOME` and
+that alone still left it dirty — `hasCompletedOnboarding` and the credential store were untouched, so
+login and onboarding stayed invisible to the instrument a second time.
 
 Three fixes in this project introduced the next blocker: instances 4 and 6, plus a temp-file sweep
 added to tidy a cosmetic leftover that could delete a concurrent run's in-flight file. **Fix rounds are
@@ -257,6 +271,54 @@ confirmed — by forcing, not by reading — to redden this specific test and no
 forced-failure check on the adjacent symlink-retention guard. **The lesson: forcing one guard to fail
 is evidence about that guard, not about the guard next to it — forcing the failure is per-assertion,
 not per-block.**
+
+---
+
+### 12. Section 9's evidence post defined the instrument as three flags, not four
+
+**Section 9, S1.** A §9 evidence post described the launch instrument as `lib/session.sh:149-151`
+"verbatim" and listed three flags — `--dangerously-skip-permissions`, `--mcp-config`,
+`--strict-mcp-config` — omitting the middle one, `--settings "$settings_container"`. That is precisely
+the flag that suppresses the bypass-permissions modal the finding then "discovered": the generated
+settings file carries `{"skipDangerousModePermissionPrompt": true}`, so a session launched without
+`--settings` behaves like a box launched by hand and the modal appears. **ADR-0004 (binding) had
+already proved this in both directions on 2026-08-15** — with the key present only in the mounted
+file and `$HOME` clean, the modal does not appear; with it absent from both, it does — so the finding
+contradicted a decision the change had already settled, in the direction that decision explicitly
+covers.
+
+**Re-measuring made it worse before it made it better.** The three-flag harness was run several times
+across §9, and each run "confirmed" the modal — because answering it by hand wrote
+`skipDangerousModePermissionPrompt: true` into the box's **own** `$HOME/.claude/settings.json`, the
+exact file ADR-0004's proof depends on staying clean. From the run after that, the modal no longer
+needed to appear at all, three-flag harness or not — the polluted `$HOME` alone would have suppressed
+it. Every later run agreed with the run that answered it, not because the finding was confirmed
+independently, but because that run had manufactured the agreement (near-miss shape 6, below).
+
+It survived **two reviewers, a supervisor round, and six green gate runs**, because every one of them
+checked the claim against the evidence post, and the evidence post was where the defect lived. No
+gate reads a DEVLOG citation against the file it cites; nobody re-counted the flags in
+`lib/session.sh` itself, and nobody re-read ADR-0004 against a finding that contradicted it head-on.
+The nit is sharper than "wrong count": the original citation (`lib/session.sh:149-151`) was
+**correct** — the range was never the mistake — what was wrong was transcribing three of the four
+flags standing inside it. The fix for that mis-transcription then over-widened the range itself, to
+`:145-152`, the whole `docker exec` argv (`exec -it`, `-e PATH`, `-w`, `--` and the closing paren),
+corrupting a citation that had been right all along; it was restored to `:149-151` in the
+remediation.
+
+**Cost:** a false paragraph in `README.md`, a false `SHALL` in `specs/box-state/spec.md`, and three
+remediation rounds.
+**Found by:** the supervisor, in round 2 of the §9 section review, by reading §9's claimed
+instrument against the launcher's actual argv and against ADR-0004 — a check reachable only by
+comparing the finding to code and a binding decision, not to the evidence post that cited both. The
+Architect's own citation of the flag range had been correct throughout; the defect was in thereafter
+re-reading only the evidence post's transcription of it, never the range itself. The Architect then
+confirmed the finding by re-measuring on the complete four-flag argv with ADR-0004's own
+both-directions control.
+**Fix:** the evidence post and derived prose corrected to name all four flags and restored to the
+correct, original citation range (`:149-151`); the polluted `$HOME/.claude/settings.json` key
+removed before re-measuring; `README.md` and the spec's bypass-permissions clauses struck,
+keeping only the workspace-trust half, which the four-flag re-measurement confirms independently.
 
 ---
 

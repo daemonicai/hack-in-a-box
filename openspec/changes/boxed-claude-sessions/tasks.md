@@ -220,7 +220,9 @@
       argv — plus a **negative control** at `latest` that produced no version, no rewritten
       `.last-update-result.json` and no notice. **Correction 2026-08-22 (supervisor, S1):** those two
       runs used a **three**-flag command, omitting `--settings` — the launcher's argv is the four flags
-      at `lib/session.sh:145-152`. The update finding is unaffected (`--settings` carries only
+      at `lib/session.sh:149-151` — the range originally cited here, which was correct; what was wrong
+      was transcribing only three of the four flags standing in it. The update finding is
+      unaffected (`--settings` carries only
       `skipDangerousModePermissionPrompt`, which has no bearing on the updater), but the runs that
       stalled did so at a modal **the omitted flag suppresses**, so they were runs of the wrong
       command, not confounded runs of the right one.

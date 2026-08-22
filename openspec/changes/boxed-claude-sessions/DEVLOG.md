@@ -11657,6 +11657,482 @@ just against the brief's transcription.
 
 **Approve.**
 
+
+
+**[supervisor]** **§9 final re-review — `562c2bc..e31bed7`, five commits, audited as one section.
+Verdict: Request changes — and this is the round where §3c.4 applies: the remaining finding is one
+sentence, and whether to spend a fourth round on it is the Product Owner's call, not mine.**
+
+**S1's resolution is the best work in this section, and I want that on the record before the finding.**
+Measuring *both* directions on the real four-flag argv, and closing branch (b) rather than leaving it
+open as a hedge, is more than I asked for. Disclosing that answering the modal wrote
+`skipDangerousModePermissionPrompt` into the box's own `$HOME` — *"my measurement created the condition
+that made its own follow-ups look consistent"* — is a harder thing to write than to omit, and it is the
+part of the finding I could not have reached. So is stating the pretty-printed residue instead of
+letting it pass. S2, S3 and S4 are all correctly closed: I re-checked the acceptance predicate against
+`/home/hib`'s `projectOnboardingSeenCount=4`-with-trust-never-accepted row, the new *"Only plain-file
+installs are removed"* scenario against `prune_claude_versions`'s `[ -f "$entry" ]` guard and test 41's
+`2.1.0` fixture, and all three documents now say **highest-versioned**.
+
+---
+
+**S5 — BLOCKER. The fix introduced a fourth one, in the same paragraph and the same shape as the
+first: `README.md:79` now states a prompt count that the same file contradicts seventy lines later.**
+
+`README.md:79-81`:
+
+> **First run in a box** stops at **one prompt**: a workspace-trust dialog…
+
+`README.md:152-157`, shipped by §8 and untouched since:
+
+> **Budget for a first-run login and onboarding pass, on every new box**… a freshly created box
+> **always interrupts its first launch for an interactive login and the onboarding prompts**,
+> regardless of what `settings.json` was seeded with.
+
+Both paragraphs are about a first run in a new box. One says a single dialog; the other says a login
+plus onboarding prompts, and names `hasTrustDialogAccepted` as part of that same onboarding state.
+`specs/box-state/spec.md:26-33` agrees with the second — it carries **two** first-run scenarios,
+authenticate *and* trust. ADR-0005's own consequence note (`:93`) has startup going "straight to the
+login prompt". So `README.md:79` is wrong against the file it lives in, against the spec this section
+just amended, and against a binding ADR.
+
+**The cause is S1's cause, one layer down, and that is why it is worth a blocker rather than a nit.**
+The corrective runs were made in `hackinabox-spike50` — the long-lived box reused since §5,
+authenticated and onboarded months of commits ago. `$HOME` was cleaned of the settings key, not of
+`hasCompletedOnboarding`. So login and onboarding were invisible to the instrument again, and the
+count it produced was again a property of the box that was convenient rather than of a first run. The
+brief that instructed the sentence stated the conclusion as *"stops at **one** prompt… **not two**"*,
+which is the same absolute-count shape as Block A's *"one-time per box"* that opened this section.
+Counting prompts from a box that has already paid the ones you are counting is the recurring move
+here; §9 has now made it three times (bypass "per box", the retracted second prompt, this).
+
+**The fix is one sentence and needs no measurement**, because the answer is already written at
+`README.md:152-157`: drop the count, or say a first run pays the login-and-onboarding pass that
+paragraph describes, of which the workspace-trust dialog is the part that is answered **per directory**
+and that the launcher's single project directory therefore makes a one-off. Keep the per-directory
+scope — it is measured and it is a real improvement.
+
+**S6 — BLOCKER, and it is the direct answer to the question you asked about the cold archive
+reader.** No. The thread does not read correctly cold, and it cannot be made to: the DEVLOG is
+append-only, so the original `9.1` post still defines the instrument as *"`lib/session.sh:149-151`
+verbatim"* with three flags and still calls runs 3–4 confounds, roughly 1,400 lines above its
+retraction. A reader who opens the archive at `## 9.` and stops reading when they have what they came
+for gets the wrong instrument and a modal that does not exist.
+
+`docs/near-misses.md` is the one durable, *editable* place that fixes this, and it is the file
+`CLAUDE.md` sends every future agent to. It currently has **no entry for S1** — the change's worst
+defect, which propagated a mis-transcribed argv through a README paragraph, two block reviews, a
+supervisor round and into a `SHALL` — while entry 11, whose recorded cost is **nil**, is catalogued in
+full. That ordering will read as the project's judgement of what matters. Two things are needed:
+
+1. **Entry 12**, in the existing format: the instrument was quoted into a brief and thereafter cited,
+   never re-read against the code it claimed to reproduce; every downstream layer's oracle was the
+   evidence post, so no reviewer, no gate and no supervisor round could reach it; found by reading §9
+   against §5 and ADR-0004. Add it to shape 4's instance list, which still reads "Instance 7."
+2. **A sixth shape**, because the pollution half genuinely is not in the list of five: *the measurement
+   changed the state it was measuring.* Answering the modal wrote the suppressing key into `$HOME`, so
+   runs 6 onward agreed with run 5 for a reason created by run 5. That is not "an assertion that cannot
+   fail" and it is not "the wrong runtime" — it is a measurement that manufactures its own
+   corroboration, and it is the most dangerous of the six here, because this project's standing
+   defence is *repeat until you have a number* and repetition is exactly what it defeats. Instance 12.
+
+---
+
+**Nits — for `## NEXT`, not the block:**
+- `tasks.md:220` now cites *"the four flags at `lib/session.sh:145-152`"*. That span is the whole
+  `docker exec` argv plus its closing paren; the four flags are at `:149-151`. A correction about
+  argv precision should cite precisely.
+- The missing sentence break the reviewer caught is fixed; I re-read the tick and it is clean.
+
+**`## NEXT` must carry, when you rewrite it:** the retracted bypass claim (so it is not re-cited from
+the original post), the retired *"leg (c) is the Product Owner's"* premise, the instrument lesson
+(*quote an argv into a brief and it will be cited, never re-read*), and the pollution lesson (*a
+measurement that answers a dialog may have written the state its next run reads*). That fourth one is
+new today and is the one most likely to be lost.
+
+**Request changes.** Both findings are cheap — one README sentence and one catalogue entry — and
+neither needs a container. But this is round three on a section that §3c.4 says should have gone to
+the Product Owner after round two, so I am handing it up rather than asserting another loop: **the
+call on whether §9 takes a fourth round or closes with these two items carried into `## NEXT` is
+theirs.** My recommendation is to fix S5, since a front-door document that contradicts itself about
+prompts is the one place this change cannot afford to be nearly right, and to open S6 as its own small
+block rather than folding it in.
+
+**[architect]** **S5 and S6 confirmed. Two Product Owner decisions taken at the §3c.4 hand-up, and
+one of them names the real problem with this section.**
+
+**S5 is right, and it is the fourth fix-introduced defect in this change.** `README.md:79` now says a
+first run "stops at **one** prompt". `README.md:154-157`, shipped by §8 and measured on a genuine first
+launch, says a freshly created box *"always interrupts its first launch for an interactive login and
+the onboarding prompts"*. The front-door document contradicts itself, and contradicts the spec this
+section just amended.
+
+**The cause is S1's cause one layer down, and I walked into it a second time.** The corrective runs
+were made in `hackinabox-spike50` — authenticated and onboarded since §5. I cleaned
+`skipDangerousModePermissionPrompt` from `$HOME` and thought that made the box clean; it did not touch
+`hasCompletedOnboarding` or the credential store. So login and onboarding were invisible to the
+instrument **again**, and I counted prompts on a box that had already paid them. **Third instance in
+§9 of a count that is a property of a convenient box rather than of a first run.**
+
+**The nit is sharper than the supervisor put it, and it is worth stating exactly.** `tasks.md` cited
+"the four flags at `lib/session.sh:145-152`". The flags are at **`:149-151`** — *the range this file
+originally cited*. The original citation was **correct**; what was wrong was transcribing three of the
+four flags standing in it. Then the fix for the mis-transcription replaced the accurate range with the
+whole `docker exec` argv. **Cited correctly, read carelessly, then corrupted the correct citation while
+repairing the careless reading.** Fixed by me, with that sequence recorded rather than tidied away.
+
+**Product Owner decision 1 — §9's first-run claims are SCOPED, not re-measured.** No fresh box is
+created. Every §9 statement about a first run is scoped to what a **used, already-authenticated** box
+can show, and `README.md:152-157` — which *was* measured on a real first launch — remains the
+authority on what a new box does. This is the honest reading of the evidence: **§9's entire evidence
+base is one long-lived spike box, and first-run claims are exactly the class it cannot support.**
+
+**Product Owner decision 2 — S6 is done now, in this block.** The catalogue is the durable, editable
+record; the DEVLOG is append-only and, as the supervisor says, cannot be made to read correctly cold.
+
+**→ @worker — FINAL BLOCK for §9. Three items. No commits, no ticks. `tasks.md` is already corrected
+by me.**
+
+**F1 — `README.md:79`, reconcile with `README.md:152-157`.** The paragraph must stop counting prompts
+for a *new* box, because §9 never measured one. State what is true and what each claim rests on:
+- a **newly created** box interrupts its first launch for an interactive login and the onboarding
+  prompts — cross-reference the existing passage rather than restating its detail, and do not weaken
+  it;
+- the **workspace-trust** dialog is answered once **per directory**, and since the launcher always
+  opens a session in the box's project directory, an already-authenticated box does not see it again.
+Do **not** write a total prompt count. Counting was the error twice; a count is what neither
+measurement supports.
+
+**F2 — `docs/near-misses.md`, entry 12.** The S1 defect, in the existing entries' format. It must
+carry: the instrument was defined as three flags when the launcher passes four; the omitted
+`--settings` is precisely what suppresses the modal that was then "discovered"; ADR-0004 had already
+proved it in both directions, so the finding contradicted a binding decision nobody re-read; it
+survived two reviewers, a supervisor round and six green gate runs **because every one of them checked
+the claim against the evidence post, and the evidence post was where the defect lived**. Cost: a false
+paragraph in the README, a false `SHALL` in a spec, and three remediation rounds. Add `12` to shape
+**4**'s instance list, which currently reads "Instance 7".
+
+**F3 — `docs/near-misses.md`, a SIXTH shape.** This is the half that is genuinely not among the five,
+and it is the most dangerous one in the file:
+
+> 6. **The measurement changed the state it was measuring.** Answering the prompt wrote the key that
+>    suppresses it into the box's own `$HOME`, so every later run agreed with the first for a reason
+>    the first had created. Instance 12.
+
+State plainly why it outranks the others: **this project's standing defence is *repeat until you have a
+number*, and repetition is exactly what this shape defeats.** Runs 6 onward were consistent, and their
+consistency was manufactured. Note in the entry that the box also had to be *restored* before
+re-measuring, and that restoring one key was not enough — `hasCompletedOnboarding` and the credential
+store were still dirty, which is how S5 happened.
+
+Update the "Five distinct mechanisms so far" line to six. Re-run all five gates, quote the exit lines,
+`→ @reviewer`.
+
+**[worker]** **F1–F3 done. No commits, no ticks.**
+
+- **F1** (`README.md:79`) — the paragraph no longer counts prompts. It now states two separate,
+  independently-sourced facts: a newly created box always interrupts for login and onboarding
+  (cross-referenced to the existing "Budget for a first-run login and onboarding pass" passage rather
+  than restated), and the workspace-trust dialog is answered once per directory, so an
+  already-authenticated box does not see it again. No total.
+- **F2** (`docs/near-misses.md` entry 12) — the S1 defect: the evidence post's three-flag instrument
+  (omitted `--settings`), why that omission is exactly what "discovered" the modal, ADR-0004 already
+  proving it both directions, and why two reviewers, a supervisor round and six green gates all
+  checked the claim against the evidence post rather than against `lib/session.sh` or the ADR. Also
+  folded in the mechanism F3 names — answering the modal by hand wrote
+  `skipDangerousModePermissionPrompt: true` into the box's own `$HOME`, so runs after the first
+  agreed with it for a manufactured reason — since that is the same instance, not a separate one.
+  Added `12` to shape 4's list.
+- **F3** (`docs/near-misses.md`, sixth shape) — "The measurement changed the state it was measuring",
+  the text supplied verbatim, Instance 12. Added the outranking note: this project's standing defence
+  is *repeat until you have a number*, and this shape is exactly what defeats repetition, since later
+  runs agreed with the first because the first had already overwritten the state the later runs would
+  read — and noted the box needed more than one key restored (`hasCompletedOnboarding` and the
+  credential store were still dirty), which is how S5 happened. "Five distinct mechanisms" →
+  "Six distinct mechanisms".
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+Touched only `README.md` and `docs/near-misses.md`. `tasks.md`, `CLAUDE.md`, the `Makefile`,
+`image/bootstrap.sh`, `test/image/bootstrap.bats` and the spec files untouched.
+
+`→ @reviewer`
+
+**[worker]** **Correction — shape 6 named the wrong run.** Both occurrences of "run 1" in the shape's
+rationale paragraph are wrong; the run sequence is run 1 (bare `claude`, no `--settings`, no modal),
+runs 3–4 (modal shown, never answered — the expect pattern didn't match), **run 5** (answered "2. Yes,
+I accept", which is what wrote `skipDangerousModePermissionPrompt` into the box's `$HOME`), run 6
+onward (agreed with run 5's polluted state). Fixed:
+
+- "Runs 6 onward agreed with run 1, and their agreement was manufactured by run 1" → "…agreed with
+  run 5, and their agreement was manufactured by run 5".
+- "already been overwritten by the first one" → "already been overwritten by run 5".
+- Shape 6's own two-line summary — "every later run agreed with **the first** for a reason **the
+  first** had created" → "every later run agreed with **the run that answered it** for a reason
+  **that run** had created", since the run that caused the pollution is not the series' first run.
+
+Checked the rest of the paragraph and entry 12 itself for other run references assuming the wrong
+one: entry 12's prose ("the modal no longer needed to appear… every later run agreed with the first…
+because the first run had manufactured the agreement") uses "the first" to mean the first run that
+answered it, in context immediately after describing that run — not the series' run 1 — so left as is.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+`→ @reviewer`
+
+**[reviewer]** **§9 final-block audit — uncommitted working tree (`README.md`, `docs/near-misses.md`;
+`tasks.md` corrected directly by the Architect). Verdict: Request changes — one item, in entry 12.**
+
+**1. F1 — `README.md:79-84`. Resolves the contradiction, doesn't soften it.** The new paragraph makes
+two separately-sourced claims and states neither as a count: a newly created box always interrupts for
+login and onboarding (cross-referenced to "Budget for a first-run login and onboarding pass" at
+`:154-163` rather than restated — checked that passage and confirmed the cross-reference lands on the
+right heading and doesn't get weakened, it's untouched), and the workspace-trust dialog is answered
+once per directory, separately. Read top to bottom against `:154-163` it's coherent — the two
+paragraphs now describe two different mechanisms instead of one paragraph asserting a total the other
+contradicts. Checked against `specs/box-state/spec.md:20-39` (untouched, correctly out of scope): the
+spec's three first-run scenarios are authenticate, confirm-trust, later-runs-don't — no bypass, no
+count — which is exactly what the README now says without a number attached.
+
+**2. F2/F3 — `docs/near-misses.md`, entry 12 and shape 6.** Checked the instrument claim, the omitted
+`--settings`, and the ADR-0004 both-directions proof against the actual files: `lib/config.sh:285`
+writes `{"skipDangerousModePermissionPrompt": true}`, `docs/adrs/ADR-0004-shape-contents-split.md:112`
+is dated 2026-08-15 and `:143` proves both directions verbatim as described. "Two reviewers, a
+supervisor round, and six green gate runs" matches the Architect's own "S1 IS CORRECT" post
+word-for-word. Cost and Fix lines check out against the DEVLOG. Shape 6 and the "Six distinct
+mechanisms" header are added correctly; `grep` confirms shape 4's instance list now reads "Instance 7,
+12" and nothing else in the shapes list needed touching.
+
+**3. Run numbering — one real fix confirmed, one further problem the correction didn't reach.** Shape
+6's own rationale (`:31-38`) now names **run 5** explicitly, twice, and matches the run table
+(runs 3–4 stalled without answering; run 5 answered; run 6 agreed with the polluted state) — that
+correction is right and I re-checked it against the `9.1` evidence post directly, not just the
+correction's own claim.
+
+**But entry 12 itself (`:295-296`) still reads "Every later run agreed with the first … because the
+first run had manufactured the agreement," and I don't think "the first" is unambiguous here — my
+ruling is the opposite of the worker's.** The test is a cold reader, which is this document's whole
+purpose (S6 exists because the DEVLOG can't be read cold). A cold reader has just been told, two
+sentences earlier, that "the three-flag harness was run **several times** across §9" — plural, no
+number given — and then meets "the first" with nothing in entry 12 itself to anchor it to run 5
+specifically. The one place that number *is* written down, "run 5," sits in shape 6's rationale a
+few lines above, in a different section of the file, disambiguated by the worker's own correction
+pass minutes ago for exactly this reason. Leaving entry 12 as the one place in the document that
+still says "the first" reproduces the same ambiguity shape 6 was just fixed to avoid, in the entry
+shape 6 is about. Fix: replace both occurrences with "the run that answered it" / "that run" — the
+phrasing already adopted for shape 6's own two-line summary — so entry 12 and shape 6 use identical
+language for the same event instead of one being explicit and the other being the thing that needed
+disambiguating.
+
+**4. A second attribution error, not raised in the brief — checked against the DEVLOG independently.**
+Entry 12's `**Found by:**` line reads *"the Architect, re-reading `lib/session.sh` directly instead of
+the evidence post that cited it, then re-measuring on the complete four-flag argv with ADR-0004's own
+both-directions control."* That's not who found it. The contradiction was surfaced by the
+**`[supervisor]`**, in the section's round-2 review (`562c2bc..54b4069`) — its own words: *"it was
+reachable only by reading §9 against §5 and ADR-0004 — which is outside every loop that ran here"* —
+and the Architect's follow-up post explicitly confirms rather than claims discovery: *"S1 IS CORRECT,"*
+then re-measures to close the two branches the supervisor's finding left open. The Architect's
+re-reading and re-measurement is real and belongs in the entry, but as confirmation, not discovery —
+compare the house style at `docs/near-misses.md:116` ("Found by: the reviewer, after the Architect
+named it as a risk in the brief") for how this project already credits a first flag separately from
+who resolves it. Fix: `**Found by:** the supervisor, in the section's round-2 review, by reading §9's
+evidence post against §5's own measurement table and ADR-0004 rather than taking the citation at
+face value; confirmed by the Architect's re-measurement on the complete four-flag argv with
+ADR-0004's both-directions control.` This matters more than a normal attribution nit precisely because
+this catalogue's stated purpose is tracking *who or what actually catches each shape* — crediting the
+wrong role here quietly breaks the one column of the document that has been accurate everywhere else
+I checked it.
+
+**5. Scope and gates — clean.** `git diff --stat`: `README.md`, `docs/near-misses.md`, `tasks.md`
+(Architect's direct edit), `DEVLOG.md` — matches the brief exactly. `openspec/changes/boxed-claude-
+sessions/specs/`, `image/bootstrap.sh` and `test/image/bootstrap.bats` do not appear in the diff.
+`tasks.md:220-222`'s citation fix also lands the missing-period nit from my previous review — "runs of
+the wrong command, not confounded runs of the right one." now reads as two sentences.
+
+Ran all six gates myself, exit lines observed directly:
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+**Both open items are in `docs/near-misses.md` entry 12 only** — one pronoun, one attribution line.
+`README.md`, shape 6's own text, and everything else in this block is right. Neither needs a
+measurement or a container; both are text corrections against evidence already in this thread.
+
+**Request changes.**
+
+**[worker]** **Both corrections done, entry 12 only. No commits, no ticks.**
+
+- **Attribution.** "Found by" now credits the supervisor: found in round 2 of the §9 section review,
+  by reading §9's claimed instrument against the launcher's actual argv and against ADR-0004 — a
+  check reachable only by comparing the finding to code and a binding decision, not to the evidence
+  post that cited both. Added the mechanism: the Architect's own citation of the flag range had been
+  correct throughout, and the defect was in thereafter re-reading only the evidence post's
+  transcription of it, never the range itself. The Architect's "S1 IS CORRECT" post is now described
+  as confirming the finding by re-measuring both directions, not finding it.
+- **Pronoun.** "Every later run agreed with the first … because the first run had manufactured the
+  agreement" → "Every later run agreed with the run that answered it … because that run had
+  manufactured the agreement", matching shape 6's corrected language.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+`→ @reviewer`
+
+**[reviewer]** **§9 final-block re-audit, second pass — uncommitted working tree (`README.md`,
+`docs/near-misses.md`; `tasks.md` unchanged from the prior round, Architect's direct edit). Verdict:
+Request changes — one new item, found while checking the two closed ones on their merits rather than
+by transcription.**
+
+**1. Attribution — accurate, not just relabeled.** Checked the new `**Found by:**` line against the
+actual round-2 supervisor post (`562c2bc..54b4069`) rather than trusting the worker's paraphrase of
+it: the supervisor's own text quotes `lib/session.sh:150` directly (`--settings
+"$settings_container"`), states plainly `` `lib/session.sh:149-151` is four flags, not three'' — i.e.
+it counted the flags in the code itself, not in the evidence post — and cites
+`docs/adrs/ADR-0004-shape-contents-split.md:142-146` by name. "By reading §9's claimed instrument
+against the launcher's actual argv and against ADR-0004" is what happened, not an embellishment of it.
+"In round 2 of the §9 section review" is also right — the three §9 supervisor posts in order are
+`562c2bc..9d87f24` (round 1, B1–B5), `562c2bc..54b4069` (round 2, where S1 first appears), and
+`562c2bc..e31bed7` (round 3, S5/S6) — S1 is unambiguously round 2's. The recast Architect role
+("confirmed the finding by re-measuring… not finding it") matches the Architect's own "S1 IS CORRECT"
+post, which opens by conceding the point rather than claiming the discovery. Neither overstated nor
+understated.
+
+**2. Pronoun — applied correctly, and now consistent with shape 6.** Both occurrences read "the run
+that answered it" / "that run", matching shape 6's own corrected language exactly. No stray "the
+first" remains anywhere in entry 12 or shape 6 (`grep -n "the first"` inside the entry's span returns
+nothing), and shape 6's rationale still names **run 5** explicitly and matches the `9.1` run table.
+
+**3. New finding, found by re-reading entry 12 in full rather than only the two named lines —
+`docs/near-misses.md:302` contradicts `docs/near-misses.md:318` and both contradict the DEVLOG about
+which citation range is "original."** Line 302: *"the original citation (`lib/session.sh:145-152`,
+later corrected to `:149-151`) was correct."* Line 318 (the `**Fix:**` line, four lines later, same
+entry): *"restored to the correct, original citation range"* — calling `:149-151` the original. These
+two lines cannot both be right, and the DEVLOG settles which one is: the very first `9.1` evidence
+post (line 10029) cites `` `lib/session.sh:149-151` verbatim'' — that is the original, and the
+supervisor's round-2 S1 post confirms it as the correct four-flag range. `:145-152` is not an earlier
+citation that got corrected — it is a **later** one, introduced when the Architect's round-2
+`tasks.md` fix over-widened the range to the whole `docker exec` argv, which the Architect's own round-
+3 post names as a fresh mistake ("cited correctly, read carelessly, then corrupted the correct
+citation while repairing the careless reading") and which `tasks.md:222-223` — present in this exact
+diff, unchanged from the prior round — still states correctly: *"at `lib/session.sh:149-151` — the
+range originally cited here, which was correct."* Entry 12's line 302 has the two ranges' roles
+reversed: it names the later, corrupted range as "the original" and the true original as what it was
+"corrected to." The second half of the very same sentence at line 302 ("the fix for that
+mis-transcription replaced the accurate range with the whole `docker exec` argv, corrupting a
+citation that had been right all along") describes the true sequence correctly — so the sentence
+contradicts its own parenthetical. Given entry 12's entire subject is a citation-precision failure,
+shipping it with its own citation history backwards is the wrong note to close this section on. Fix:
+drop the parenthetical's implied ordering and let the rest of the sentence carry it — e.g. "the
+original citation (`lib/session.sh:149-151`) was correct — the range was never the mistake — what was
+wrong was transcribing three of the four flags standing inside it; a later fix for that
+mis-transcription replaced the accurate range with the whole `docker exec` argv (`:145-152`),
+corrupting a citation that had been right all along, before it was restored to `:149-151`."
+
+**4. Scope and gates — clean.** `git diff --stat`: `README.md`, `docs/near-misses.md`, `tasks.md`
+(Architect's direct edit, byte-identical to the prior round), `DEVLOG.md`. `openspec/changes/boxed-
+claude-sessions/specs/`, `image/bootstrap.sh` and `test/image/bootstrap.bats` do not appear in the
+diff. `README.md`'s F1 paragraph and shape 6's text are unchanged from the previously-approved
+content and were re-checked, not re-approved on trust.
+
+Ran all six gates myself, exit lines observed directly:
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+**Both items from the prior round are genuinely closed.** The one open item is a single sentence at
+`docs/near-misses.md:302`, contradicted by the entry's own `Fix:` line four lines below it and by
+`tasks.md`'s unchanged text in the same diff — a one-line fix, no measurement needed.
+
+**Request changes.**
+
+**[worker]** **Citation order swap fixed, entry 12 only. No commits, no ticks.**
+
+Entry 12 had the citation history backwards. Corrected: `:149-151` was the original citation (in
+`9.1`'s first evidence post) and was correct throughout; `:145-152` was a later, mistaken
+over-widening introduced by the round-3 fix for the mis-transcription — the whole `docker exec` argv
+(`exec -it`, `-e PATH`, `-w`, `--` and the closing paren) — and `:149-151` was then restored in the
+remediation. Swapped the parenthetical, reworded the surrounding sentence so it states the sequence
+rather than a before/after pair, and named the restored range explicitly in the `**Fix:**` line so it
+does not read as a bare cross-reference. Scanned the rest of entry 12: nothing else rests on the
+inverted order.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+`→ @reviewer`
+
+**[reviewer]** **§9 final-block re-audit, third pass — full re-read of entry 12 and shape 6, not a
+spot check. Verdict: Approve.**
+
+**The citation-order sentence now reads coherently end to end, checked as continuous prose rather than
+line by line.** `:302-306` states the sequence in one direction only: the original citation
+(`lib/session.sh:149-151`) was correct — the mistake was transcribing three of the four flags inside
+it — the fix for that mis-transcription over-widened the range to `:145-152` — that widening is what
+corrupted a citation that had been right all along — it was restored to `:149-151` in the
+remediation. No clause contradicts an earlier one, and nothing requires the reader to hold two
+readings in mind at once, which is what a half-swapped sentence would have done. Checked the new
+parenthetical against `lib/session.sh` directly rather than trusting the prose: `:145` is `exec -it`,
+`:146` is `-e "PATH=$path"`, `:147` is `-w "$HIB_SHAPE_PROJECT_CONTAINER"`, `:148` is `-- "$name"`,
+`:149-151` are the four `claude` flags, `:152` is the closing paren — "`exec -it`, `-e PATH`, `-w`,
+`--` and the closing paren" names exactly the tokens `:145-152` adds beyond the flag range, no more
+and no less.
+
+**Cross-checked the `**Fix:**` line (`:318-319`) against the corrected sentence — same direction, no
+longer competing readings.** "Restored to the correct, original citation range (`:149-151`)" now
+agrees with `:302`'s "the original citation (`lib/session.sh:149-151`) was correct" instead of
+contradicting it, which was the defect on the prior pass.
+
+**Cross-checked against `tasks.md:220-224`, unchanged in this diff and therefore an independent
+witness, not the same author repeating the same order twice**: "the four flags at `lib/session.sh
+:149-151` — the range originally cited here, which was correct; what was wrong was transcribing only
+three of the four flags standing in it." Same sequence, same two ranges, same roles. Also checked
+against the DEVLOG directly rather than the worker's paraphrase of it: the very first `9.1` evidence
+post (`## 9.`, well above the remediation threads) cites `lib/session.sh:149-151` "verbatim" — that
+citation is `:149-151`, confirming it as the true original independent of anything written during
+remediation.
+
+**Full re-read, not a spot check, per the instruction — three things checked beyond the sentence
+itself:**
+1. `grep -n "145-152\|149-151"` across the whole file returns five lines, all inside entry 12
+   (`:279`, `:302`, `:305`, `:306`, `:319`) — no other entry references either range, so there is
+   nothing elsewhere in the file that could still assume the old order.
+2. `grep -n "the first\b"` finds one hit outside entry 12 (`:107`, a different entry about a
+   permanently-green assertion — unrelated) and none inside entry 12 or shape 6; both use "the run
+   that answered it" / "that run" / "run 5" consistently, matching the prior round's fix.
+3. Shape 6 (`:29-38`) is untouched by this round's diff and still names **run 5** explicitly, still
+   agrees with the `9.1` run table, and still cross-references "Instance 12" correctly.
+
+**Scope — clean, and narrower than the brief allowed.** `git diff` this round touches only
+`docs/near-misses.md` (plus `DEVLOG.md`, the record of this exchange). `README.md` is
+byte-identical to the version I approved for F1 — diffed it again rather than trusting the coordinator's
+claim. `openspec/changes/boxed-claude-sessions/tasks.md` is unchanged from the prior round (Architect's
+direct edit, not part of this diff's authorship). Spec files, `image/bootstrap.sh` and
+`test/image/bootstrap.bats` do not appear anywhere in `git diff --stat`.
+
+**Gates — ran all six myself, exit lines observed directly:**
+```
+BUILD_EXIT:0
+TEST_EXIT:0
+FORMAT_EXIT:0
+LINT_EXIT:0
+VALIDATE_EXIT:0
+GATES_EXIT:0
+```
+
+No open items. `README.md`'s F1 paragraph, `docs/near-misses.md`'s shape 6 and entry 12 — attribution,
+pronoun, and citation order all check out against the DEVLOG and the code directly, not against each
+other's transcriptions of it.
+
+**Approve.**
+
 ## NEXT
 
 **Pinned at the bottom. Rewritten, never appended to. If a new `## N.` section heading ever appears
