@@ -24,7 +24,7 @@ Eight distinct mechanisms so far. Recognising the shape is faster than rediscove
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
-   10, 11, 13, 15, 16.
+   10, 11, 13, 15, 16, 17.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7, 12.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -509,6 +509,101 @@ others pass **vacuously**).
 **Fix:** the mixed fixture above, plus surfacing the helper's message in the one assertion that runs
 against the real tree — it had been discarding it, so the only path that will ever fire in anger
 named neither the offending spec nor the reason.
+
+---
+
+### 17. A single-generation fixture could not observe a two-generation property
+
+**`box-shape-openings`, section 3.** The section existed to close a leak the section-1 supervisor
+found by reading a spec claim against `lib/config.sh` rather than trusting the code that was supposed
+to justify it: `known_hosts` had no `else` branch, so a box that once declared `ssh_agent="yes"` and
+later stopped kept the host's entire `~/.ssh/known_hosts` inside a directory mounted read-only into
+every later start, while `hackinabox shape` printed `SSH agent forwarded: no`.
+
+**`test/config.bats:299`** — *"generate: known_hosts is NOT written when ssh_agent is not declared"* —
+asserts exactly the right property and has passed since it was written. It calls `write_shape` and
+`generate` **once**, on a clean scratch home, with no `ssh_agent` line at all. The bug lived in the
+transition from a box that *had* declared forwarding to one that no longer does — a second generation
+after a first — and a box that never declared it in the first place never enters that state on any
+generation, buggy or fixed. The fixture cannot reach the branch it is nominally about.
+
+Its `gitconfig` counterpart — the next conditional write in the same function, right after
+`known_hosts` (`lib/config.sh:355–361` for `known_hosts`, `:376–379` for `gitconfig`) — never had this
+problem, and the reason is visible in the test file, not the source: **`test/config.bats:446`**,
+*"generate: a stale gitconfig from an earlier start is removed
+once the host file is gone"*, generates **twice** — once with `$HOME/.gitconfig` present, then again
+after removing it — and asserts absence only after the second call. `gitconfig`'s `else` branch
+(`rm -f -- "$gitconfig_path"`) was written and pinned together from the start; `known_hosts`'s `if`
+was written alone, and the single-generation fixture next to it read as coverage for a property it
+could not observe. Put the two counterparts side by side and the diagnosis is the generation count, not
+the assertion text — both tests assert the right thing in English; only one of them generates twice.
+
+This is **existing shape 3** (an assertion that cannot fail), not a new one — added to its instance
+list above. It is the same mechanism as instance 16 (a test that asserts a real property against a
+fixture that cannot enter the state the property is about) applied to a different kind of scope: 16's
+fixture was scoped too narrowly in *breadth* (a `-maxdepth` that excluded the nested case); this one is
+scoped too narrowly in *time* (one generation, when the property needs two). Both are the same
+underlying failure — the fixture was drawn to a shape that happens to make the assertion pass
+regardless of the code under test.
+
+**A companion finding, from the same section: three separate instruments agreed with the hypothesis
+before the fix landed, each for a reason that had nothing to do with the code being right.**
+
+1. The Architect's first repro of the bug "confirmed" it while `hib_shape_validate_name` was unsourced
+   in the probe script and silently no-opped the box-name check — the probe never validated anything,
+   and its agreement with the hypothesis proved nothing about `known_hosts` at all.
+2. An early `grep` written to confirm the `else` branch was present or absent used the single-quoted
+   pattern `rm -f -- "$known_hosts_path"` — no shell expansion happened at all. The `$` inside it was
+   read as a regex end-of-line anchor rather than a literal dollar sign, making the pattern unmatchable
+   against any file. It returned `0` before the fix **and** `0` after — agreement with "the branch is
+   missing" in both states, because the check could not match its own pattern in either.
+3. `test/config.bats:299` itself, for the reason above.
+
+(Item 2's first write-up got its own mechanism wrong — asserted a shell-expansion explanation
+without testing it. A reviewer noticed the prose said "double-quoted" while the transcribed command
+showed single quotes and flagged the mismatch; the Architect then ran the pattern against a minimal
+fixture and found the true mechanism above. Two separate acts, not one: noticing evidence disagrees
+with its own description is a reading act available to anyone, and it is what caught this — the test
+run confirmed it. A plausible-but-untested account of a broken instrument is itself an instance of the
+thing this companion finding is about.)
+
+None of these three failed loudly. Each returned an answer that matched what was expected, and an
+answer that matches what is expected is exactly the one nobody re-checks. **The rule this generates:
+the forcing apparatus needs its own control, distinct from the property it is trying to force.**
+Without one, "the check agrees with my hypothesis" and "the check is broken in a way that always
+agrees" are indistinguishable from inside the run that produced them. The control that actually worked
+here: before the second `generate` in both the repro and the landed test, `mcp.json` — a file the
+function writes unconditionally, early, on every call — was deleted, then asserted present afterward.
+Its reappearance is not evidence about `known_hosts`; it is evidence that the second `generate` ran to
+completion rather than aborting before reaching the code the real assertion cares about, which is the
+one thing a broken or vacuous check cannot also produce by accident.
+
+**Distinct from shape 6, not an instance of it.** Shape 6 is a measurement that *writes* the state a
+later measurement then reads back — order and causation matter: run 5 pollutes, run 6 agrees because
+of what run 5 left behind. Nothing here was polluted by an earlier run; each of these three instruments
+was broken from its very first execution and would have returned the same answer on a fresh box every
+time, because the defect was in the instrument's construction (an unsourced function, an unmatchable
+regex, a single-generation fixture), not in state accumulated by using it. That makes all three,
+including the two forcing-script defects that never got a name of their own, further instances of
+**shape 3** — an assertion that cannot fail — recursively applied to the apparatus built to force the
+shipped test, rather than to the shipped test itself. The mixed lesson is that shape 3 is not confined
+to the artefact under test; a forcing script is itself a check, and it rots the same way.
+
+**Cost:** contained to the section — the fix that finally landed was correct and forced red before it
+was written, so no bad `known_hosts` behaviour ever shipped. What was defective was two rounds of
+supporting evidence that agreed with the eventual finding for reasons unrelated to it, either of which
+could as easily have agreed with a wrong finding.
+**Found by:** the section-1 supervisor, reading the section's claim against `lib/config.sh` itself
+rather than against `print_shape` — the oracle both the reviewer and the worker had audited the same
+claim against, and which cannot witness the property, since it only prints and never calls
+`hib_config_generate` or stats the config directory. The fixture's specific failure — the two
+counterparts side by side, one generation against two — was named by the Architect while briefing the
+`3.1–3.5` block, from reading the two tests rather than running either.
+**Fix:** a new two-generation test (`test/config.bats:340`, mirroring the `gitconfig` pattern) with the
+`mcp.json` delete-then-reassert control, forced red against the unfixed code and quoted in the DEVLOG
+before the `else` branch was written; `:299` kept as the genuine single-generation case rather than
+merged or deleted, since it still pins "never declared" as a distinct history from "declared, then
+undeclared."
 
 ---
 

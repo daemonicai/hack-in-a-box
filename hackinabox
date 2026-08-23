@@ -56,12 +56,11 @@ EOF
 
 # print_shape BOX
 # hackinabox shape's body (task 4.3, extended by §6 block B). box-shape's
-# enumerability requirement — "all three opening types ... SHALL be
-# enumerable and declared" — is met by printing hib_shape_resolve's
-# already-completed result, not by a session discovering its own box from
-# the inside. A missing declared mount is part of the truth about a box
-# and is shown here; FAILING on one is 5.1's preflight job, not this
-# command's.
+# requirement that every opening be enumerable and none reached by
+# discovery is met by printing hib_shape_resolve's already-completed
+# result, not by a session discovering its own box from the inside. A
+# missing declared mount is part of the truth about a box and is shown
+# here; FAILING on one is 5.1's preflight job, not this command's.
 #
 # §6 block B: this prints the mounts a box CREATED NOW, from the CURRENT
 # shape file, would receive (hib_box_create's full argument list), not
@@ -70,8 +69,13 @@ EOF
 # inspect` on an existing container diverge until `rebuild` — this
 # reports the shape file's intent, not the running container's state.
 # The ssh_agent=no case was measured against a real daemon on spike50 as
-# FOUR mounts where this used to report two; the ssh_agent=yes branch
-# below has not been compared against a real container. The generated
+# FOUR mounts where this used to report two; the ssh_agent=yes branch was
+# exercised end-to-end on a real box (box-shape-openings DEVLOG §0,
+# `spike50`, SHAPE_EXIT:0), its output read against the box's shape
+# file — but `hackinabox shape` contacts no daemon at all, so the branch
+# has still not been compared against a real container, and the
+# shape-vs-container divergence this note describes remains unverified
+# for ssh_agent=yes. The generated
 # config directory and the $HOME volume are added by the launcher on
 # every box; the SSH agent socket is added only when ssh_agent=yes. All
 # are pure string/path accessors
