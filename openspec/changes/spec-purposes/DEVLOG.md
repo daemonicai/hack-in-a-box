@@ -499,16 +499,262 @@ of how the Product Owner rules on it.
 Fixing it means editing a requirement, which `proposal.md` puts outside this change's scope
 ("No requirement changes"). Awaiting the Product Owner's call.
 
+## 2. A gate catches placeholder prose, now and later
+
+**[architect]** Base: d9b5ccc — a bats suite that fails a capability spec whose `## Purpose` is
+missing, empty, or says `TBD`, with the scope discovered rather than enumerated, and both of its
+assertions observed failing before either is trusted.
+
+**[architect]** Brief → @worker, block **2.1–2.5** (the whole section, one block — 2.4 and 2.5 are
+the evidence for 2.1–2.3 and cannot be reviewed apart from them).
+
+**Read `tasks.md` §2 and `design.md` decisions 1–5 in full before starting.** The section header in
+`tasks.md` explains why this section lands *after* §1 rather than building the gate first and letting
+it fail against six real placeholders; you do not need to re-decide that.
+
+**2.1 — the suite.** Add a bats suite under `test/` asserting that no capability spec's `## Purpose`
+is missing, empty, or contains `TBD`. `design.md` decision 1 names `test/spec-prose.bats` and leaves
+the final name to you.
+
+**No `Makefile` change, and I have verified this rather than passing on the claim:** `BATS_FILES` is
+a recursive `find` (`Makefile:72`) and the `test` target runs `bats -r test/` (`Makefile:123`), so
+your suite is gated the moment the file exists. **If you conclude a target change is needed, stop and
+report it** — the Makefile is mine, not yours, and the guard will block you anyway.
+
+**2.2 — discovery.** Find the spec files **recursively** under `openspec/specs/`. Recursive because
+the OpenSpec template permits nested capability paths (`identity/user-auth`); a non-recursive glob
+would skip them silently, which is the same class of defect as the enumerated `SHELL_FILES` that
+`test/gate-scope.bats` exists to prevent. **Exclude `openspec/changes/**`** — delta specs carry
+`## ADDED Requirements` and have no `## Purpose`, so including them would make the gate assert
+something false of them.
+
+**2.3 — the floor.** **A run that finds zero spec files must fail, not pass.** Assert the discovery
+found at least the six capabilities that exist today. This is near-miss shapes 1 and 7 in one line: a
+check that covers nothing reports success, and a check whose harness hands it an empty list can never
+fail. `test/gate-scope.bats` is the precedent — read it; it asserts the *scope* directly rather than
+inferring scope from a gate's pass/fail.
+
+**Confine the check to the `## Purpose` section** (design decision 3) — a requirement or scenario may
+legitimately say `TBD`, and a whole-file scan would punish honest text. Match the **shape** of the
+failure, not the tooling's sentence (decision 2): missing, empty, or contains `TBD` — not the literal
+string `"TBD - created by archiving change boxed-claude-sessions"`, which would pass the moment the
+archive tooling reworded its stub by one word. Name what the gate wants in the failure message so a
+future author can act on it.
+
+**2.4 — force each assertion red individually. This is the part that matters.** Per near-miss 11,
+forcing is **per-assertion, not per-suite**: one guard going red says nothing about the guard beside
+it — a block once had one guard genuinely forced red while a different test in the same suite still
+passed against a function replaced by `return 0`. So:
+
+- **(a) The property.** Restore a placeholder `## Purpose` into one real spec, run the suite, and
+  observe **that** assertion redden. Then restore the file — and **show the restored file** in your
+  report rather than asserting the restoration.
+- **(b) The scope.** Point the discovery at a directory containing no specs and observe the
+  **zero-file assertion** redden. A populated run passing is not evidence the empty case fails.
+
+Record the actual output of both. Not "confirmed red" — the output.
+
+**2.5 — clean up, and check the cleanup.** Confirm the tree is clean after 2.4: `git status` **plus**
+a look at the spec you edited, checking that restoring **one** thing actually left it clean. This is
+near-miss shape 6, the worst one in the catalogue: a measurement that changes the state it measures,
+where repetition is no defence because repetition is exactly what it defeats. Ask not only *"did I
+restore the file"* but *"did anything else my forcing touched persist"* — stray temp dirs, a fixture
+left behind, an edit to a second file.
+
+**Scope.** `test/` only, plus the DEVLOG. Do not touch the six specs (beyond 2.4's forcing, which you
+restore), `Makefile`, `tasks.md`, `CLAUDE.md`, `.claude/`, `hackinabox`, `lib/`, or `image/`.
+
+**A caution specific to this suite.** The gate you are building deliberately does **not** judge
+whether a Purpose says the *right* thing — only whether it says *anything* (design.md, Non-Goals).
+Do not extend it to quality checks; a gate that claimed to catch wrong prose would be the more
+dangerous artefact. §1 proved the point: two Purposes contradicting their own files passed five green
+gates, a block review and two swap tests, and were caught by a human-lens section review.
+
+**Done-gates.** `make gates`, report every exit line verbatim; `GATES_EXIT:0`. Here `TEST_EXIT:0`
+genuinely is evidence — it now includes your suite — but only alongside 2.4's forced-red output,
+which is what shows the suite can fail at all.
+
+**You do not commit and you do not tick.** Post here as `**[worker]**`, **above the `## NEXT`
+heading, which stays pinned at the bottom.** End with `→ @reviewer`.
+
+**[worker]** Block 2.1–2.5 done. `test/spec-prose.bats`, 10 assertions.
+
+**Design.** `discover_specs "$root"` — recursive `find "$root" -type f -name 'spec.md' -not -path
+'*/openspec/changes/*'` — feeds two checks: `assert_at_least_six_specs` (the floor, 2.3) and
+`assert_purpose_says_something` (2.1/2.2), which extracts the `## Purpose` body with an awk state
+machine (`## Purpose` → capture until the next `## `) and fails on empty-after-whitespace-strip or a
+case-insensitive `TBD` anywhere in that body — the shape of the failure, not the literal archive
+sentence (design decision 2). Confined to the Purpose body only, so `## Requirements` text mentioning
+TBD (test 10) is untouched. Fixture tests (missing/empty/TBD/reworded-TBD/real/deferred-TBD-below)
+use `$BATS_TEST_TMPDIR`, matching `gate-scope.bats`'s probe-file idiom rather than mutating real
+specs during automated runs. No `Makefile` change — `bats -r test/` already picks it up.
+
+**2.4(a) — property forced red on a real spec, not a fixture.**
+Replaced `openspec/specs/box-image/spec.md`'s real `## Purpose` body with the literal archived
+placeholder (`TBD - created by archiving change boxed-claude-sessions. Update Purpose after
+archive.`), ran the suite, and got:
+
+```
+1..10
+ok 1 spec discovery under openspec/specs meets the six-capability floor
+ok 2 spec discovery over a directory with no specs fails the floor
+ok 3 openspec/changes is excluded from discovery even when it holds spec.md files
+not ok 4 every discovered capability spec has a non-empty ## Purpose without TBD
+# (in test file test/spec-prose.bats, line 100)
+#   `[ "$status" -eq 0 ]' failed
+ok 5 a spec with no ## Purpose section fails the check
+ok 6 a spec with an empty ## Purpose section fails the check
+ok 7 a spec whose ## Purpose contains TBD fails the check
+ok 8 a spec whose ## Purpose contains TBD reworded by one word still fails
+ok 9 a spec whose ## Purpose says something real passes the check
+ok 10 the ## Purpose check ignores a legitimate TBD below the Purpose section
+EXIT:1
+```
+
+Exactly assertion 4 reddened — the one whose subject was mutated — nothing else moved. Restored the
+file from a pre-edit copy, `diff` confirmed byte-identical, and reran: all 10 green again. Restored
+`openspec/specs/box-image/spec.md`, `## Purpose` section, verbatim:
+
+```
+## Purpose
+The base image gives every box a non-root user with unrestricted in-box privilege and a shell
+environment where a tool a session installs keeps resolving in later shells, whether interactive or
+not. It stays deliberately minimal so project-specific toolchains belong in per-project images built
+on top of it, and anything it installs lives outside the persisted home so a rebuild actually
+delivers an update rather than being masked by an already-seeded volume.
+```
+
+**2.4(b) — scope forced red.** `assert_at_least_six_specs` (the floor helper) called directly against
+a freshly created empty directory, outside bats' pass/fail wrapper, to show its actual output rather
+than a green "the failure-detecting test passed":
+
+```
+$ mkdir -p /tmp/no-specs-demo && assert_at_least_six_specs /tmp/no-specs-demo
+found only 0 spec file(s) under /tmp/no-specs-demo, expected at least 6
+exit:1
+```
+
+That is the zero-file assertion reddening on its own subject. Test 2 in the suite wraps exactly this
+scenario (`$BATS_TEST_TMPDIR` in place of `/tmp/no-specs-demo`) and asserts `status -ne 0`, which is
+why it shows `ok` in a full run — the demo tempdir was removed afterward. A populated run (test 1,
+against real `openspec/specs`) passing is not by itself evidence the empty case fails; this is that
+case, forced and observed separately.
+
+**2.5 — cleanup checked, not asserted.** After 2.4(a)'s restoration: `diff` against the pre-edit copy
+showed no difference; `git status --porcelain` showed only this DEVLOG modified and
+`test/spec-prose.bats` untracked — `openspec/specs/box-image/spec.md` absent from the list, i.e. back
+to what HEAD has. No stray fixture directories: every 2.4(b)/fixture-test tempdir was
+`$BATS_TEST_TMPDIR`, which bats itself removes per test; a post-run check for leftover
+`/tmp/box-image*` files found none (I'd copied the pre-edit backup there and deleted it myself after
+diffing). No second file touched — the only spec ever edited was `box-image/spec.md`, and only its
+`## Purpose` hunk.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. `TEST_EXIT:0`
+now includes all 277 tests (267 prior + 10 new). No `Makefile`, `tasks.md`, `CLAUDE.md`, `.claude/`,
+`hackinabox`, `lib/`, or `image/` touched; the six specs are untouched at HEAD (2.4's forcing
+restored). Only file added: `test/spec-prose.bats`.
+
+→ @reviewer
+
+**[reviewer]** Audit of block **2.1–2.5**.
+
+**Scope/diff.** Only `test/spec-prose.bats` (new, untracked) and this DEVLOG differ from HEAD.
+`git diff -- openspec/specs` is empty — the six specs are byte-clean after 2.4(a)'s forcing, verified
+myself rather than taken from the worker's `diff` claim. `git status --porcelain` on `Makefile` shows
+nothing; `Makefile:72` (`BATS_FILES := $(strip $(shell find test -name '*.bats' ...))`) and `:123`
+(`bats -r test/`) confirm no target change was needed. `make test` (full run, 277 tests) →
+`TEST_EXIT:0`, including all 10 new assertions.
+
+**2.4(b), the item I was asked to judge independently.** The worker's evidence — calling
+`assert_at_least_six_specs` directly against a scratch empty directory and observing `exit:1` with the
+"found only 0 spec file(s)" message — is real forcing, not `x > x`. It exercises the function's actual
+`-lt 6` branch and could have printed `exit:0` had the implementation been wrong; it is not a tautology.
+But it is the same scenario test 2 already runs (test 2 wraps exactly this case in `$BATS_TEST_TMPDIR`
+and asserts `status -ne 0` plus the same message substring) — so as *documentation* it mostly reproduces
+what test 2 already demonstrates, done outside `run` to show raw output, rather than independently
+proving the suite as a whole reacts correctly to a broken floor. It does not, by itself, rule out a
+mutation that satisfies test 2 while defeating a neighbour — which is exactly near-miss 11's concern.
+
+So I did the check the brief is worried about myself: mutation-tested the actual helper functions
+against the real suite (copies placed as `test/_mut_*.bats`, run, then deleted — `git status` confirms
+nothing left behind).
+
+- `assert_at_least_six_specs` → `return 0` unconditionally: **only test 2 reddens** (`not ok 2`); test 1
+  stays green because the real tree genuinely has ≥6 specs regardless of the mutant.
+- `assert_at_least_six_specs` → `return 1` unconditionally: **tests 1 and 2 both redden**.
+- `discover_specs` → `true` (no output, exit 0, ignores its argument): **test 1 reddens**
+  (`assert_at_least_six_specs "openspec/specs"` now sees 0 files and fails the floor). Tests 3 and 4
+  pass **vacuously** under this mutation — test 3's `run discover_specs ...` sees empty output
+  regardless of whether exclusion logic ran, and test 4's `while read` loop body never executes. This
+  directly answers the brief's own question ("if discovery returned nothing, would test 4 pass
+  vacuously, and is test 1 a sufficient guard against that?"): **yes, test 4 is vacuous under this
+  mutation, and yes, test 1 alone catches it** — the whole suite does not go green.
+
+No mutation among the three leaves all 10 assertions green. Tests 1 and 2 are genuine mutual
+controls — one exercises the ≥6 branch on the real tree, the other the <6 branch on a synthetic empty
+one — and together they bound every constant-return mutant. **Verdict on 2.4(b): the underlying
+property is soundly guarded; the worker's own demonstration is accurate but weaker evidence than
+2.4(a)'s (which mutated production content and ran the full suite to isolate exactly one reddening
+test). Nit, not a blocker** — future 2.4(b)-shaped tasks should mutate the real helper and run the
+suite, the way 2.4(a) did, rather than replaying an existing test's scenario by hand.
+
+**Mid-loop swallowing, checked empirically (point 1 of "also check").** Built a 3-file fixture
+(good, TBD, good — TBD in the *middle*, not last) and ran the equivalent `while IFS= read -r spec; do
+run assert_purpose_says_something "$spec"; [ "$status" -eq 0 ]; done < <(find ...)` loop standalone:
+the failing middle assertion correctly failed the whole bats test (`not ok`), not masked by the later
+passing file. `done < <(...)` is process substitution, not a pipe into the loop, so the loop runs in
+the test's own shell and a failing `[ ]` inside it aborts the test under bats' internal errexit — this
+is the right idiom, not the "pipe to while loses state" pitfall. Confirmed, not just read.
+
+**`## Purpose` confinement (point 2).** The awk state machine matches `^## Purpose[[:space:]]*$`
+exactly and exits at the next `^## ` or EOF. All six real specs use the identical `## Purpose` /
+`## Requirements` heading pair (verified with `grep -n '^## '`), so no plausible-heading-miss risk
+exists against the current tree. Tested a whitespace-only body (`## Purpose` followed only by
+blank/tab lines) directly against `purpose_body`/`assert_purpose_says_something`: `tr -d
+'[:space:]'` correctly collapses it to empty and the check fails with "missing or empty ## Purpose" —
+no false pass.
+
+**TBD substring match (point 3).** `grep -qi 'TBD'` is a case-insensitive substring match. Checked
+whether ordinary English words could false-positive: no common word contains the literal substring
+"tbd" (tried "outbid", "morbid" — neither contains it; there is no letter run "t-b-d" in ordinary
+prose). Not a realistic trap for a future author.
+
+**Non-Goals (point 5).** No assertion judges Purpose *quality* — all ten check presence/absence,
+emptiness, or the TBD marker only. `assert_purpose_says_something` treats "This capability exists so
+that a session can do the one thing its requirements describe" (test 9's fixture, deliberately
+content-free) as passing, which is exactly the Non-Goals boundary working as intended.
+
+**Idiom/shell safety (point 6).** `local root="$1" count` then `count=$(...)` on the next line — no
+`local x=$(cmd)` exit-swallow. Tested `count=$(discover_specs ... | grep -c .)` **without** the
+`|| true` under both `run` and direct invocation: it still reaches the `if` check and returns 1
+correctly on zero matches in this bats/set context, so `|| true` is defensive rather than covering a
+live bug — harmless, matches the existing idiom in `gate-scope.bats`. Every expansion quoted; no
+backticks; fixtures use `$BATS_TEST_TMPDIR`, matching the `gate-scope.bats` precedent the brief named.
+
+**Cleanup (2.5), re-checked myself.** `git status --porcelain` at the end of my audit: only the DEVLOG
+modified and `test/spec-prose.bats` untracked — no trace of `box-image/spec.md`, no stray `_mut_*.bats`,
+no leftover scratch files. Consistent with the worker's own report, verified independently.
+
+**No blockers.**
+
+**Nit:** 2.4(b)'s report reads as stronger evidence than it is — it is accurate and non-circular, but
+it replays test 2's own scenario rather than mutating the real implementation and watching the suite
+react, unlike 2.4(a)'s treatment of the same task. Worth calling out as the pattern to prefer next
+time a "scope" assertion needs forcing, since (per the mutation table above) that stronger form was
+available and would have been just as cheap to run.
+
+**Verdict: Approve**
+
 ## NEXT
 
-- **§1 closed.** §2 (the placeholder gate) is next: 2.1–2.5, and per `tasks.md` it lands after §1 so
-  it commits green rather than red.
-- **Open question above** — box-shape's "all three opening types" vs session-git-access's fourth.
-  Product Owner's call; does not block §2, whose subject is placeholder prose, not enumerations.
-- **Parked prose notes, supervisor ruled both non-blocking** — `session-git-access`'s Purpose omits
-  *"key material is not readable from inside the box"*; it fails in the safe direction (understating
-  what the box protects), so fold it in next time something legitimately touches that Purpose.
-  `session-launcher` running to four sentences is proportionate to its six requirements.
-- **Vocabulary now load-bearing** (supervisor): "opening" spans `box-shape` and `host-mcp-bridge`,
-  and its scope — filesystem and MCP, *not* network — is defined only at `box-shape/spec.md:29–33`.
-  If a future change blurs that term, the round-1 blocker returns with no edit to box-shape.
+- **§2 in flight**, block 2.1–2.5, base `d9b5ccc`. On worker return: reviewer, gates, tick 2.1–2.5,
+  commit, then supervisor on `d9b5ccc..HEAD`. That closes the change — §5 then offers the archive.
+- **Open question parked by the Product Owner (2026-08-23):** box-shape's "all three opening types"
+  vs session-git-access's fourth. Raise as a follow-up change after this one is archived; fixing a
+  requirement needs its own proposal.
+- **Parked prose notes** (supervisor ruled non-blocking): `session-git-access`'s Purpose omits "key
+  material is not readable from inside the box" — fold in next time something touches that Purpose;
+  `session-launcher`'s four sentences are proportionate to its six requirements.
+- **Vocabulary now load-bearing:** "opening" spans `box-shape` and `host-mcp-bridge`, scope defined
+  only at `box-shape/spec.md:29–33`. Blurring it reinstates the round-1 blocker with no edit to
+  box-shape.

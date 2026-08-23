@@ -36,24 +36,24 @@ turns it green. It is not worth it here: the forcing in 2.4 restores the placeho
 byte-for-byte, so the red is identical in kind, and this ordering never leaves `main` with a failing
 gate between sections. **Recorded because a reader will otherwise wonder why the gate came second.**
 
-- [ ] 2.1 Add a bats suite under `test/` asserting that no capability spec's `## Purpose` is missing,
+- [x] 2.1 Add a bats suite under `test/` asserting that no capability spec's `## Purpose` is missing,
       empty, or contains `TBD`. Confine the check to the `## Purpose` section — a requirement or
       scenario may legitimately say `TBD`, and a whole-file scan would punish honest text
       (design decision 3). **No `Makefile` change**: `BATS_FILES` is a recursive `find` and the
       target runs `bats -r test/`, so the suite is gated the moment it exists. If you believe a
       target change is needed, stop and report it — it is the Architect's to make, not yours
-- [ ] 2.2 Discover the spec files **recursively** under `openspec/specs/` (the OpenSpec template
+- [x] 2.2 Discover the spec files **recursively** under `openspec/specs/` (the OpenSpec template
       permits nested capability paths, and a non-recursive glob would skip them silently). Exclude
       `openspec/changes/**` — delta specs carry `## ADDED Requirements` and have no `## Purpose`
-- [ ] 2.3 **A run that finds zero spec files must fail, not pass** — assert the discovery found at
+- [x] 2.3 **A run that finds zero spec files must fail, not pass** — assert the discovery found at
       least the six capabilities that exist today. This is near-miss shapes 1 and 7 in one line: a
       check that covers nothing reports success. `test/gate-scope.bats` is the precedent
-- [ ] 2.4 **Force each assertion red individually and record the output**, per near-miss 11 —
+- [x] 2.4 **Force each assertion red individually and record the output**, per near-miss 11 —
       one guard going red says nothing about the guard beside it:
       (a) restore a placeholder `## Purpose` into one spec, observe *that* assertion redden, restore
       the file, and **show the restored file** rather than asserting the restoration; (b) point the
       discovery at a directory containing no specs and observe the zero-file assertion redden.
       A populated run passing is not evidence the empty case fails
-- [ ] 2.5 Confirm the tree is clean after 2.4's forcing — `git status` plus a look at the spec that
+- [x] 2.5 Confirm the tree is clean after 2.4's forcing — `git status` plus a look at the spec that
       was edited, checking that restoring **one** thing actually left it clean (near-miss shape 6:
       the measurement can change the state it measures)
