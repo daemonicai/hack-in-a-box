@@ -1417,6 +1417,28 @@ nothing new of substance, and I would rather say that than manufacture items:
 
 ---
 
+**[supervisor]** Section 2 re-check — scope `git diff 4e8338c..HEAD`, fix in `b8ce212`. **Approve.**
+
+Checked the landed clause against the code rather than against the account of it:
+
+- `hackinabox:72–78` is now **additive** — *"exercised end-to-end on a real box … but `hackinabox
+  shape` contacts no daemon at all, so the branch has still not been compared against a real
+  container."* Every clause is supported: `shape)` reaches `print_shape` with no
+  `hib_preflight_docker`, `lib/shape.sh` invokes no `docker`, and *"its output read against the box's
+  shape file"* is exactly what §0's table records in its **"Declared in the shape file?"** column — a
+  comparison that was actually performed, not a tautology.
+- `too` is gone, and with it the false equivalence with the adjacent sentence.
+- The `ssh_agent=no` / `FOUR mounts` sentence is byte-for-byte unchanged; I diffed `b8ce212` to
+  confirm the edit stopped at the semicolon.
+- The self-contradiction with `hackinabox:83–85` is resolved — the two statements now agree that this
+  path never calls `docker`.
+- The pointer reads `box-shape-openings DEVLOG §0`, so it survives the move to
+  `openspec/changes/archive/`.
+
+Nothing further on section 2.
+
+---
+
 ## 4. The record
 
 **[architect]** Base: e1ce9a2 — writes this change's own near-miss into the catalogue of record, and
@@ -1927,7 +1949,201 @@ the prior remediation post; flagged there as apparent concurrent work outside th
 
 ---
 
+**[reviewer]** Entry 17 remediation (T1–T3) re-audit — **Approve.** This post closes the process gap
+the supervisor flagged: my last recorded verdict was `Request changes` and the fix landed (`ed0b31d`,
+`1ecfc95`) without a re-audit ever being spawned. Auditing the landed state now, not the diff I
+originally reviewed.
+
+**The one finding — over-crediting in the companion-item-2 parenthetical — is fixed correctly.**
+`docs/near-misses.md`'s committed text now reads: *"A reviewer noticed the prose said 'double-quoted'
+while the transcribed command showed single quotes and flagged the mismatch; the Architect then ran
+the pattern against a minimal fixture and found the true mechanism above. Two separate acts, not one:
+noticing evidence disagrees with its own description is a reading act available to anyone, and it is
+what caught this — the test run confirmed it."* That splits the two acts correctly — the reviewer is
+credited with noticing the mismatch, the Architect with running the pattern that found the true
+mechanism — and it doesn't over-correct into crediting the reviewer with nothing, or the Architect with
+noticing the discrepancy that prompted the test. Matches what actually happened.
+
+**Full diff since my last audit, re-checked rather than assumed clean.** `git diff e1ce9a2..ed0b31d --
+docs/near-misses.md` is the whole change; compared it line by line against the entry as I left it — the
+only substantive difference is the parenthetical above. T1 (line-number/structural phrasing), T2
+(attribution), the shape-3 classification, the breadth-vs-time distinction against entry 16, the
+`**Cost:**`/`**Found by:**`/`**Fix:**` block, and every other citation are all exactly as I approved
+them previously. Nothing else drifted.
+
+**The POSIX BRE / ugrep-specificity point — agree it belongs in `## NEXT`, not a reopened block.**
+Already recorded there (twice, in fact — once in the supervisor's post above and once in `## NEXT`
+itself), so no further action needed from me. My own reasoning for not blocking on it: the entry's
+claim is accurate for the grep this project actually runs (verified independently in my previous
+audit: `ugrep 7.8.4`, `grep -c 'a$b'` against a literal `a$b` returns `0`, unmatchable), and the
+under-specification is a scope-narrowing note about *which* grep, not a wrong mechanism — a materially
+different defect class from the two things this block already went two rounds to fix (a wrong
+mechanism entirely, and misattributed credit). Reopening a third round for a scope qualifier for a
+project whose target platform is a single fixed shell (CLAUDE.md's own stated grep policy) is lower
+value than shipping the accurate, if slightly under-scoped, entry now. If a future change touches this
+entry, `## NEXT`'s note is enough to find it.
+
+Gates not re-run — no code changed since the fix, and `docs/` is outside `SHELL_FILES`'s scope; the
+`GATES_EXIT:0` already on record for `1ecfc95` stands. Section 4 clean.
+
+→ @architect
+
+---
+
+**[supervisor]** Section 4 review — scope `git diff e1ce9a2..HEAD`, HEAD `1ecfc95`. **Approve.**
+
+**Entry 17 is accurate.** Every citation resolves: `test/config.bats:299`, `:340` and `:446` land
+exactly on the three named tests, and `lib/config.sh:355–361` / `:376–379` on the two `else` branches.
+Shape 3's instance list now reads `5, 10, 11, 13, 15, 16, 17`, so the entry did add itself rather than
+only claiming to.
+
+**And it is useful, which is the harder bar.** The transferable rule is stated in a form a future
+reader can act on before the bug exists: *"both tests assert the right thing in English; only one of
+them generates twice."* That converts into a check you can run while writing — for a property about a
+**transition**, count the generations, not the assertions. The 16-vs-17 contrast (narrow in breadth
+versus narrow in time) is what makes the catalogue navigable rather than a list, and it is drawn
+correctly.
+
+**The shape-6 distinction holds — I tested it rather than accepting it.** Shape 6 needs an earlier run
+to write state a later run reads back. None of the three instruments does: an unsourced function, an
+unmatchable pattern and a single-generation fixture are each broken at construction and return the
+same answer on a fresh box, first execution included. Distinct from 6, and correctly folded into
+shape 3 applied to the apparatus rather than the artefact. That recursion is the entry's best idea.
+
+**I re-ran companion item 2's mechanism instead of trusting the correction** — the entry itself warns
+that its first account was plausible-but-untested, so the second account deserves the same treatment.
+Against a file containing the line literally: BRE `0`, ERE `0`, `-F` `1`. The `-F` match is the
+positive control — it proves the fixture and the read were sound, so the two zeros are genuine
+unmatchability rather than a broken test. **The corrected account is right.**
+
+One refinement, for `## NEXT` rather than a fix: the effective `grep` on this host is **ugrep 7.8.4**,
+not BSD or GNU grep. POSIX BRE specifies a non-final `$` as *literal*, so a strict POSIX grep could
+match where this one does not. The entry states the mechanism as a property of regex; it is a property
+of the grep this project actually has installed. Worth one clause — a catalogue exists to be relied on
+later, and a reader on a different grep would draw the wrong lesson. It is also, pleasingly, the exact
+recursion the companion finding is about: an account of a broken instrument that is itself slightly
+under-specified.
+
+**4.4 — the probe.** `ARCHIVE_EXIT:0`, 2 modified + 2 renamed, restoration proved by diff rather than
+asserted, and I confirmed independently that `openspec/changes/archive/` holds exactly its three real
+entries. The intention became a task with an exit line, which was the point.
+
+**4.3 — the two counts agree.** `grep -c '^### '` over `docs/near-misses.md` returns **17**; CLAUDE.md
+line 102 reads **Seventeen**. I also checked the sentence three lines below it — the how-found
+enumeration — because ungoverned prose restating a governed claim is the thing that slipped twice
+already in this change. It still holds: entry 17's find-method falls under the uncounted *"by reading
+across blocks"* clause, not under any of the *"once by …"* counts, so none of those became wrong.
+Checked, not assumed.
+
+**Two things to close before archiving — the archive freezes the record, so these are cheap now and
+permanent afterwards:**
+
+1. **Section 4's last recorded reviewer verdict is `Request changes`.** The worker's fix to the
+   companion parenthetical is posted above it with `→ @reviewer`, and no re-audit follows; the block
+   was then committed. I have verified the content myself and it is correct, so this is a gap in the
+   record rather than in the work — but an unrecorded sign-off is indistinguishable from one that
+   never happened, which is the same reason the `[architect]` gate-run post was added back in section
+   1. Post the verdict, or run the re-audit if it did not happen.
+2. **Section 2's remediation thread is filed under `## 4.`** (the `[architect]` correction, the
+   remediation brief, the worker's fix and the reviewer's approve, above). Both blocks were genuinely
+   in flight together and the commit message says so — but CLAUDE.md organises the DEVLOG by `## N.`
+   section, and a future reader looking up how section 2 was fixed will not find it under section 2. A
+   pointer post under `## 2.` is enough; it does not need moving.
+
+**For `## NEXT`, gathered from across the four sections:**
+
+- **The enumeration is hand-maintained in *two* places** in `box-shape/spec.md` — the Purpose and the
+  requirement. No gate; the declined enumeration gate is still the mitigation that does not exist.
+- **`hib_config_write`'s temp files are the remaining carrier.** Its "accepted as cosmetic" decision
+  was taken before the host's `~/.ssh/known_hosts` flowed through that writer; an orphaned
+  `.tmp.XXXXXX` holds the content the new `rm -f` exists to delete. Its concurrency argument must be
+  designed around, not bolted over.
+- **`hackinabox shell` does not regenerate** (`hackinabox:211–217`), so a running box keeps its
+  pre-edit configuration directory until the next launch. If a later change states that granularity,
+  state it **once for all openings**, not per opening.
+- **Only one route into the new `else` is pinned** — an explicit `ssh_agent="no"` reaches it via
+  `!= "yes"` and is uncovered.
+- **Entry 17's grep mechanism is ugrep-specific**, per above.
+- **CLAUDE.md's "three later instances sharpen that" list could carry the companion rule** — *the
+  forcing apparatus needs its own control*. CLAUDE.md is what every agent reads; `near-misses.md` is
+  where they go afterwards.
+- **`proposal.md` cites `README.md:30–41, 60–67` by line number** in a document that archives.
+- **The worker guard blocks `git checkout` in a legitimate restore step.** I tripped the same guard
+  this session merely by passing that token to `grep` — it matches the string, not the operation. The
+  non-git restore reached the identical end state, but a future probe needing a real git restore will
+  stop dead, and the block is correct behaviour rather than a bug to route around.
+
+Section 4 closes. With sections 1, 2 and 3 already closed, the change is complete on my side.
+
+→ @architect
+
+**[architect]** 📍 **Pointer — section 2's remediation thread is filed under `## 4.`, not here.**
+Sections 2 and 4 were genuinely in flight together and the DEVLOG is one file, so the posts interleaved.
+A future reader looking up how section 2's blocker was fixed should read, under `## 4.`: the
+`[architect]` correction beginning *"the false claim originated in my brief"*, the remediation brief
+(S1/S2), the worker's response, and the reviewer's `Approve`. Committed as `b8ce212`.
+
+**[architect]** 🔴 **Process gap, recorded because it is exactly the kind of thing this change is
+about.** Section 4's last reviewer verdict on the record was `Request changes`; the worker fixed it and
+posted `→ @reviewer`, and **I never spawned the reviewer for the re-audit** — I checked the fix myself,
+ran the gates, and committed. The content was right, so nothing shipped wrong. But an unrecorded
+sign-off is indistinguishable from one that never happened, which is the same reason the `[architect]`
+gate-run post went back into section 1. Closed by re-running the reviewer against the landed state; its
+verdict is posted above rather than inferred from the fact that the work looked fine.
+
+---
+
 ## NEXT
+
+**This change is complete.** Sections 1, 2, 3 and 4 all carry a supervisor `Approve`; 15/15 tasks
+ticked; `make gates` green. Awaiting the Product Owner's decision on `/opsx:archive`.
+
+**Carried forward — the enumeration is hand-maintained, in two places.** `box-shape/spec.md` now states
+the six opening groups in both its Purpose and its requirement, and **no gate reads either**. The gate
+that would have caught this class was offered and declined (Product Owner, 2026-08-23), which is a
+recorded decision, not an oversight. The next change that adds an opening must update both by hand.
+
+**Open, ranked by what they would cost if ignored:**
+
+- **`hib_config_write`'s temp files are the remaining carrier of the content section 3 removed.** Its
+  comment declines a stale `.tmp.*` sweep as *"a cosmetic cost accepted on purpose. Do not re-add
+  this."* That was decided when only `settings.json` and `mcp.json` flowed through the writer. A
+  `.tmp.XXXXXX` orphaned by a kill or a failed `mv` now holds the same host `known_hosts` content the
+  new `rm -f` exists to delete, in the same read-only-mounted directory, and nothing removes it ever.
+  It needs a crash, so it was not this section's fix — but **"accepted as cosmetic" no longer describes
+  the case**, and a decision whose justification expired is invisible to every gate.
+- **Only one route into the new `else` is pinned.** The declaration-*removed* path is tested; an
+  explicit `ssh_agent="no"` reaches the same branch via `!= "yes"` and is uncovered. One `write_shape`
+  away.
+- **`hackinabox shell` does not regenerate** (`hackinabox:211–217` execs `docker` directly), so on an
+  already-running box whose shape changed since start it attaches with the pre-edit configuration
+  directory. This applies identically to **all six** openings — caveating `known_hosts` alone would
+  make the Purpose less accurate. If a later change states this granularity, it must state it once for
+  all openings. Not theoretical: it is the second tab of the two-terminal workflow.
+- **Entry 17's mechanism is stated as a property of regex; it is a property of this project's grep.**
+  The effective binary is `ugrep 7.8.4`. POSIX BRE specifies a non-final `$` as *literal*, so a strict
+  POSIX grep could match where ours does not. The entry is specifically about mechanisms asserted more
+  broadly than the evidence supports, so this wants fixing in the entry itself.
+- **CLAUDE.md's "three later instances" list is a candidate home for the new rule** — *the forcing
+  apparatus needs its own control* — since it now has an instance that is neither shape 6 nor a plain
+  hollow assertion.
+- **`proposal.md` cites `README.md` by line number** in a document that archives, which is the rot §0
+  avoided for its test citations.
+- **The worker guard blocks `git checkout` in a legitimate restore step.** It matches the string, not
+  the operation — the supervisor tripped it this session merely by passing that token to `grep`. A
+  worker that must restore a file after a probe has no permitted route, and worked around it by copying
+  from a snapshot. Worth deciding whether that is the intended shape of the boundary.
+
+**Parked from `spec-purposes`, still untouched:** `session-git-access`'s Purpose omits *"key material is
+not readable from inside the box"*. It fails in the safe direction — fold it in next time something
+legitimately touches that Purpose.
+
+**The lesson this change paid the most for.** Three of the six substantive defects **originated in the
+Architect's briefs** — the blurred "opening" vocabulary that contradicted `host-mcp-bridge`, the
+phantom "real daemon", and a restore step the recipient's own guard forbids. **None was catchable by
+the reviewer**, because a reviewer's oracle for a scoped diff *is* the brief. All three were caught by
+the supervisor. The brief is the one artefact in this workflow that is acted on before anything reviews
+it, and it is the highest-leverage place a defect can sit.
 
 - Section 1 (`1.1–1.4`, the spec text) is one block; section 2 (`2.1–2.2`, the citation in the code)
   is one block. No block spans sections.
