@@ -81,23 +81,35 @@ assert_at_least_six_specs() {
   [[ "$output" == *"found only 0 spec file(s)"* ]]
 }
 
-@test "openspec/changes is excluded from discovery even when it holds spec.md files" {
-  changes_dir="$BATS_TEST_TMPDIR/openspec/changes/some-change/specs/some-cap"
-  mkdir -p "$changes_dir"
-  cat >"$changes_dir/spec.md" <<'EOF'
+@test "discovery reaches a nested capability and still excludes openspec/changes" {
+  root="$BATS_TEST_TMPDIR/openspec"
+  nested="$root/specs/identity/user-auth/spec.md"
+  changes="$root/changes/some-change/specs/some-cap/spec.md"
+  mkdir -p "$(dirname "$nested")" "$(dirname "$changes")"
+  cat >"$nested" <<'EOF'
+## Purpose
+Nested capability fixture, deeper than the flat layout, used only to pin that discovery is
+recursive rather than confined to the top level.
+
+## Requirements
+### Requirement: Something
+The system SHALL do something.
+EOF
+  cat >"$changes" <<'EOF'
 ## ADDED Requirements
 ### Requirement: Something
 The system SHALL do something.
 EOF
-  run discover_specs "$BATS_TEST_TMPDIR/openspec"
+  run discover_specs "$root"
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [[ "$output" == *"$nested"* ]]
+  [[ "$output" != *"$changes"* ]]
 }
 
 @test "every discovered capability spec has a non-empty ## Purpose without TBD" {
   while IFS= read -r spec; do
     run assert_purpose_says_something "$spec"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   done < <(discover_specs "openspec/specs")
 }
 
