@@ -1,15 +1,15 @@
 ## 1. The proposal path, and proving inertness
 
-- [ ] 1.1 Add a proposal-path helper to `lib/shape.sh` alongside `hib_shape_file`, deriving
+- [x] 1.1 Add a proposal-path helper to `lib/shape.sh` alongside `hib_shape_file`, deriving
       `<project>/.hackinabox/shape.sh` from a project directory. Keep `hib_shape_file` as the only
       place a *box name* becomes a path; the proposal path comes from the project directory instead.
-- [ ] 1.2 Add a test asserting the start path never sources a proposal: plant a proposal whose body
+- [x] 1.2 Add a test asserting the start path never sources a proposal: plant a proposal whose body
       has an observable side effect (writes a marker file), run the launcher's shape resolution, and
       assert the marker is absent.
-- [ ] 1.3 **Force 1.2.** Make the code source the proposal, confirm the test goes red naming the
+- [x] 1.3 **Force 1.2.** Make the code source the proposal, confirm the test goes red naming the
       marker, then revert. A never-red inertness test is the near-miss shape this project keeps
       producing — record the red output in the DEVLOG.
-- [ ] 1.4 Add a test that a project with no proposal resolves and starts exactly as before, so the
+- [x] 1.4 Add a test that a project with no proposal resolves and starts exactly as before, so the
       new path is optional rather than assumed.
 
 ## 2. `hackinabox adopt <box>`

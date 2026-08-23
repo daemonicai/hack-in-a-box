@@ -145,6 +145,22 @@ hib_shape_file() {
   printf '%s\n' "$HOME/.hackinabox/boxes/$name.sh"
 }
 
+# hib_shape_proposal_file PROJECT_HOST
+# Prints the host path to PROJECT_HOST's shape proposal
+# (<project>/.hackinabox/shape.sh — design.md decision 1). This is the
+# proposal's counterpart to hib_shape_file above, but it derives from a
+# *project directory*, never a box name: hib_shape_file stays the one place
+# a box name becomes a path, and a proposal has no box name to begin with
+# (design.md decision 8 — the start path finds the project from the
+# adopted shape, not the other way around). The launcher never sources
+# what this points at (spec: box-shape, "A shape proposal carried in the
+# project is inert"); it may only be read as bytes for a drift comparison.
+hib_shape_proposal_file() {
+  local project_host=$1
+  [[ -n "$project_host" ]] || die "project directory is empty"
+  printf '%s\n' "$project_host/.hackinabox/shape.sh"
+}
+
 # hib_shape_expand_path LABEL PATH
 # Expands a leading '~' the way a login shell would, then requires an
 # absolute result. Sourcing the shape file already gives unquoted `$HOME`

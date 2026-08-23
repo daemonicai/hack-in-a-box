@@ -35,6 +35,12 @@ setup() {
     source "$1/lib/shape.sh"
     hib_shape_container_path "$2"'
 
+  proposal_file_script='
+    set -euo pipefail
+    source "$1/lib/log.sh"
+    source "$1/lib/shape.sh"
+    hib_shape_proposal_file "$2"'
+
   dump_script='
     set -euo pipefail
     source "$1/lib/log.sh"
@@ -71,6 +77,7 @@ shape_file() { run env HOME="$scratch_home" bash -c "$file_script" _ "$repo_root
 expand() { run env HOME="$scratch_home" bash -c "$expand_script" _ "$repo_root" "$1"; }
 container_path() { run env HOME="$scratch_home" bash -c "$container_script" _ "$repo_root" "$1"; }
 resolve() { run env HOME="$scratch_home" bash -c "$dump_script" _ "$repo_root" "$1"; }
+proposal_file() { run env HOME="$scratch_home" bash -c "$proposal_file_script" _ "$repo_root" "$1"; }
 
 # --- module loading (no shape file involved at all) -----------------------
 
@@ -568,4 +575,51 @@ ssh_agent=yes'
   [ "$status" -ne 0 ]
   [[ "$output" == *"could not resolve the project directory"* ]]
   [[ "$output" != *"post-resolve marker"* ]]
+}
+
+# --- shape-adopt block 1.1-1.4: the proposal path is inert -----------------
+#
+# A project MAY carry a shape proposal at <project>/.hackinabox/shape.sh
+# (design.md decision 1). It is a session-writable file; hib_shape_resolve
+# is the start path's only sourcing point (lib/shape.sh header, "Result
+# contract"), and it must never source the proposal — only the adopted
+# shape at ~/.hackinabox/boxes/<name>.sh. This is proven by planting a
+# proposal whose body has an observable side effect (a marker file) and
+# asserting the marker is absent after resolution, per spec (box-shape,
+# "The launcher does not execute a proposal").
+
+@test "resolve: the start path never sources the project's shape proposal" {
+  local proposal_dir="$scratch_home/proj-with-proposal/.hackinabox"
+  local marker="$scratch_home/proj-with-proposal/marker"
+  mkdir -p "$proposal_dir"
+  write_shape "proposalbox" 'project="$HOME/proj-with-proposal"'
+  printf 'touch "%s"\n' "$marker" >"$proposal_dir/shape.sh"
+
+  resolve "proposalbox"
+  [ "$status" -eq 0 ]
+  [ ! -e "$marker" ]
+}
+
+@test "resolve: a project with no shape proposal resolves exactly as before" {
+  mkdir -p "$scratch_home/proj-no-proposal"
+  write_shape "noproposalbox" 'project="$HOME/proj-no-proposal"'
+
+  resolve "noproposalbox"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PROJECT_HOST=$scratch_home/proj-no-proposal"* ]]
+  [[ "$output" == *"MISSING_COUNT=0"* ]]
+}
+
+# --- hib_shape_proposal_file: the proposal's counterpart to hib_shape_file -
+
+@test "proposal_file: derives <project>/.hackinabox/shape.sh from a project directory" {
+  proposal_file "$scratch_home/some-project"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "$scratch_home/some-project/.hackinabox/shape.sh" ]]
+}
+
+@test "proposal_file: rejects an empty project directory rather than silently building a bad path" {
+  proposal_file ""
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"project directory is empty"* ]]
 }
