@@ -77,6 +77,12 @@ opening is rather than describing all of them as read-only mounts.
 - **THEN** the generated configuration directory and the `$HOME` volume are still listed
 - **AND** each is marked as an opening every box receives rather than one this box declared
 
+#### Scenario: An opening the shape no longer declares does not persist
+- **WHEN** a box that declared SSH agent forwarding is regenerated after that declaration is removed
+- **THEN** the copy of the host's `known_hosts` is not present in the box's generated configuration
+  directory
+- **AND** enumeration does not list it among the box's openings
+
 #### Scenario: A read-write opening is not reported as read-only
 - **WHEN** the Product Owner enumerates the openings of a box that forwards the SSH agent
 - **THEN** the agent socket is identified as read-write rather than as a read-only mount

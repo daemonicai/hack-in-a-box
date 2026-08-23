@@ -37,8 +37,12 @@ the same change, or the fix leaves the stale text alive in the place most likely
 - **No gate asserting the spec's enumeration matches `print_shape`'s output.** Offered and declined
   (Product Owner, 2026-08-23). Stated here so its absence is a recorded decision rather than an
   oversight: until it exists, this class of drift is caught only by a human reading both artefacts.
-- **No change to `print_shape`, the launcher, or any test's assertions.** If implementing this appears
-  to require one, the spec has been mis-corrected — stop and report, per CLAUDE.md §4.
+- ~~**No change to `print_shape`, the launcher, or any test's assertions.**~~ **Revised 2026-08-23 by
+  the Product Owner.** Struck rather than deleted, because the reasoning behind it was sound and the
+  circumstance that overturned it is the interesting part: the Non-Goal assumed any apparent need to
+  touch code meant the *spec* had been mis-corrected. Section 1's supervisor review found the opposite —
+  the spec's claim was right and `lib/config.sh` did not honour it. `print_shape` still does not change;
+  `lib/config.sh` does, under a new section 3.
 - **No change to `README.md`.** It is the artefact that was already right, and rewriting it to match a
   freshly corrected spec would destroy the independent account that exposed the defect.
 - **No change to `session-git-access` or `host-mcp-bridge`.** Both are correct; they are the evidence.
@@ -77,6 +81,21 @@ one most likely to be silently skipped, because the delta looks complete without
 derive each Purpose from its own file — is what propagated this defect, and it is still the right rule;
 its floor is that it inherits whatever the file says. Correcting requirement and Purpose together is
 what keeps the floor from being reached again here.
+
+**The `known_hosts` fix restores a symmetry rather than inventing one.** `gitconfig` already removes its
+generated file when the host's is gone (`lib/config.sh:368–372`), with a comment stating the principle:
+a regenerated directory never carries a file the host no longer has. `known_hosts` was written under the
+`ssh_agent` gate and never given the matching else branch. The fix applies the existing principle to the
+existing gap — not a new rule. *Alternative rejected:* weakening the spec to say the pair may persist.
+That documents the leak instead of closing it, and `README.md` already describes this copy as an opening
+the shape file never declares, so the honest artefact would once again disagree with the spec.
+
+**The test must be forced red before the fix.** `test/config.bats:299` asserts the right property and
+passes today, because it generates **once** on a clean scratch home while the property is about a
+**second** generation. Its gitconfig counterpart at `:419` generates twice and does catch the equivalent
+bug — the two fixtures side by side are the whole diagnosis. The new test must be observed failing
+against unfixed `lib/config.sh` and only then made to pass; a green run on a test that has never been
+red is exactly what this project's `docs/near-misses.md` says is not evidence.
 
 ## Risks / Trade-offs
 

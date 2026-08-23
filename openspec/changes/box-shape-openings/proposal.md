@@ -40,6 +40,23 @@ wrong spec verbatim. That note logged the defect as a miscount by one. It is thr
   access existed. The requirement's second sentence ("no ambient access to the **host** filesystem")
   is what carries the real meaning; the first should say so rather than rely on it.
 
+- **Scope extended by the Product Owner, 2026-08-23 — a behaviour fix in `lib/config.sh`.** The
+  supervisor's section-1 review found that `known_hosts` is written under
+  `if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]` with **no else branch**, while `gitconfig` twelve lines
+  below carries an explicit `rm -f` whose comment gives the reason — *"so a regenerated directory never
+  carries a file the host no longer has."* That reasoning was never applied to `known_hosts`. Forced
+  and reproduced: a box that once declared `ssh_agent="yes"` and no longer does keeps a copy of the
+  host's entire `~/.ssh/known_hosts` in the directory mounted read-only into every box start
+  (`lib/box.sh:211`), while `hackinabox shape` prints `SSH agent forwarded: no` and omits the line.
+  The launcher under-reports a live opening — the same defect class this change exists to correct, in
+  the code rather than the prose. Fixing it makes section 1's spec text true as written rather than
+  requiring it to be weakened.
+- **The existing test cannot catch this and must be replaced, not trusted.**
+  `test/config.bats:299` ("known_hosts is NOT written when ssh_agent is not declared") generates
+  **once** on a clean scratch home; the property is about a **second** generation. Its gitconfig
+  counterpart at `:419` generates twice and does catch the equivalent bug. The new test must be forced
+  red against the unfixed code before the fix lands.
+
 **Explicitly not in scope:** no gate asserting the spec's enumeration matches `print_shape`'s output.
 That was offered and declined (Product Owner, 2026-08-23) — it stays available as a follow-up, and
 until it exists this class of drift is still caught only by a human reading the two artefacts together.
@@ -61,10 +78,14 @@ None.
 
 - **Specs**: `openspec/specs/box-shape/spec.md` — Purpose and two requirements. No other spec changes;
   `session-git-access` and `host-mcp-bridge` are already correct and are the evidence the count is wrong.
-- **Code**: no behaviour change. `hackinabox:59`'s comment is corrected because it cites the stale
-  sentence; `print_shape` itself is right and stays as it is.
-- **Tests**: no new gate (see above). `test/spec-prose.bats` must still pass; its floor of 6 capabilities
-  is unaffected because no capability is added or removed.
+- **Code**: `hackinabox:59`'s comment is corrected because it cites the stale sentence; `print_shape`
+  itself is right and stays as it is. **`lib/config.sh` changes behaviour** (scope extension, above):
+  `known_hosts` gains the `rm -f` symmetry `gitconfig` already has, so a regenerated configuration
+  directory never carries a `known_hosts` the box no longer declares.
+- **Tests**: no enumeration gate (see above). One new test in `test/config.bats` pinning the
+  two-generation property, and `:299`'s single-generation fixture reconsidered in light of it.
+  `test/spec-prose.bats` must still pass; its floor of 6 capabilities is unaffected because no
+  capability is added or removed.
 - **Docs**: `README.md` needs no change — it is the artefact that was already right.
 - **Evidence this rests on**: a real `hackinabox shape spike50` run (`SHAPE_EXIT:0`, 2026-08-23,
   `ssh_agent="yes"`, host `~/.gitconfig` present), plus the named tests in `test/hackinabox.bats` that
