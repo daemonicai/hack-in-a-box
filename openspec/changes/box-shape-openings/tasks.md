@@ -28,8 +28,11 @@
       Describe what the requirement now means and name it; **do not paste the new sentence verbatim**,
       which would create a fresh citation to go stale. `print_shape`'s behaviour is correct and must
       not change.
-- [ ] 2.2 Confirm this change altered no behaviour: `git diff` touches only comments, `openspec/`, and
-      nothing else. In particular no test assertion changed. The branches not covered by the 2026-08-23
+- [ ] 2.2 Confirm **this block** altered no behaviour: its `git diff` touches only comments and
+      `openspec/`, and no test assertion changed. **Revised 2026-08-23** — as originally written this
+      task said "this change altered no behaviour", which section 3 made false: the `known_hosts` fix
+      in `lib/config.sh` is a deliberate behaviour change, approved by the Product Owner as a scope
+      extension (`b62f640`). Section 2 itself stays prose-only. The branches not covered by the 2026-08-23
       manual run stay pinned by the existing tests, cited here by name rather than line number:
       `hackinabox shape omits the SSH agent socket line when ssh_agent is not declared`,
       `hackinabox shape omits the known_hosts opening and GIT_SSH_COMMAND when ssh_agent is not declared`,
