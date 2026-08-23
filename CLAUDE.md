@@ -114,7 +114,9 @@ then propagated into a block brief as a prohibition, steering the work away from
 For anything timing-dependent, repeat until you have a *number*; and treat a recorded measurement as
 more dangerous than wrong code, because code gets reviewed while a measurement gets cited.
 
-Three later instances sharpen that, and the last two are about **measurements**, not code:
+Five later instances sharpen that. The second and third are about **measurements** rather than code;
+the last two are about the **instructions** the work is done from and the **apparatus** used to check
+it — neither of which any gate reads:
 
 - **Forcing the failure is per-assertion, not per-block** (entry 11). One guard in a block was
   genuinely forced red, and a *different* test in the same suite still passed against the function
@@ -132,6 +134,24 @@ Three later instances sharpen that, and the last two are about **measurements**,
   defence against this** — it is exactly what it defeats. Ask not only *"did I repeat it"* but *"did
   measuring change what the next measurement would see"*, and where state can accumulate, restore
   before re-measuring — checking that restoring **one** thing actually left it clean.
+- **The forcing apparatus needs its own control** (entry 17). Three instruments in one change agreed
+  with the hypothesis *for the wrong reason*: a repro whose validation function was unsourced and
+  silently no-opping, a `grep` whose mid-pattern `$` was read as an end-of-line anchor so it returned
+  `0` **both** before and after the fix, and a test whose fixture generated **once** for a property
+  about a **second** generation. None failed loudly. **A broken instrument fails silently *toward*
+  agreement**, because an answer that matches expectation is the one nobody re-checks — and from
+  inside the run, *"the check agrees"* and *"the check is broken in a way that always agrees"* are
+  indistinguishable. Give every forcing run something that must change if the apparatus really
+  executed. For a property about a transition, count the **generations**, not the assertions.
+- **The brief is the one artefact acted on before anything reviews it** (`box-shape-openings`).
+  Three separate defects in that change originated in the Architect's briefs, and **none was reachable by
+  the reviewer**, which is diff-local and validates the work *against* the brief — the brief is its
+  oracle, not its subject. Two contradicted facts established correctly earlier in the same session:
+  a parked warning that "opening" excludes network reach, and a measurement showing `hackinabox shape`
+  needs no Docker daemon. **Being right once does not protect you.** Before sending a brief, check
+  every factual claim against the source rather than against your own earlier summary; check any
+  command you instruct against the recipient's permission boundary; and say which claims are
+  load-bearing, so the reviewer knows what it cannot verify. All three were caught by the supervisor.
 
 The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
 writing a guard, a trap, a gate, or a test — the specific shapes recur.
@@ -246,6 +266,22 @@ see the section as a whole. Post it **before** any block of the section is commi
 1. **Brief the worker.** Post the brief to the DEVLOG (`[architect]`, under the block's `## N.`
    section): the block's tasks (`N.1`…`N.k`), the relevant spec excerpts, the binding ADR decisions
    that bind them, and the done-gates below. The worker shouldn't need to go hunting.
+
+   **Check the brief before you send it — nothing else will.** The reviewer is diff-local and audits
+   the work *against* the brief, so a false claim in the brief is invisible to it by construction and
+   arrives in the code with a review's blessing on top. Three separate defects in `box-shape-openings`
+   entered this way. Before sending:
+
+   - **Verify every factual claim against the source**, not against your own earlier summary of it.
+     Two of those three contradicted facts established correctly *earlier in the same session* —
+     being right once does not carry forward.
+   - **Check any command you instruct against the recipient's boundary.** `.claude/hooks/dmons-guard.sh`
+     blocks agents from git writes, `tasks.md`, the `Makefile`, `CLAUDE.md` and `.claude/`. A brief
+     telling a worker to `git checkout` a file is an instruction it cannot follow.
+   - **Say which claims are load-bearing**, so the reviewer knows what it is *not* able to verify and
+     can say so rather than silently treating your prose as ground truth.
+   - **Quote a measurement's scope, not just its result.** "Measured on a real daemon" and "measured
+     on a real box" are different claims, and the launcher's read-only commands touch no daemon at all.
 2. **Worker implements the block** and reports back, posting to the DEVLOG as it goes. If the boundary
    tripwire fired on its return, deal with that **before** step 3 — an unreviewed, ungated commit is
    not a starting point for a review.
