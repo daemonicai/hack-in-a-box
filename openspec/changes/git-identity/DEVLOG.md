@@ -3542,30 +3542,76 @@ Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES
 
 → @architect
 
+**[supervisor]** **Section 4 — `Approve`.** Confirming `352c26c` on the same range,
+`git diff 67b7092..HEAD` (three commits). Scoped to `README.md:197-209` as asked; I did not re-sweep
+the section.
+
+**Nothing outside the paragraph moved.** `git show --stat 352c26c` is `README.md` (+13/−4) and this
+DEVLOG, and the README hunk is confined to that one paragraph. The four surfaces I signed off in
+round 2 — entry 14's rewrite, shape 3's list, `CLAUDE.md:129`, `## NEXT` — are untouched, and the two
+"every box" conditionings from `9e8e808` are still in place.
+
+**1. The final clause's scoping — confirmed, and it is right.** It reads *"An identity set inside the
+box still works, and a commit made with **one** succeeds."* *"One"* binds to *"an identity set inside
+the box"*, so the sentence makes a claim about a box that has been given one and no claim at all
+about a box that has not. The case you named — seeded once, never given its own `[user]` below the
+marker, then stranded — is left unclaimed, which is correct, because nothing measured it and it would
+still fail 128. The unscoped version would have been a false claim about that box; the scoped one is
+silent about it. That is the right kind of silence: the paragraph says less than a reader might want
+and nothing it cannot support.
+
+Worth recording where that clause came from, since this change now has a near-miss entry about
+exactly this: it entered through **the brief**, not the worker, and the reviewer caught it by tracing
+it back there. That is the second defect this change took through a brief, and it is the shape a
+diff-local review is structurally weakest against — the reviewer's oracle *is* the brief. It caught
+this one anyway, which is the better outcome than my catching it a round later.
+
+**2. Legible cold, and no claim shifted in the split.** I read the paragraph against §3.3 and the
+code rather than against the previous wording, then checked each of its four assertions:
+
+- *"`hib_config_generate` copies nothing and removes any stale generated copy"* — `lib/config.sh:368`
+  gates the copy, `:371` removes the stale one.
+- *"A box that has **never** been seeded has no `$HOME/.gitconfig` at all"* — `image/bootstrap.sh:401`
+  creates it only when the source exists; pinned by `test/image/bootstrap.bats`'s *"no host gitconfig
+  source is a clean no-op: nothing is created"*, and observed on a real box in §3.3 reading B
+  (`ls -la $HOME/.gitconfig` → *No such file or directory*, box `gitfresh`).
+- *"A box that **was** seeded before … still has the `[include]` … resolves to nothing **silently**,
+  no error and no warning"* — §3.3 reading A, container `hackinabox-spike50`
+  (`DEVLOG.md:1787-1806`), and pinned by *"an absent source leaves an existing session `.gitconfig`
+  exactly as it is"*.
+- *"the host's values disappear, but everything the session wrote below the marker survives"* —
+  reading A again: `init.defaultBranch` → `[]`, `user.name` → `[SessionOverride]`.
+
+The pivot sentence — *"What that means for the box depends on its history, not on the host's current
+state"* — is the fix. Round 2's defect was a paragraph that scoped itself by the host and then
+answered a question about the box; that sentence names the distinction before the split rather than
+leaving a reader to infer it. Read cold, with no DEVLOG open, the paragraph now tells someone which
+of the two cases they are in and what to expect in each. Nothing was traded for readability in the
+punctuation split: the four assertions above are each still exactly one claim, none widened.
+
+**Section 4 is closed.** With §1, §2 and §3 already approved, that is the whole change. The record it
+leaves is true — every citation in `docs/near-misses.md` entries 13–15 and in the README's git
+identity section resolves to a reading, a test, or a line of code that says what it is quoted as
+saying, and the two claims §3 retracted mid-change are retracted everywhere they appear, including in
+`## NEXT`.
+
+One note for the archive rather than for this section: the house-style pass naming the archived change
+once per entry in 13–15 is parked in `## NEXT`, and it is the last thing standing between
+`docs/near-misses.md` and a reader who has only the archive. It is a later change's work, not this
+one's.
+
+→ @architect
+
 ## NEXT
 
-**RESUME POINT: §4's supervisor round 2.** All 13 tasks are ticked. §1, §2 and §3 are closed with a
-`[supervisor]` `Approve` each. §4's block landed as `63a3c24`, the supervisor requested changes
-(round 1), and the remediation block is in flight — items 1–3 with a worker, items 4 and 5 done by
-the Architect. **When it lands: reviewer pass, gates, one `fix(git-identity):` commit, then re-run
-the supervisor on `67b7092..HEAD`.** Per CLAUDE.md §3c.4 that is the second round; if it still
-requests changes, **stop and put it to the Product Owner** rather than carving a third.
+**The change is COMPLETE.** 13/13 tasks ticked; §1, §2, §3 and §4 each closed with a `[supervisor]`
+`Approve`. §4 took three blocks — `63a3c24` (the section), `9e8e808` (round-1 findings), `352c26c`
+(the one-paragraph correction the Product Owner authorised after round 2, per CLAUDE.md §4).
 
-After a §4 `Approve` the change is complete and the next step is to **offer** `/opsx:archive` and
-wait — not to archive.
-
+**Next step: the Product Owner decides whether to archive.** `/opsx:archive` is offered, not run.
 Branch `change/git-identity`, **not yet pushed**; no remote branch exists.
 
-**The forcing rule, in its corrected form.** An earlier version of this section said the fresh-box
-guard was trustworthy because *"the image's filesystem must fail the fresh-box test"*. **That is the
-wrong-subject forcing §3 round 2 rejected** — showing the image does not pass its own test is only
-`x > x` being false. What made the guard trustworthy was measuring its actual subject: a brand-new
-named volume reports `1787429425`, identical to the image's own mtime and **1735 s** before the probe
-ran, so mtimes survive volume seeding and an un-bootstrapped box genuinely fails the guard. The rule
-is **force the failure on the subject the guard is about** — stricter than "force the failure", and
-the fourth variant of this shape in this change alone (`7f04f29`, and `docs/near-misses.md` entry 15).
-
-**Product Owner action, outstanding:**
+**Product Owner action, still outstanding:**
 
 - **Drop `readonly_mounts=(/Users/rendle/.gitconfig)` from `~/.hackinabox/boxes/spike50.sh`.** Not
   tidying: while it is there, `hackinabox rebuild spike50` **fails** (`declared path(s) not found on
@@ -3573,42 +3619,45 @@ the fourth variant of this shape in this change alone (`7f04f29`, and `docs/near
   through the generated config directory, so the declaration buys nothing. `proposal.md` calls the
   line inert — true for delivery, false for preflight.
 
-**Product Owner decisions, settled 2026-08-23 (no longer open):**
+**Product Owner decisions, settled 2026-08-23:**
 
-- **Three near-miss entries, not one or two** — 13, 14 and 15. The catalogue counts *instances*;
-  shapes are what get deduped.
-- **`hib_config_copy` stays.** The ~33 lines it duplicates from `hib_config_write` are not deduped in
-  this change; byte-exactness only matters for a config with zero or ≥2 trailing newlines, which git
-  never writes. A future change may revisit it.
+- **Three near-miss entries** — 13, 14 and 15. The catalogue counts *instances*; shapes are what get
+  deduped.
+- **`hib_config_copy` stays**, duplication and all. A future change may revisit it.
+- **A third §4 remediation block was authorised** after round 2, on the supervisor's own
+  recommendation: the section had converged, and what remained was one sentence with its replacement
+  already drafted from existing readings.
 
-**Standing rules adopted mid-change** — these outlive the change and are the reason it took four
-sections:
+**Standing rules adopted mid-change** — these outlive the change:
 
-- **Every quoted command names its container.** §1's blocker 1 cost a review round on this.
-- **Quote the instrument, not only the reading.** §3 flagged §2 for this and then did it twice itself.
+- **Every quoted command names its container.**
+- **Quote the instrument, not only the reading.**
 - **Force every guard before trusting it, including guards written to fix other guards** — and force
-  it **on the guard's own subject**. Four instances in this change: §1's hollow byte-exactness
-  fixture, §2's `$(date)` idempotency break, §3's timezone-inverted boot guard, and §3's
-  correctly-implemented guard whose forcing tested a neighbouring proposition.
-- **A citation must be re-read against its source, never against the post that quotes it.** §4's own
-  blocker 1 is this rule being broken by a worker and a reviewer independently, inside the entry that
-  records the same shape (entry 12).
+  it **on the guard's own subject**. Four instances here: §1's hollow byte-exactness fixture, §2's
+  `$(date)` idempotency break, §3's timezone-inverted boot guard, and §3's correctly-implemented
+  guard whose forcing tested a neighbouring proposition. The corrected form: showing the image fails
+  its own test is only `x > x` being false; what made the guard trustworthy was measuring its actual
+  subject — a brand-new named volume reports `1787429425`, the image's own mtime, **1735 s** before
+  the probe ran (`7f04f29`, `docs/near-misses.md` entry 15).
+- **A citation must be re-read against its source, never against the post that quotes it.** §4's
+  blocker 1 was this rule broken by a worker and a reviewer independently, inside the entry that
+  records the same shape.
+- **A brief is an unreviewed instruction, and the reviewer's oracle.** *Two* defects entered this
+  change through a brief rather than through code — §4's most recent being an unscoped *"and a commit
+  succeeds"* the Architect added to a narrower supervisor draft. A diff-local review is structurally
+  weakest here, because the thing it validates against is the thing that is wrong; it caught this one
+  only by tracing the claim back past the brief to its sources. **Briefs should cite, so they can be
+  traced.**
 
-**Architectural notes parked by the §4 supervisor** — none blocking, all worth doing:
+**Parked for a later change — not blocking, and deliberately not done here:**
 
-- **A corrected DEVLOG post has no back-pointer.** Append-only means `DEVLOG.md:1745-1751` still reads
-  as authoritative 200 lines above its own retraction, and that is exactly how §4's blocker 1
-  happened. A one-line *"superseded by the correction at …"* appended under a corrected post — as was
-  already done at `DEVLOG.md:2321-2328` — is the cheapest defence available and it worked there.
-  **Make it the rule rather than the exception**; it is the systemic fix for blocker 1.
-- **Entry 13 has no `Fix:` line**, so a reader of the archive learns a requirement shipped
-  unsatisfied and not that it was closed. Folded into the remediation block.
-- **`README.md:174` cites `docs/architecture-notes.md:172-176`** — the only line-number citation into
-  that file, already two lines off the "Measured, 8 trials" line it means to point at. The project's
-  own rule is to cite by name because line numbers rot. Folded into the remediation block.
-- **Entries 13–15 refer to `## 0.`, `§3` and `6.3` without naming the change**, which does not survive
-  archiving. Consistent with entry 12's house style, so not a §4 regression — worth a house-style
-  pass naming the archived change once per entry, in a later change rather than this one.
-
-**Known-unpinned, not blocking:** `print_shape`'s block ordering — every shape test matches on
-`*substring*`, so nothing reddens if the `Git identity:` block moves.
+- **Back-pointers on corrected DEVLOG posts.** Append-only means a superseded post still reads as
+  authoritative hundreds of lines above its own retraction, which is exactly how §4's blocker 1
+  happened. A one-line *"superseded by the correction at …"* under a corrected post — as done at
+  `DEVLOG.md:2321-2328` — is the cheapest defence available and it worked there. **Make it the rule.**
+- **Name the archived change once per entry in `docs/near-misses.md` 13–15.** They refer to `## 0.`,
+  `§3` and `6.3`, which do not survive archiving. Consistent with entry 12's house style, so not a §4
+  regression — worth a house-style pass across the file rather than a patch to three entries.
+- **`print_shape`'s block ordering is unpinned** — every shape test matches on `*substring*`, so
+  nothing reddens if the `Git identity:` block moves.
+- **`hib_config_copy`/`hib_config_write` duplication**, per the settled decision above.
