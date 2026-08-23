@@ -1,7 +1,11 @@
 # box-state Specification
 
 ## Purpose
-TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+A box behaves like a durable machine rather than a disposable one: conversation history, package
+caches and an updated Claude Code survive both restart and rebuild, and authenticating is a cost
+paid once per box, not per session. What makes that durability safe is a start-time bootstrap that
+idempotently creates what is missing and appends what is absent, paired with a deliberately narrow
+prune limited to superseded Claude Code installs.
 
 ## Requirements
 

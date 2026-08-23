@@ -1,7 +1,11 @@
 # session-git-access Specification
 
 ## Purpose
-TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+A session can commit and push the project it works on, authored under the Product Owner's own git
+identity, with no prompt for either. The credential and the identity it commits under both arrive
+as declared openings sourced from the host rather than ambient access or invented values, and the
+launcher checks the credential is usable before a session ever starts rather than letting the
+failure surface at the moment of pushing.
 
 ## Requirements
 

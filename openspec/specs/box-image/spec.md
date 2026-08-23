@@ -1,7 +1,11 @@
 # box-image Specification
 
 ## Purpose
-TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+The base image gives every box a non-root user with unrestricted in-box privilege and a shell
+environment where a tool a session installs keeps resolving in later shells, whether interactive or
+not. It stays deliberately minimal so project-specific toolchains belong in per-project images built
+on top of it, and anything it installs lives outside the persisted home so a rebuild actually
+delivers an update rather than being masked by an already-seeded volume.
 
 ## Requirements
 

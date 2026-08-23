@@ -1,7 +1,11 @@
 # box-shape Specification
 
 ## Purpose
-TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+A box's shape is the fixed set of openings it is given: exactly one writable directory, and every
+other opening — read-only mounts, exposed MCP servers — declared rather than discovered. That's
+fixed at creation, outside anywhere a session can write, and a session can change everything inside
+it freely but never the shape itself; changing the shape is the Product Owner's act, done outside
+the session.
 
 ## Requirements
 
