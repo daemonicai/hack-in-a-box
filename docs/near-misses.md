@@ -15,14 +15,14 @@ archived change — which is where nobody looks.
 
 ## The shapes that recur
 
-Six distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
+Eight distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
 
 1. **Scoped to nothing.** The check runs, passes, and covers almost none of the material — because
    its scope was derived from what existed when it was written. Instances 1, 7.
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
-   10, 11.
+   10, 11, 15.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7, 12.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -30,6 +30,13 @@ Six distinct mechanisms so far. Recognising the shape is faster than rediscoveri
 6. **The measurement changed the state it was measuring.** Answering the prompt wrote the key that
    suppresses it into the box's own `$HOME`, so every later run agreed with the run that answered it
    for a reason that run had created. Instance 12.
+7. **The harness supplied the missing precondition.** The check runs against a setup that hands the
+   subject exactly what production does not, so the requirement being checked can be violated and
+   the check still passes. Instance 13.
+8. **The harness read before production had finished.** Shape 7 inverted: instead of a harness
+   supplying what production lacks (a false positive), the harness reads the subject before an
+   asynchronous step production depends on has completed, so a correct fix looks exactly like a
+   failure (a false negative). Instance 14.
 
 **Shape 6 outranks the rest.** This project's standing defence against a lucky single reading (entry
 9) is *repeat until you have a number* — and shape 6 is exactly what defeats that defence. Runs 6
@@ -42,14 +49,16 @@ instance 12's box was restored by cleaning `skipDangerousModePermissionPrompt` f
 that alone still left it dirty — `hasCompletedOnboarding` and the credential store were untouched, so
 login and onboarding stayed invisible to the instrument a second time.
 
-Six fixes in this project introduced the next blocker — counting only ones whose introduced defect
+Seven fixes in this project introduced the next blocker — counting only ones whose introduced defect
 actually landed, not the two §9 drafts a reviewer caught before they landed: instances 4 and 6; a
 temp-file sweep added to tidy a cosmetic leftover that could delete a concurrent run's in-flight file;
-and three from §9's own remediation work — the spec fix's "after a first session has run" predicate
+three from §9's own remediation work — the spec fix's "after a first session has run" predicate
 (`435952d`), the flag-citation range widened past its target (`e31bed7`), and the S1 retraction's
-README claim (also `e31bed7`), each caught downstream by the supervisor. **Fix rounds are not safer
-than the code they repair; they are less reviewed.** Twice the correct answer turned out to be
-deleting the mechanism rather than repairing it — both times it was solving a problem nobody had.
+README claim (also `e31bed7`), each caught downstream by the supervisor; and one from this change's
+own §3 remediation — the fix for instance 14 (wait for the bootstrap) introduced instance 15 (a
+timezone-inverted guard that never waited). **Fix rounds are not safer than the code they repair;
+they are less reviewed.** Twice the correct answer turned out to be deleting the mechanism rather
+than repairing it — both times it was solving a problem nobody had.
 
 ---
 
@@ -325,6 +334,110 @@ both-directions control.
 correct, original citation range (`:149-151`); the polluted `$HOME/.claude/settings.json` key
 removed before re-measuring; `README.md` and the spec's bypass-permissions clauses struck,
 keeping only the workspace-trust half, which the four-flag re-measurement confirms independently.
+
+---
+
+### 13. The verification supplied the missing identity
+
+**This change's own predecessor task.** `6.3` (archived, verifying that a session can commit from
+inside a box) ran `git -c user.name=... -c user.email=... commit`. The `-c` overrides supplied
+precisely the identity the box did not have, so the check **could not fail while the requirement was
+violated**. Measured in this change's own `## 0.`, against container `hackinabox-spike50`:
+
+```
+$ git config --get user.name
+GETNAME_EXIT:1
+$ git commit -m "negative control"
+Author identity unknown
+...
+fatal: unable to auto-detect email address (got 'hib@c191e6277b73.(none)')
+COMMIT_EXIT:128
+```
+
+against a positive control run seconds later, in the same repo, with the `-c` overrides `6.3` used:
+`COMMIT_C_EXIT:0`, `Rendle <rendle@gmail.com>`. That pair is the whole finding — the only thing
+standing between the negative and positive readings is the identity the overrides supply, and `6.3`
+always supplied it, so it could never observe the 128.
+
+**Found by:** writing this change's proposal — reading the merged requirement in `openspec/specs/`
+against the box's actual behaviour. Not by any gate, reviewer or supervisor.
+**Cost:** a requirement shipped **unsatisfied** into `openspec/specs/`, and stayed there until this
+change.
+
+---
+
+### 14. The harness read the box before its bootstrap had finished
+
+**Section 3, the positive control for `3.2`.** `hackinabox rebuild` returns once the container has
+**started**, not once the entrypoint's bootstrap has **finished**. A `docker exec` against
+`hackinabox-spike50` landed inside that gap: a deliberately damaged config seed came back
+byte-identical to the damage, which read as the state-3 case §2 wrote a test for specifically
+**failing in production** — for a few minutes, a real defect.
+
+It was the measurement. The container's own timestamps showed why: `StartedAt=…58.089`, then
+`.bashrc` at `…58.281`, `CLAUDE.md` at `…58.284`, `.gitconfig` at `…58.288` — three bootstrap writes
+3–7ms apart, in `bootstrap.sh`'s own top-level call order, all **after** the read that reported the
+failure. The bootstrap ran; the read landed before it got there. Repeated until it was a number
+rather than one lucky reading (near-miss 9's own lesson): across three rebuilds of
+`hackinabox-spike50`, the gap between `rebuild` returning and the seed being present was **159 ms,
+122 ms and 125 ms** — an observed range over n=3, explicitly not a bound.
+
+This is entry 13's shape, inverted. 13 is a harness supplying what production lacks — a false
+**positive**. This is a harness reading before production has finished — a false **negative**. Both
+are the harness, not the code under test, deciding the result.
+
+**Found by:** re-reading a failing control instead of accepting it, during §3.
+**Cost:** one falsely-reported defect during §3 (the state-3 restore control's initial reading).
+
+---
+
+### 15. The guard written to close entry 14 was itself unfalsifiable
+
+**Section 3's remediation.** The first "wait for the bootstrap" discriminator compared a seeded
+file's mtime against the container's `StartedAt`, parsed with `date -j -f` — **as local time,
+against Docker's own UTC**. The threshold therefore sat an hour in the past, so the wait condition
+was true on its first evaluation, every time: `polls=0` on every run, the parsed-local-vs-correct-UTC
+difference **exactly 3600** seconds:
+
+```
+$ raw StartedAt = 2026-08-22T20:19:48.65628736Z
+$ date -j -f ... (local, my bug) = 1787426388
+$ date -u -j -f ... (UTC, correct) = 1787429988
+$ difference                      = 3600 seconds
+```
+
+A guard written specifically to fix an unfalsifiable measurement was itself unfalsifiable, and it
+reported `[boot complete]` the whole time it was doing nothing of the kind. This is the sharp part
+of the entry: the fix *for* an unfalsifiable check does not automatically inherit falsifiability.
+
+Replaced with two timezone-free discriminators: a fresh box's `.bashrc` mtime against **the image's
+own** (`docker run --rm --entrypoint stat hackinabox-base:latest -c %Y /home/hib/.bashrc`), and,
+across a recreate, the same file's mtime at nanosecond precision, before against after. The first
+replacement's own forcing was, on its first attempt, itself on the wrong subject — it showed only
+that the **image** does not pass its own test (`x > x` is false), not that an **un-bootstrapped
+volume** does. The bridge between the two ("a new volume seeds from the image, so an un-bootstrapped
+box carries exactly the image's mtime") had been asserted, not measured, and a copy-time-stamping
+volume-seed semantic would have let a broken guard pass by roughly nineteen minutes' margin without
+anyone noticing. Forced properly on the actual subject — a brand-new named volume, entrypoint
+bypassed so no bootstrap could run — it returned the image's own constant exactly (`1787429425`,
+1735 seconds before the reading, ruling out a copy-time coincidence): mtimes survive volume seeding,
+so an un-bootstrapped fresh box (box `gitfresh`) genuinely fails the guard and a bootstrapped one
+genuinely passes it. Only then was the replacement trustworthy.
+
+15 belongs to **existing shape 3** (an assertion that cannot fail); added to its instance list.
+
+**Cost:** contained to the remediation pass itself — no reading was ever taken against the hollow
+guard, so nothing false shipped on its account. But closing it did not end there: the very
+replacement written to fix it inherited a version of the same flaw one layer down (its own forcing
+tested the image against itself, not an un-bootstrapped volume), caught only by the supervisor in
+round 2 of §3's review. Because round 2 was already spent, CLAUDE.md's two-round cap left no third
+remediation block to carve — §3 closed only via a single Product Owner-run probe outside the normal
+review loop, on the supervisor's recommendation.
+**Found by:** reading the numbers the guard emitted (`polls=0`, difference 3600) rather than its own
+`[boot complete]` label; the replacement guard's own wrong-subject forcing was then caught by the
+supervisor, reading what the forcing's command actually exercised rather than its stated verdict.
+**Fix:** the timezone-free `.bashrc`-mtime discriminators above, with the first one's forcing
+corrected to the actual subject (a brand-new volume) and re-measured before being trusted.
 
 ---
 

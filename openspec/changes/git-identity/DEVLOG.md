@@ -2450,6 +2450,317 @@ in `4f05527..HEAD`: 967 lines of DEVLOG and 64 of `tasks.md`, nothing else.
 
 **§4 is not open.** The Product Owner asked to stop before it; `## NEXT` carries its full brief.
 
+## 4. Record and document
+
+**[architect]** Base: 67b7092 — §4 records this change's three near-misses in `docs/near-misses.md`
+(entries 13, 14, 15 + a new shape) and documents in `README.md` what a box does with the host's git
+config. Documentation only: **no file under `lib/`, `image/`, `hackinabox` or `test/` changes in this
+section.** One block, 4.1–4.3.
+
+**[architect]** Product Owner decisions settled before briefing (2026-08-23), both inputs `## NEXT`
+parked:
+
+1. **Three entries, not one or two** — 13, 14 and 15. The catalogue counts *instances*; shapes are
+   what get deduped. Each of the three was found separately, by a different means, at a separate
+   cost.
+2. **`hib_config_copy` stays as it is.** The ~33 lines it duplicates from `hib_config_write` are not
+   deduped in this change: byte-exactness only matters for a config with zero or ≥2 trailing
+   newlines, which git never writes, and the stale-`.tmp.*` prohibition is now recorded in both
+   places. **Out of scope for §4** — §4 touches no code.
+
+**[architect]** Brief for block 4.1–4.3 → @worker.
+
+**Scope.** Exactly two files: `docs/near-misses.md` and `README.md`. Nothing else. `CLAUDE.md` also
+needs its instance count moved off "Twelve" — **that one is mine, not yours**; the guard blocks you
+from it and you should not attempt it. Do not touch `tasks.md`, the `Makefile`, or any code or test.
+
+---
+
+### 4.1 + 4.2 — `docs/near-misses.md`
+
+Read the whole file first, and match the house style of entry **12** (`### N. <one-line title>`, then
+a body, then bolded **Cost:** / **Found by:** / **Fix:** lines, then a `---`). Three new catalogue
+entries, appended in order after entry 12, plus shape work in `## The shapes that recur`.
+
+**Entry 13 — the verification supplied the missing identity.**
+`6.3` (a task in the *previous*, already-archived change) verified committing from inside a box by
+running `git -c user.name=... -c user.email=... commit`. The `-c` overrides supplied precisely the
+identity the box did not have, so the check **could not fail while the requirement was violated**.
+The box's real behaviour was `git commit` exiting **128** with `Author identity unknown` — which is
+what §3.1 of this change measured, as its negative control, before the fix landed (see `## 0.` and
+`## 3.` of this DEVLOG for both readings; quote them, and name the container as `## 3.` does).
+- **Found by:** writing this change's proposal — reading the merged requirement in
+  `openspec/specs/` against the box's actual behaviour. Not by any gate, reviewer or supervisor.
+- **Cost:** a requirement shipped **unsatisfied** into `openspec/specs/`, and stayed there.
+
+**Entry 14 — the harness read the box before its bootstrap had finished.**
+`hackinabox rebuild` returns when the container has **started**, not when the entrypoint's bootstrap
+has **finished**. Measured at **122 ms, 125 ms and 159 ms over three runs** — write that as an
+observed **range over n=3, explicitly not a bound**; do not round it, do not describe it as "~150ms",
+and do not present it as an upper limit. A read taken inside that window sees an un-bootstrapped box,
+and **that is indistinguishable from the feature being broken**. It cost one falsely-reported defect
+during §3 (§3.2's state-3 control initially read as a failure).
+- Say explicitly that this is **entry 13's shape inverted**: 13 is a harness supplying what
+  production lacks — a false *positive*; 14 is a harness reading before production has finished — a
+  false *negative*. Both are the harness, not the code, deciding the result.
+- **Found by:** re-reading a failing control instead of accepting it, during §3.
+
+**Entry 15 — the guard written to close entry 14 was itself unfalsifiable.**
+The first "wait for bootstrap" guard compared file mtimes against Docker's `StartedAt`, parsed as
+**local** time while Docker emits **UTC**. The threshold therefore sat an hour in the past, so the
+wait never waited: `polls=0` on every run, the discrepancy exactly **3600**. This is the sharp part —
+**a guard written specifically to fix an unfalsifiable measurement was itself unfalsifiable**, and it
+reported success the whole time.
+- **Found by:** reading the *numbers* the guard emitted, rather than the guard's own "boot complete"
+  label.
+- **Fix:** replaced with a timezone-free discriminator — the box's `.bashrc` mtime against the
+  **image's** own, plus a nanosecond before/after comparison across a recreate — and **forced before
+  use**: the image's own filesystem must *fail* the fresh-box test, and was observed failing it. That
+  forcing is the only reason the replacement is trustworthy; say so.
+- 15 belongs to **existing shape 3** (an assertion that cannot fail). Add `15` to shape 3's instance
+  list.
+
+**The shapes section.** Add **shape 7 — the harness supplied the missing precondition**: the check
+runs against a setup that hands the subject what production does not, so the requirement can be
+violated and the check still pass. Instance 13. State in shape 7, or immediately beside it, that
+entry 14 is its inverse (the harness reading before production has finished) — whether that is a
+sub-clause of 7 or its own shape 8 is **your judgement**; make it, and say which you chose and why in
+the DEVLOG. If you add shape 8, the count moves accordingly.
+- **Update the opening count line**, currently `Six distinct mechanisms so far.` (line 18), to
+  whatever the new total actually is. Count the numbered items you leave behind; do not assume.
+- **4.2 is explicit that entry 13 is _not_ shape 6.** Nothing is mutated and no guard goes unforced —
+  the harness simply hands the box what production does not. If you find yourself writing that 13 is
+  shape 6, stop and post a `❓ @architect`.
+- Check the *other* existing shapes for ones 13/14/15 also belong to, and add the numbers to those
+  instance lists too. Shape 3 for 15 is the one I am certain of; audit the rest yourself rather than
+  taking my word as the complete set.
+- The `Six fixes in this project introduced the next blocker` paragraph (line 45) is a **second,
+  separate count** in the same section. Entry 15 is exactly that pattern — a fix introducing the next
+  defect. Update that count and its list too, and say in the DEVLOG that you did.
+
+### 4.3 — `README.md`
+
+Find where `README.md` already describes what reaches a box and add the git-identity material there;
+do not start a detached section if an existing one owns this subject. Every claim below is settled —
+several were wrong earlier in this change and were retracted — so **write them as given** and raise a
+`❓ @architect` rather than rephrasing one into something stronger.
+
+- The host's `~/.gitconfig` is copied **wholesale** into the generated config directory and delivered
+  into the box as an **`[include]`** in `$HOME/.gitconfig`. The box's copy is **writable**:
+  `git config --global` inside a box works, and lands *below* the marker.
+- Host edits arrive at the **next `hackinabox <box>` invocation** — that regenerates before starting,
+  so a second invocation against an already-running container refreshes a **live** session with no
+  restart. It is **not** "live", and **not** "read from the host at every git invocation": that claim
+  was wrong and is retracted in `## 2.` of this DEVLOG. Cite `docs/architecture-notes.md:172-176`
+  (0/8 over eight trials for the directory mount, vs 4/8 single-file) for the propagation property.
+  §2's own probe is n=1 and corroborates it — it does not establish it, so do not cite §2 as the
+  evidence.
+- **`git config --global --list` and `git config --global <key>` do not follow includes**, so they do
+  not show host values; plain `git config --list` / `git config <key>` does. Call this out
+  prominently — it is the single most likely thing to be mistaken for a bug, and it misled the
+  Architect during §2 at the cost of a near-rejection of the correct design.
+- **`git config --global --unset` of a _host_ value fails**, because that value lives in the
+  read-only include. Setting it to something else works.
+- An **LFS repo needs `git-lfs` from the project's own Dockerfile**, per the toolchain rule. Point at
+  wherever `README.md` already states that rule rather than restating it.
+- A host config referencing **host-only tooling** — a macOS credential helper, a signing key — will
+  not work inside a box.
+- **Limit, by design:** `hib_config_gitconfig_path` reads `~/.gitconfig` **only**. A host using
+  `$XDG_CONFIG_HOME/git/config` is reported *"absent on this host"* by `hackinabox shape` — false
+  about that host, but not a launch failure. `design.md` decision 1 names `~/.gitconfig`
+  deliberately; document it as a known limit, not as a bug.
+- The **macOS system** git config (`credential.helper = osxkeychain` on this host) is **not** copied,
+  and must not be — so a box's effective config still differs from the host's.
+- Frame "wholesale" as a **standing commitment to copy whatever is there next time** — an `[include]`,
+  a credential helper, an `excludesfile` on some future host — i.e. content handed *into* a box, not
+  a weakening of the boundary around the host.
+
+---
+
+### Binding rules for this block
+
+- **Every quoted command names its container.** §1's blocker 1 cost a review round on exactly this.
+- **Quote the instrument, not only the reading.** §3 flagged §2 for this and then did it twice
+  itself. If you cite a number, cite the command that produced it.
+- **Do not soften or strengthen a settled claim.** The retractions above are load-bearing; a claim
+  restored to its wrong-but-natural phrasing is a regression, and it is the exact defect entry 12
+  records.
+- **Verify every citation against the file it cites** before you write it —
+  `docs/architecture-notes.md:172-176`, `design.md` decision 1, the DEVLOG readings, the shape and
+  line numbers in `docs/near-misses.md`. Entry 12 exists because a citation was transcribed rather
+  than re-read, and no gate reads a citation against its source.
+- If a number or claim in this brief disagrees with what you find in the files, **the files win** —
+  post `❓ @architect` and stop. Briefs are unreviewed instructions; a defect in this brief is
+  invisible to the reviewer, who validates your work against it.
+
+**Done-gates:** `make build` → `BUILD_EXIT:0`, `make test` → `TEST_EXIT:0`, `make format` →
+`FORMAT_EXIT:0`, `make lint` → `LINT_EXIT:0`, `make validate` → `VALIDATE_EXIT:0`. Report the exit
+lines verbatim; do not summarise them. No box is ticked and nothing is committed by you.
+
+**[worker]** Implemented block **4.1–4.3**. `docs/near-misses.md` and `README.md` only — verified
+every citation against its source before writing (§0, §2, §3 of this DEVLOG,
+`docs/architecture-notes.md:172-176`, `design.md` decision 1) rather than transcribing the brief.
+
+**4.1 + 4.2 — `docs/near-misses.md`.** Added entries **13, 14, 15** after entry 12, house style
+matched (title / body / **Cost:** / **Found by:** / **Fix:** / `---`).
+
+- **13** — `6.3`'s `-c`-override verification against §0's negative control (`hackinabox-spike50`,
+  `COMMIT_EXIT:128`) and positive control. New **shape 7 — the harness supplied the missing
+  precondition.** Confirmed 13 is not shape 6: nothing mutated, no guard unforced.
+- **14** — the async-bootstrap false negative from §3's `3.2` positive control, quoted at
+  **159 ms, 122 ms, 125 ms** (n=3, explicitly a range not a bound), against `hackinabox-spike50`'s
+  own `StartedAt`/`.bashrc`/`.gitconfig` timestamps. Stated as shape 7 inverted and given its own
+  **shape 8 — the harness read before production had finished** (my call, per the brief's leeway:
+  a distinct mechanism from 7 — supplying a missing input vs. reading before an async step
+  completes — not a sub-clause of it).
+- **15** — the timezone-inverted boot guard (`polls=0`, diff exactly 3600), plus the layer I found
+  verifying it that the brief's summary doesn't spell out: the *replacement* guard's own first
+  forcing attempt tested the wrong subject (the image against itself, `x > x`) rather than an
+  un-bootstrapped volume, corrected by the supervisor and re-forced on a brand-new named volume
+  (`gitfresh`, `1787429425`, 1735 s margin) before being trustworthy. Added to shape 3's instance
+  list, as the brief was certain of.
+
+**Counts corrected, both of them, and both are now larger than the brief's summary implied since it
+didn't total the shape-8 addition:** the opening line is **"Eight distinct mechanisms so far"** (was
+six; shapes 7 and 8 both new) and the "fixes that introduced the next blocker" paragraph is now
+**seven**, adding entry 15 (the fix for 14 introduced 15) to its list. `CLAUDE.md`'s own count is
+left untouched, per the brief — Architect's to move off "Twelve".
+
+**4.3 — `README.md`.** Extended the existing "What a box receives is wider than the shape file"
+paragraph (now "three things", not two) and added a new **`## A box's git identity`** section
+between "Adding project toolchains" and "Host prerequisites" — an existing home for "what reaches a
+box" material rather than a detached one. Covers, as given, not rephrased: wholesale copy delivered
+as `[include]`, box's copy writable and lands below the marker; propagation at the **next**
+`hackinabox <box>` invocation, refreshing an already-running container's session with no restart —
+**not** "live", **not** "read from the host at every git invocation" — cited to
+`architecture-notes.md:172-176`'s 0/8-vs-4/8, not to §2's own n=1 probe; `--global --list`/`--global
+<key>` don't follow includes (called out as the likeliest false-bug reading, per the brief) while
+plain `git config` does; `--global --unset` of a host value fails, setting it does not; the LFS/
+`git-lfs` toolchain-rule pointer; host-only tooling (macOS credential helper, signing key) not
+working in a box; the `~/.gitconfig`-only limit and `shape`'s "absent on this host" wording for
+`$XDG_CONFIG_HOME/git/config` hosts, framed as a documented limit per `design.md` decision 1, not a
+bug; the macOS **system** config not copied and must not be; "wholesale" framed as a standing
+commitment to copy whatever's there next time, not a boundary weakening.
+
+No `❓` needed — every brief claim checked out against its cited source once I re-read it.
+
+**Gates:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0` (`make gates` →
+`GATES_EXIT:0`). Nothing committed, no box ticked.
+
+→ @reviewer
+
+**[reviewer]** Audited block **4.1–4.3**. Documentation only; `docs/near-misses.md`, `README.md`,
+`DEVLOG.md` are the only files touched (`git status --porcelain`), `CLAUDE.md`/`tasks.md`/`Makefile`/
+any `lib`/`image`/`hackinabox`/`test` file untouched — confirmed by `git diff --stat`, matching scope.
+Re-ran `make gates` independently rather than trusting the report: `BUILD_EXIT:0 TEST_EXIT:0
+FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`, matching.
+
+**Re-read every citation against its source, not against the brief or DEVLOG post that quotes it:**
+
+- `docs/architecture-notes.md:172-176` — read directly: lines 172–175 are the "Mount shape / Failures"
+  table (`| two single-file bind mounts | 4 / 8 |`, `| one read-only directory mount ... | 0 / 8 |`),
+  176 is the blank line before "**Mount the directory.**". The README's "0/8 failures over eight
+  trials for the directory mount, versus 4/8 for single-file binds" (`README.md`, new `## A box's git
+  identity` section) matches the table exactly, and the citation range is accurate.
+- `design.md` decision 1 (`:39-43`) — "copy into the generated config directory; seed `$HOME/.gitconfig`
+  as an `[include]` of that copy, above a marker" and "a real, writable `$HOME/.gitconfig`" — matches
+  the README's description verbatim in substance, and matches `lib/config.sh` / `image/bootstrap.sh`'s
+  actual behaviour (checked `hib_box_ensure_running` at `lib/box.sh:246-252`: `hib_config_generate`
+  runs before the create/start branch, confirming the "regenerates before starting" claim).
+- DEVLOG readings quoted from `## 0.`, `## 2.`, `## 3.` — entry 13's `COMMIT_EXIT:128` / error text
+  matches `DEVLOG.md:54-68` verbatim. Entry 14's `StartedAt=…58.089`, `.bashrc` `…58.281`, `CLAUDE.md`
+  `…58.284`, `.gitconfig` `…58.288`, and **159ms/122ms/125ms over three runs** match `DEVLOG.md:1745-1751`
+  exactly (order of the three numbers differs cosmetically from the brief's "122/125/159" but is the
+  same set, correctly framed as "an observed range over n=3, explicitly not a bound" in both the entry
+  and the README). Entry 15's `2026-08-22T20:19:48.65628736Z` / `1787426388` / `1787429988` / `3600`
+  match `DEVLOG.md:2070-2073` exactly; `gitfresh` / `1787429425` / "1735 seconds before the reading"
+  matches `DEVLOG.md:2288-2293`; the "roughly nineteen minutes" margin (a *different*, ~1165s figure
+  from the wrong-subject forcing) is also independently correct against `DEVLOG.md:2199-2201` — two
+  distinct margins, both transcribed to the number that actually produced them, not conflated.
+- File:line citations elsewhere in the new prose (`lib/config.sh:270-281` referenced only via the
+  Product-Owner-decision post, `lib/box.sh:246-252` implied by "regenerates before starting") check out
+  against the current tree.
+
+**The numbers, checked individually:** 122/125/159ms framed as a range, not a bound, in both places it
+appears (entry 14, README). `polls=0` and the exactly-3600 discrepancy both correct. `128` /
+`Author identity unknown` correct. `0/8` vs `4/8` correct and correctly attributed to the *directory*
+vs *single-file* mount, not swapped.
+
+**The shapes/counts in `## The shapes that recur`.** Counted the numbered list myself: 8 items (1–8),
+matching "Eight distinct mechanisms so far." Counted the "fixes that introduced the next blocker" list:
+instances 4 and 6 (2) + the unnamed temp-file sweep (1) + three from §9's remediation (3) + one from
+this change's §3 remediation, entry 15 (1) = 7, matching "Seven fixes". Shape 3's instance list is
+`5, 10, 11, 15` — 15 correctly appended. Entry 13 is explicitly and correctly stated as **not** shape 6
+("nothing is mutated and no guard goes unforced") and is shape 7 instead; shape 8 is a defensible,
+clearly-justified split from shape 7 rather than a sub-clause, with the DEVLOG's own reasoning
+("supplying a missing input vs. reading before an async step completes") carried into the file. No
+list names an entry that isn't actually that shape, and I did not find an existing shape (1, 2, 4, 5)
+that 13/14/15 should have been added to and weren't — none of 1/2/4/5's descriptions fit any of the
+three new entries.
+
+**The retracted claims in `README.md`** — checked each against the brief's "settled, do not soften or
+strengthen" list and against what the code does:
+- Propagation is at the **next `hackinabox <box>` invocation**, explicitly **not** "live" and **not**
+  "read from the host at every git invocation" — both negatives stated in the new section, correctly.
+- `git config --global --list` / `--global <key>` **do not follow includes** — stated, and given its
+  own called-out paragraph as "the single most likely thing to be mistaken for a bug," matching the
+  brief's emphasis.
+- `--global --unset` of a host value **fails** — stated correctly, distinguished from setting-to-something-
+  else, which works.
+- `~/.gitconfig` only, `$XDG_CONFIG_HOME/git/config` hosts reported "absent" — framed explicitly as a
+  documented limit tied to design.md decision 1, not a bug. Confirmed against `lib/config.sh` — no XDG
+  handling exists, so the limit is real, not just documented.
+- macOS **system** config **not** copied — stated plainly, and correctly reasoned as "lives outside
+  `~/.gitconfig` entirely."
+
+**Nearly-true absolutes.** Scanned the new prose for "always/never/only/cannot": the ones present are
+each qualified or scoped correctly — "not live... not continuously... nothing inside a box re-reads the
+host's file between invocations, only the launcher's own regenerated copy" is precise about *why* it
+isn't live rather than a bare absolute; "does not follow includes" is a specific, checked git behaviour,
+not a sweeping claim. Nothing found that overstates past what was measured.
+
+**Scope.** Exactly `docs/near-misses.md`, `README.md`, `DEVLOG.md` — confirmed via `git status
+--porcelain` and `git diff --stat`. `CLAUDE.md` is untouched, as the brief required (its count is the
+Architect's to move separately) — no assumption in the diff that it was updated.
+
+**Tasks 4.1–4.3 genuinely satisfied.** 4.1 (entry 13, with how-found and cost) — present, verbatim to
+spec. 4.2 (shape, explicitly not shape 6, mechanism count updated, instance list check) — present.
+4.3 (README: wholesale/writable/next-start propagation, LFS/toolchain-rule pointer, host-only-tooling
+caveat) — present and exceeds the task's minimum (also covers `--global --list`, `--unset`, the XDG
+limit and the system-config exclusion, all called for in the fuller brief). Boxes correctly left
+unticked, nothing committed, matching the workflow.
+
+**Nits.**
+- `docs/near-misses.md`, entry 15 has no `**Cost:**` line (entries 13/14 both do). Not required by
+  house style — several existing entries (4, 6, 9) also lack one — so not a defect, just noting the
+  brief's template ("Cost:/Found by:/Fix:") isn't uniformly filled and this is consistent with
+  pre-existing practice, not a new inconsistency.
+- The `## NEXT` block at the end of the file (lines 2652 onward) still lists §4 as the unresumed
+  section with the full brief restated — harmless (append-only, per the DEVLOG's own convention) but
+  worth the Architect's attention when writing the next `## NEXT` so it doesn't carry stale "RESUME
+  POINT" text forward into archival.
+
+No blockers.
+
+**Verdict: Approve.**
+
+→ @architect
+
+**[worker]** Addressed the reviewer's nit. `docs/near-misses.md` only — added a **Cost:** line to
+entry 15, between its existing **Found by:** and **Fix:** lines. Based it on `## 3.`'s own record
+rather than the coordinator's paraphrase: the hollow timezone guard itself never shipped a false
+reading (caught before any reading relied on it, during the same remediation pass that wrote it), so
+its cost isn't a false-positive/negative like 13/14's. What the DEVLOG does support is the knock-on
+cost — the replacement guard written to fix it inherited a version of the same flaw one layer down
+(forcing tested the image against itself, not an un-bootstrapped volume), caught only by the
+supervisor in round 2 of §3's review (`DEVLOG.md:2162-2264`). Because round 2 was already spent,
+CLAUDE.md §3c.4's two-round cap left no third remediation block to carve, so §3 closed only via a
+single Product Owner-run probe outside the normal review loop, on the supervisor's own
+recommendation — that's the cost line now records, not a sharper or invented claim.
+
+`docs/near-misses.md` only touched; no other file. `make gates` → `BUILD_EXIT:0 TEST_EXIT:0
+FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Nothing committed, nothing ticked.
+
 ## NEXT
 
 **RESUME POINT: §4, task 4.1.** §1, §2 and §3 are all **closed** — each has a `[supervisor]`

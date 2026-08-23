@@ -26,11 +26,13 @@ authenticated account's own claude.ai connectors the same way; that half is a de
 an observed outcome — it needs an interactive session and has not been checked.
 
 **What a box receives is wider than the shape file, and `hackinabox shape` is honest about that in its
-own printed output.** A shape declares mounts, host MCP servers, and `ssh_agent`, but two things reach
-every box by a route the shape never declares: the **generated config directory** (`settings.json` and
-`mcp.json`, mounted read-only) is handed to every box regardless of what it declares, and a box with
-`ssh_agent=yes` also receives a **copy of the host's entire `~/.ssh/known_hosts`** — see the "does not
-protect" bullet below for what that copy contains. Run `hackinabox shape <box>` to see the box's full,
+own printed output.** A shape declares mounts, host MCP servers, and `ssh_agent`, but three things
+reach every box by a route the shape never declares: the **generated config directory**
+(`settings.json` and `mcp.json`, mounted read-only) is handed to every box regardless of what it
+declares; a **wholesale copy of the host's `~/.gitconfig`** is handed to every box the same way — see
+"A box's git identity" below for what that copy is and is not; and a box with `ssh_agent=yes` also
+receives a **copy of the host's entire `~/.ssh/known_hosts`** — see the "does not protect" bullet
+below for what that copy contains. Run `hackinabox shape <box>` to see the box's full,
 resolved set of openings, undeclared ones included, rather than treating the shape file itself as the
 complete list. `shape` labels a third line "not declared" too — the `$HOME` volume — but that one
 carries nothing in from the host: it's a Docker named volume holding the box's own state, not host
@@ -152,6 +154,52 @@ A box also **prunes superseded Claude Code installs at start**, keeping the inst
 together with the two highest-versioned, so a `$HOME` volume that has been self-updating for weeks doesn't
 quietly accumulate hundreds of megabytes of old versions. Nothing else in `$HOME` is touched — this is
 not a general cleanup, only the removal of superseded copies of that one tool.
+
+## A box's git identity
+
+Every box receives a **wholesale** copy of the host's `~/.gitconfig` in the generated config
+directory, and the bootstrap delivers it into `$HOME/.gitconfig` as an **`[include]`**, above a
+marker. "Wholesale" is a standing commitment, not a weakening of the boundary around the host: it
+copies content **into** a box — whatever is in `~/.gitconfig` today, or added tomorrow (another
+`[include]`, a credential helper, an `excludesfile`) — it never reads back out of one.
+
+The box's own `$HOME/.gitconfig` is a real, **writable** file. `git config --global` inside a box
+works and lands below the marker, so a session's own settings sit alongside the host's without
+editing it. Host edits reach a box at the **next `hackinabox <box>` invocation** — not before, and
+not continuously: nothing inside a box re-reads the host's file between invocations, only the
+launcher's own regenerated copy. Because `hib_box_ensure_running` regenerates the config directory
+before the create/start branch, a second `hackinabox <box>` against an already-**running** container
+refreshes that copy with no restart — a running session's next `git` call sees the new values — but
+this is **not** "live" and **not** "read from the host at every git invocation"; both of those were
+considered and are wrong. See `docs/architecture-notes.md:172-176` for the measurement behind
+mounting the config as a directory rather than as individual files (0/8 failures over eight trials
+for the directory mount, versus 4/8 for single-file binds) — that is what makes the propagation
+property above safe to rely on.
+
+**The single most likely thing to be mistaken for a bug: `git config --global --list` and
+`git config --global <key>` do not follow includes, so they will not show the host's values.** Plain
+`git config --list` and `git config <key>` do — that is what git itself uses when it resolves an
+identity, and what a commit actually sees. If a box's git settings look empty, check with the
+non-`--global` form before assuming the copy failed.
+
+`git config --global --unset` of a value the **host** set fails, because that value lives in the
+read-only included copy, not in the box's own file. Setting it to something else works fine — the
+override lands below the marker and wins by git's normal last-value precedence — it is only removal
+outright that the include blocks.
+
+An LFS repo needs `git-lfs` from the **project's own** `Dockerfile`; see "Adding project toolchains"
+above for the rule this follows. A host config referencing host-only tooling — a macOS credential
+helper, a signing key — will not work inside a box; that part of the host's config simply won't
+function there, wholesale copy or not.
+
+**A known limit, by design, not a bug:** the copy reads `~/.gitconfig` only. A host that keeps its
+git configuration at `$XDG_CONFIG_HOME/git/config` instead is reported *"absent on this host"* by
+`hackinabox shape` — false about that particular host, but not a launch failure; `design.md`'s
+decision on this names `~/.gitconfig` deliberately.
+
+The host's **macOS system** git config (`credential.helper = osxkeychain`, for example) is **not**
+copied, and must not be — it lives outside `~/.gitconfig` entirely. A box's effective git
+configuration therefore still differs from the host's even after the copy, by design.
 
 ## Host prerequisites
 

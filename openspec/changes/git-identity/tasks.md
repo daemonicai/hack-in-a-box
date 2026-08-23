@@ -104,15 +104,15 @@ carries its own evidence.
 
 ## 4. Record and document
 
-- [ ] 4.1 Add `docs/near-misses.md` entry 13 — `6.3`'s verification supplied the missing identity via
+- [x] 4.1 Add `docs/near-misses.md` entry 13 — `6.3`'s verification supplied the missing identity via
       `-c`, so it could not fail while the requirement was violated. Include how it was found (writing
       this change's proposal, by reading the merged requirement against the box's actual behaviour)
       and its cost (a requirement shipped unsatisfied into `openspec/specs/`)
-- [ ] 4.2 Add its **shape** — a verification whose own setup supplies the missing precondition. It is
+- [x] 4.2 Add its **shape** — a verification whose own setup supplies the missing precondition. It is
       **not** shape 6: nothing is mutated and no guard goes unforced; the harness simply hands the box
       what production does not. Update the mechanism count, and add `13` to the instance list of any
       existing shape it also belongs to
-- [ ] 4.3 Document in `README.md` what a box does with the host's git config: copied wholesale,
+- [x] 4.3 Document in `README.md` what a box does with the host's git config: copied wholesale,
       writable, host edits arrive at next start — and that an LFS repo needs `git-lfs` from the
       **project's** Dockerfile, per the toolchain rule. Note that a host config referencing
       host-only tooling (a macOS credential helper, a signing key) will not work in a box
