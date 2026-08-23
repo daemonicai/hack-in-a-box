@@ -3,35 +3,36 @@
 - [ ] 1.1 Add a proposal-path helper to `lib/shape.sh` alongside `hib_shape_file`, deriving
       `<project>/.hackinabox/shape.sh` from a project directory. Keep `hib_shape_file` as the only
       place a *box name* becomes a path; the proposal path comes from the project directory instead.
-- [ ] 1.2 Add `adopt` to the reserved subcommand names `hib_shape_validate_name` rejects
-      (`lib/shape.sh:130–137`), and extend the existing reserved-name test to cover it.
-- [ ] 1.3 Add a test asserting the start path never sources a proposal: plant a proposal whose body
+- [ ] 1.2 Add a test asserting the start path never sources a proposal: plant a proposal whose body
       has an observable side effect (writes a marker file), run the launcher's shape resolution, and
       assert the marker is absent.
-- [ ] 1.4 **Force 1.3.** Make the code source the proposal, confirm the test goes red naming the
+- [ ] 1.3 **Force 1.2.** Make the code source the proposal, confirm the test goes red naming the
       marker, then revert. A never-red inertness test is the near-miss shape this project keeps
       producing — record the red output in the DEVLOG.
-- [ ] 1.5 Add a test that a project with no proposal resolves and starts exactly as before, so the
+- [ ] 1.4 Add a test that a project with no proposal resolves and starts exactly as before, so the
       new path is optional rather than assumed.
 
 ## 2. `hackinabox adopt <box>`
 
-- [ ] 2.1 Implement the subcommand: run from the project, resolve the proposal from `$PWD` and the
+- [ ] 2.1 Add `adopt` to **all three** copies of the verb list at once — `hib_shape_reserved_names`
+      (`lib/shape.sh:114`), the `usage()` heredoc, and a `case` dispatch arm in `hackinabox`. The test
+      at `test/hackinabox.bats:496` asserts the three are equal, so any one of them alone goes red.
+      This also makes `adopt` an illegal box name via `hib_shape_validate_name` (`lib/shape.sh:129–135`).
+- [ ] 2.2 Implement the subcommand: run from the project, resolve the proposal from `$PWD` and the
       adopted shape from the box name, and fail — naming the path it looked for — when either is
       absent (design decisions 1, 7).
-- [ ] 2.2 Show the difference through a control-character filter before asking anything (decision 5),
+- [ ] 2.3 Show the difference through a control-character filter before asking anything (decision 5),
       and report "nothing to adopt" without writing when the files already match.
-- [ ] 2.3 Read confirmation from the terminal; refuse with a clear message when not interactive,
+- [ ] 2.4 Read confirmation from the terminal; refuse with a clear message when not interactive,
       defaulting neither way (decision 6).
-- [ ] 2.4 On confirmation, write the adopted shape **byte-identical** to the proposal (decision 2),
+- [ ] 2.5 On confirmation, write the adopted shape **byte-identical** to the proposal (decision 2),
       and print that the change takes effect when the box is next created (decision 10).
-- [ ] 2.5 Test the four spec scenarios: adopt, decline leaves the file unchanged, missing proposal,
+- [ ] 2.6 Test the four spec scenarios: adopt, decline leaves the file unchanged, missing proposal,
       already-identical proposal.
-- [ ] 2.6 **Force 2.4's verbatim guarantee.** Add a byte-comparison assertion, then break it by having
+- [ ] 2.7 **Force 2.5's verbatim guarantee.** Add a byte-comparison assertion, then break it by having
       `adopt` append a single newline or header comment; confirm the test goes red and — the point of
       the exercise — that a launch then reports permanent undismissable drift. Revert, and record both
       observations in the DEVLOG.
-- [ ] 2.7 Add `adopt` to `usage()` in `hackinabox`.
 
 ## 3. The drift notice on launch
 
