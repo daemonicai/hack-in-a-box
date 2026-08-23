@@ -10,6 +10,14 @@ so `shape` wrote nothing — which matters, because `print_shape`'s own comment 
 `hib_config_generate`, and that claim had never been observed holding. The branches that run did not
 exercise are pinned by named passing tests in `test/hackinabox.bats`, cited by name in the tasks.
 
+**Revised 2026-08-23 — the paragraph below was true when written and section 3 falsified it.** The
+change is no longer prose-only: `lib/config.sh` changes behaviour, that change is covered by a test
+forced red before the fix, and the reviewer and supervisor are therefore no longer the only real
+verification. Left standing with this correction rather than rewritten, because the sweep that
+carefully struck the Non-Goal twelve lines below missed this paragraph stating the same assumption as
+a *premise* — governed statements got corrected, ungoverned prose did not, and that asymmetry is worth
+seeing. Everything below still holds for sections 1 and 2.
+
 **This change is prose-only, and prose has no gate.** No behaviour changes; `print_shape` is already
 correct. `make build`, `make test`, `make lint` and `make format` cannot see a wrong sentence — the one
 gate with any purchase is `make validate`, and §"Decisions" records what it does *not* check. The

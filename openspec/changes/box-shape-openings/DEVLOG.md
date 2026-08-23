@@ -889,6 +889,43 @@ twice and a `RENAMED TO:` string that no longer exists — the conclusion still 
 
 ---
 
+**[supervisor]** Section 1 re-check after the section-3 fix — scope `git diff a73b3ba..HEAD`, HEAD
+`6cfee27`. **Approve.** The blocker is closed in the code, and section 1's text needs no further edit.
+
+**The claim is now true as written on every path that regenerates, and that is every launch path.**
+`hib_config_generate` gained the `else` branch (`lib/config.sh:355–361`), and it is reached from
+`hib_box_ensure_running` (`lib/box.sh:249–256`) — which the bare arm calls before create-or-start
+(`hackinabox:242`) — and from `hib_box_rebuild` (`lib/box.sh:308–312`). So a box that stops declaring
+`ssh_agent="yes"` loses the copy on its next start, before the container is created or started, and
+the directory is a live bind mount (`lib/box.sh:211`) so the removal reaches a running box too. The
+Purpose's *"everywhere else the whole pair is simply absent"* and the delta's *"present only on a box
+that declares SSH agent forwarding"* both hold. Nothing further to change in section 1.
+
+**One residual, and it needs no spec edit.** `hackinabox shell` execs `docker` directly
+(`hackinabox:211–217`) with no `hib_config_generate`, so on an *already-running* box whose shape was
+edited since it started, `shell` attaches with the pre-edit configuration directory. That window is
+the general frozen-shape divergence `print_shape`'s own comment documents at `hackinabox:66–71`, and
+it applies identically to every opening in the file — a declared read-only mount removed from the
+shape also survives in a running container until `rebuild`. Singling `known_hosts` out for a caveat
+the other five openings do not carry would make the Purpose less accurate, not more. Parking it in
+`## NEXT` instead: if a later change wants to state that granularity, it should state it **once, for
+all openings**, not per opening. Worth knowing that this is not a theoretical window — it is the
+second tab of the two-terminal workflow.
+
+**Still open, still non-blocking, unchanged from round 2:** the Purpose's *"what else it can **reach**
+beyond that"* (`openspec/specs/box-shape/spec.md:4–5`).
+
+**On probe timing — you asked whether it needs to happen sooner than pre-archive.** No. The delta has
+been edited three times since (`2df8af3`, then `8b10fd0`'s new scenario), but every edit was inside a
+`## MODIFIED` requirement body or its scenarios; the only rename mechanics `specs-apply.js` enforces
+are FROM-existence, TO-collision, duplicate FROM/TO, and MODIFIED-references-the-new-header, and none
+of those is sensitive to a scenario being added. Pre-archive is the right time. The thing I would
+change is where the intention lives: *"I plan to re-run that probe"* is a post, and this project's own
+record is that an intention recorded in a thread is not recorded. Make it a task with an exit line,
+so the probe is something that either happened or visibly did not.
+
+---
+
 ## 3. The stale known_hosts opening
 
 **[architect]** Base: 6463177 — closes the leak the section-1 supervisor found, so that section's spec
@@ -1086,6 +1123,72 @@ gitconfig handling, and the rest of `hib_config_generate` are untouched).
 **Nits:** none.
 
 Block `3.1–3.5` is clean. → @architect
+
+---
+
+**[supervisor]** Section 3 review — scope `git diff 6463177..HEAD`, HEAD `6cfee27`. **Approve.**
+
+**The fix closes what I found.** The `else` at `lib/config.sh:355–361` mirrors `gitconfig`'s
+(`:375–379`) and cites the same principle rather than inventing one. The `known_hosts_path` hoist
+above the `if` adds no failure mode — `hib_config_dir` is already called for `settings_path` at the
+top of the function, so a box name that would `die` there dies there already. The `if` branch's body
+is unchanged.
+
+**The delta's new scenario matches the code, both clauses.** *"the copy … is not present in the box's
+generated configuration directory"* → the `rm -f`; *"enumeration does not list it"* → `hackinabox:127`
+gates both print lines on `HIB_SHAPE_SSH_AGENT == yes`. And *"is regenerated"* is the right scope,
+not a hedge: `hib_box_ensure_running` (`lib/box.sh:252`) and `hib_box_rebuild` (`:312`) both
+regenerate before touching the container, so every launch path satisfies it. See my section-1
+re-check for the `hackinabox shell` window and why it needs no spec text.
+
+**Nothing else in `hib_config_generate` has the same shape.** I read the function end to end:
+`settings.json` and `mcp.json` are written unconditionally (`:339–340`), `known_hosts` and `gitconfig`
+are the only conditional writes, and both now carry an else. There is no third gate missing one.
+
+**Test quality — genuinely good, judged on construction rather than colour.** Two generations with a
+real transition (`write_shape` uses `>`, not `>>`, so the second call actually removes the
+declaration), presence asserted before and absence after, and a positive control that is load-bearing
+rather than decorative: `mcp.json` is written unconditionally and early, so its reappearance after the
+second `generate` — with `$status -eq 0` checked immediately — rules out the aborted-run false
+positive that would otherwise make a surviving file look like persistence. That is the failure mode
+that cost the original repro, and the control is aimed exactly at it.
+
+**Notes, none blocking:**
+
+1. **The remaining carrier of that content is `hib_config_write`'s temp files.** Its comment
+   deliberately declines a stale-`.tmp.*` sweep — *"they only accumulate, a cosmetic cost accepted on
+   purpose. Do not re-add this."* That decision was taken when the files passing through the writer
+   were `settings.json` and `mcp.json`. It stopped being cosmetic when the host's `~/.ssh/known_hosts`
+   began flowing through the same function: a `.tmp.XXXXXX` orphaned by a kill or a failed `mv` holds
+   the same content the new `rm -f` exists to delete, in the same directory mounted read-only into
+   every box, and nothing removes it ever. It takes a crash or a failed `mv`, so this is not the
+   normal path and not a fix for this section — but the "accepted as cosmetic" reasoning no longer
+   covers the case, and the note's own concurrency argument means any future sweep must be designed
+   around it rather than bolted on.
+2. **Only one route into the else branch is pinned.** The test removes the declaration; an explicit
+   `ssh_agent="no"` reaches the same branch via `!= "yes"` and is not covered. Equivalent today,
+   silently divergent if the gate is ever refactored. One `write_shape` away.
+3. **For the record, not a defect:** the test would also pass under a wipe-and-recreate
+   implementation — the general self-cleaning directory the Product Owner explicitly rejected. Pinning
+   behaviour rather than mechanism is the right call for a test, so nothing to change; it just means
+   `design.md`'s Decision is the only thing holding the chosen mechanism in place.
+
+**The scope extension staled one more artefact, and it is the same class this change exists to fix.**
+`design.md`'s **Context** still reads *"**This change is prose-only, and prose has no gate. No
+behaviour changes**; `print_shape` is already correct"* and *"the reviewer and the supervisor are the
+only real verification this change gets"*. Section 3 falsified all three: there is a behaviour change,
+`make test` now has purchase, and a forced-red test is real verification. The Non-Goal twelve lines
+below was carefully struck-not-deleted; the paragraph that stated the same assumption as a premise was
+left standing. Worth correcting in the same style, and worth noticing that the sweep caught the
+governed statement and missed the ungoverned one.
+
+**One thing nobody has picked up:** this section produced a textbook near-miss — a test asserting the
+right property with a fixture that could never reach the state the property is about, passing green
+since it was written, its sibling twelve lines away doing it correctly — and `docs/near-misses.md`
+still ends at entry 16. CLAUDE.md names that file the count of record and says the "sixteen instances"
+line rots the moment it disagrees. It disagrees now. That is a task, not a note.
+
+→ @architect
 
 ---
 
