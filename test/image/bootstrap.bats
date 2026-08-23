@@ -553,3 +553,162 @@ symlink_live() {
   after="$(snapshot)"
   [ "$before" = "$after" ]
 }
+
+# ---------------------------------------------------------------------------
+# Git identity (block 2.1-2.4) — $HOME/.gitconfig seeded as a small, writable
+# [include] of the launcher's mounted copy, never an embedded copy of its
+# content. See design.md decision 1 (amended) and DEVLOG.md ## 2. for why:
+# embedding puts host sections above the marker, where `git config --global`
+# edits in place and silently discards a session's override of a host-set
+# key. HIB_RUN_DIR is the test seam standing in for the real mount point
+# (/run/hackinabox), which cannot be created on the host running these tests.
+# ---------------------------------------------------------------------------
+
+seed_host_gitconfig() {
+  mkdir -p "$run_dir"
+  cat >"$run_dir/gitconfig"
+}
+
+setup_gitconfig_env() {
+  run_dir="$BATS_TEST_TMPDIR/run"
+  export HIB_RUN_DIR="$run_dir"
+}
+
+@test "the git-identity source path defaults to /run/hackinabox/gitconfig when HIB_RUN_DIR is unset" {
+  unset HIB_RUN_DIR
+  run bash -x "$bootstrap"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qE '^\+ gitconfig_source=/run/hackinabox/gitconfig$'
+}
+
+@test "no host gitconfig source is a clean no-op: nothing is created" {
+  setup_gitconfig_env
+  mkdir -p "$run_dir"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.gitconfig" ]
+}
+
+@test "an absent source leaves an existing session .gitconfig exactly as it is" {
+  setup_gitconfig_env
+  mkdir -p "$run_dir"
+  printf '[user]\n\tname = AlreadyThere\n' >"$HOME/.gitconfig"
+  before="$(cat "$HOME/.gitconfig")"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.gitconfig")" = "$before" ]
+}
+
+@test "first run seeds .gitconfig as an include of the mounted copy, never the host content embedded" {
+  setup_gitconfig_env
+  seed_host_gitconfig <<'HOSTCFG'
+[user]
+	name = HostUser
+	email = host@example.com
+HOSTCFG
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.gitconfig" ]
+  grep -qF '[include]' "$HOME/.gitconfig"
+  grep -qF "path = $run_dir/gitconfig" "$HOME/.gitconfig"
+  grep -qF '# ---- your own git config goes below this line; bootstrap will not touch it ----' "$HOME/.gitconfig"
+  ! grep -qF 'HostUser' "$HOME/.gitconfig"
+  ! grep -qF 'host@example.com' "$HOME/.gitconfig"
+}
+
+@test "a second run against an already-seeded .gitconfig changes nothing" {
+  setup_gitconfig_env
+  seed_host_gitconfig <<'HOSTCFG'
+[user]
+	name = HostUser
+	email = host@example.com
+HOSTCFG
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  before="$(cat "$HOME/.gitconfig")"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.gitconfig")" = "$before" ]
+}
+
+@test "content below the marker survives regeneration" {
+  setup_gitconfig_env
+  seed_host_gitconfig <<'HOSTCFG'
+[user]
+	name = HostUser
+	email = host@example.com
+HOSTCFG
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  printf '[alias]\n\tnewone = log --oneline\n' >>"$HOME/.gitconfig"
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  grep -qF 'newone = log --oneline' "$HOME/.gitconfig"
+}
+
+@test "a changed host config reaches an already-bootstrapped box through the include" {
+  setup_gitconfig_env
+  seed_host_gitconfig <<'HOSTCFG'
+[user]
+	name = HostUser
+	email = host@example.com
+HOSTCFG
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  # No second bootstrap run here, deliberately: git resolves an [include]
+  # through the mounted copy at read time, so a change to that copy must
+  # reach an already-seeded $HOME/.gitconfig with no bootstrap re-run at
+  # all. A second run would make this pass under the rejected embedding
+  # design too (it would just regenerate the head from the changed
+  # source), so it is exactly what must NOT happen for this test to
+  # discriminate between the two designs.
+  seed_host_gitconfig <<'HOSTCFG2'
+[user]
+	name = ChangedHostUser
+	email = host@example.com
+HOSTCFG2
+  [ "$(GIT_CONFIG_GLOBAL="$HOME/.gitconfig" git config user.name)" = "ChangedHostUser" ]
+}
+
+@test "a session's override of a host-set key lands below the marker and survives regeneration" {
+  setup_gitconfig_env
+  seed_host_gitconfig <<'HOSTCFG'
+[user]
+	name = HostUser
+	email = host@example.com
+HOSTCFG
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  GIT_CONFIG_GLOBAL="$HOME/.gitconfig" git config --global user.name SessionChanged
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  [ "$(GIT_CONFIG_GLOBAL="$HOME/.gitconfig" git config user.name)" = "SessionChanged" ]
+  marker_line=$(grep -nF '# ---- your own git config goes below this line; bootstrap will not touch it ----' "$HOME/.gitconfig" | head -n1 | cut -d: -f1)
+  override_line=$(grep -nF 'SessionChanged' "$HOME/.gitconfig" | head -n1 | cut -d: -f1)
+  [ "$override_line" -gt "$marker_line" ]
+}
+
+@test "a pre-existing .gitconfig with no marker (state 3) has its entire content preserved as the tail" {
+  setup_gitconfig_env
+  seed_host_gitconfig <<'HOSTCFG'
+[user]
+	name = HostUser
+	email = host@example.com
+HOSTCFG
+  cat >"$HOME/.gitconfig" <<'SESSIONCFG'
+[user]
+	name = SessionWroteThisBeforeAnySeeding
+[alias]
+	co = checkout
+	unmarked = "this predates the marker entirely"
+SESSIONCFG
+  run "$bootstrap"
+  [ "$status" -eq 0 ]
+  grep -qF 'SessionWroteThisBeforeAnySeeding' "$HOME/.gitconfig"
+  grep -qF 'co = checkout' "$HOME/.gitconfig"
+  grep -qF 'unmarked = "this predates the marker entirely"' "$HOME/.gitconfig"
+  grep -qF '[include]' "$HOME/.gitconfig"
+  marker_line=$(grep -nF '# ---- your own git config goes below this line; bootstrap will not touch it ----' "$HOME/.gitconfig" | head -n1 | cut -d: -f1)
+  preserved_line=$(grep -nF 'SessionWroteThisBeforeAnySeeding' "$HOME/.gitconfig" | head -n1 | cut -d: -f1)
+  [ "$preserved_line" -gt "$marker_line" ]
+}

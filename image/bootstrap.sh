@@ -37,10 +37,12 @@ set -euo pipefail
 
 home_dir=${HOME:?HOME must be set}
 config_dir=${CLAUDE_CONFIG_DIR:-$home_dir/.claude}
+run_dir=${HIB_RUN_DIR:-/run/hackinabox}
 bashrc="$home_dir/.bashrc"
 bashrc_debian="$home_dir/.bashrc.debian"
 bashrc_marker='# ---- installers append below this line ----'
 claude_md_marker='<!-- ---- your own notes go below this line; bootstrap will not touch them ---- -->'
+gitconfig_marker='# ---- your own git config goes below this line; bootstrap will not touch it ----'
 claude_versions_dir="$home_dir/.local/share/claude/versions"
 claude_bin_symlink="$home_dir/.local/bin/claude"
 
@@ -362,6 +364,43 @@ CLAUDEMD
 
 mkdir -p "$config_dir"
 regenerate_with_tail "$config_dir/CLAUDE.md" claude_md_head "$claude_md_marker"
+
+# 2.1-2.4 — seeds $HOME/.gitconfig as a small, writable file whose head is
+# an [include] of the launcher's mounted copy of the host's git config
+# (run_dir/gitconfig), never an embedded copy of its content (design.md
+# decision 1, amended). Embedding would put host sections above the
+# marker, where `git config --global`'s in-place edit silently discards a
+# session's override of any host-set key (e.g. user.name); with only the
+# [include] above the marker there is nothing there for git to rewrite in
+# place, so every session write lands below the marker, survives
+# regeneration, and — via git's own last-value-wins precedence — overrides
+# the included host value.
+#
+# Wired here, after CLAUDE.md's regeneration and before prune_claude_versions:
+# it needs only home_dir (defined above), it shares no ordering with
+# .bashrc/env.sh/CLAUDE.md (reads none of them, is read by none of them),
+# and it must precede prune_claude_versions, which is deliberately last
+# because $HOME must already be known-good before anything in it is
+# deleted — seeding this file is part of making $HOME known-good.
+gitconfig_source="$run_dir/gitconfig"
+
+gitconfig_head() {
+  cat <<GITCONFIG
+[include]
+	path = $gitconfig_source
+$gitconfig_marker
+GITCONFIG
+}
+
+# 2.3 — no source file (host had no ~/.gitconfig) means seed nothing, touch
+# nothing: an already-bootstrapped box's own $HOME/.gitconfig, session
+# content and all, is left exactly as it is, and a box that never had one
+# does not gain one. Deliberately the opposite of the launcher's own
+# asymmetry (a stale generated copy IS removed there) — this file may hold
+# a session's own content below the marker that only the session owns.
+if [ -f "$gitconfig_source" ]; then
+  regenerate_with_tail "$home_dir/.gitconfig" gitconfig_head "$gitconfig_marker"
+fi
 
 # prune_claude_versions — 9.4. Claude Code's self-update leaves every prior
 # version behind as its own ~320 MB executable under

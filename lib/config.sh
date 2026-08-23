@@ -162,6 +162,22 @@ hib_config_known_hosts_path() {
   printf '%s/known_hosts\n' "$dir"
 }
 
+# hib_config_gitconfig_path BOX
+# Host path to BOX's generated gitconfig (session-git-access spec).
+# Written by hib_config_generate as a wholesale, byte-exact copy of the
+# HOST's own $HOME/.gitconfig, unconditionally (not gated on ssh_agent —
+# identity is independent of the credential path; see hib_config_generate's
+# own comment for why the known_hosts analogy misleads here) — near-miss
+# #9 forbids a single-FILE bind mount of a file `git config --global`
+# rewrites via lock-file plus rename, so instead this file rides inside
+# the config directory's existing directory mount
+# (hib_config_container_dir), which does survive that rename.
+hib_config_gitconfig_path() {
+  local box=$1 dir
+  dir=$(hib_config_dir "$box") || die "could not resolve the config directory for box '$box'"
+  printf '%s/gitconfig\n' "$dir"
+}
+
 # hib_config_container_dir
 # The fixed container-side mount point ADR-0004 names for a box's whole
 # generated config directory — the single literal every other accessor in
@@ -200,6 +216,15 @@ hib_config_known_hosts_container_path() {
   printf '%s/known_hosts\n' "$dir"
 }
 
+# hib_config_gitconfig_container_path
+# The fixed container-side path for BOX's generated gitconfig, composed
+# from hib_config_container_dir like its siblings above.
+hib_config_gitconfig_container_path() {
+  local dir
+  dir=$(hib_config_container_dir) || die "could not resolve the container config directory"
+  printf '%s/gitconfig\n' "$dir"
+}
+
 # hib_config_write DEST CONTENT
 # Writes CONTENT to DEST atomically: a temp file in DEST's own directory,
 # then a rename, so nothing reading DEST (or a `docker run` racing this
@@ -229,6 +254,35 @@ hib_config_write() {
   # accumulate, a cosmetic cost accepted on purpose. Do not re-add this.
   tmp=$(mktemp -- "$dir/.tmp.XXXXXX") || die "mktemp failed in '$dir'"
   printf '%s\n' "$content" >"$tmp"
+  mv -f -- "$tmp" "$dest"
+}
+
+# hib_config_copy SRC DEST
+# Copies SRC to DEST atomically and byte-exact — a sibling to
+# hib_config_write for content this project must not normalise. SRC is
+# arbitrary host content (a Product Owner's ~/.gitconfig) that a caller
+# needs to reach the box unchanged; hib_config_write's `printf '%s\n'
+# "$content"` round-trip (every caller feeding it `$(cat ...)`, which
+# strips trailing newlines) would silently rewrite it. Same directory,
+# same atomicity rationale as hib_config_write: a temp file in DEST's own
+# directory, then a same-filesystem rename, so nothing reading DEST (or a
+# `docker run` racing this regeneration) ever observes a partial copy.
+hib_config_copy() {
+  local src=$1 dest=$2
+  local dir tmp
+  dir=$(dirname -- "$dest") || die "dirname failed for '$dest'"
+  mkdir -p -- "$dir"
+  # No '--' here: BSD chmod (this file runs on the macOS host, per the
+  # Makefile's host/container split) rejects it outright ("illegal option
+  # -- -"), unlike mkdir/mv/mktemp above and below, which all accept it.
+  # Not a traversal risk regardless — $dir is always $HOME/.hackinabox/run/
+  # plus an already-validated box name, so it can never start with '-'.
+  chmod 700 "$dir"
+  # Same directory, same hazard, same rule: deliberately no stale-.tmp.*
+  # sweep here either. See hib_config_write's "Do not re-add this" note
+  # above — it applies verbatim to this mktemp too.
+  tmp=$(mktemp -- "$dir/.tmp.XXXXXX") || die "mktemp failed in '$dir'"
+  cat -- "$src" >"$tmp" || die "could not read '$src'"
   mv -f -- "$tmp" "$dest"
 }
 
@@ -297,5 +351,23 @@ hib_config_generate() {
       known_hosts_content=$(cat -- "$HOME/.ssh/known_hosts") || die "could not read $HOME/.ssh/known_hosts"
     fi
     hib_config_write "$known_hosts_path" "$known_hosts_content"
+  fi
+
+  # gitconfig: unconditional, NOT gated on ssh_agent — identity is
+  # independent of the credential path (known_hosts serves pushing;
+  # this serves committing, which every box does). Unlike known_hosts,
+  # an absent host file writes no file at all rather than an empty one,
+  # so an empty $HOME/.gitconfig is never seeded (session-git-access
+  # spec: "a host with no git configuration SHALL NOT cause a box to
+  # fail", and an absent host file is not the same case as an empty
+  # one). A stale gitconfig from an earlier start, when the host file
+  # has since gone, is removed so a regenerated directory never carries
+  # a file the host no longer has.
+  local gitconfig_path
+  gitconfig_path=$(hib_config_gitconfig_path "$box") || die "could not resolve gitconfig's path for box '$box'"
+  if [[ -f "$HOME/.gitconfig" ]]; then
+    hib_config_copy "$HOME/.gitconfig" "$gitconfig_path"
+  else
+    rm -f -- "$gitconfig_path"
   fi
 }

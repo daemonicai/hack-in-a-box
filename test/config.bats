@@ -41,6 +41,15 @@ setup() {
   known_hosts_container_path_script="$load_libs"'
     hib_config_known_hosts_container_path'
 
+  gitconfig_path_script="$load_libs"'
+    hib_config_gitconfig_path "$2"'
+
+  gitconfig_container_path_script="$load_libs"'
+    hib_config_gitconfig_container_path'
+
+  copy_script="$load_libs"'
+    hib_config_copy "$2" "$3"'
+
   # $2 is the box to resolve first (empty string skips resolving
   # entirely); $3 is the box hib_config_mcp_json is then called with. The
   # two differ in the mismatch tests below.
@@ -78,6 +87,9 @@ settings_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipef
 mcp_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_container_path_script" _ "$repo_root"; }
 known_hosts_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $known_hosts_path_script" _ "$repo_root" "$1"; }
 known_hosts_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $known_hosts_container_path_script" _ "$repo_root"; }
+gitconfig_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $gitconfig_path_script" _ "$repo_root" "$1"; }
+gitconfig_container_path() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $gitconfig_container_path_script" _ "$repo_root"; }
+copy() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $copy_script" _ "$repo_root" "$1" "$2"; }
 mcp_json() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $mcp_json_script" _ "$repo_root" "$1" "$2"; }
 generate() { run env HOME="$scratch_home" bash -c "set -euo pipefail; $generate_script" _ "$repo_root" "$1"; }
 generate_without_jq() {
@@ -108,6 +120,12 @@ generate_without_jq() {
   known_hosts_path "mybox"
   [ "$status" -eq 0 ]
   [ "$output" = "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
+}
+
+@test "hib_config_gitconfig_path is <dir>/gitconfig" {
+  gitconfig_path "mybox"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$scratch_home/.hackinabox/run/mybox/gitconfig" ]
 }
 
 @test "hib_config_mcp_path is <dir>/mcp.json" {
@@ -149,6 +167,12 @@ generate_without_jq() {
   known_hosts_container_path
   [ "$status" -eq 0 ]
   [ "$output" = "/run/hackinabox/known_hosts" ]
+}
+
+@test "hib_config_gitconfig_container_path is <container_dir>/gitconfig" {
+  gitconfig_container_path
+  [ "$status" -eq 0 ]
+  [ "$output" = "/run/hackinabox/gitconfig" ]
 }
 
 # --- hib_config_mcp_json's contract: it must know which box it renders -----
@@ -311,6 +335,98 @@ ssh_agent=yes
   [ "$status" -eq 0 ]
   run cat -- "$scratch_home/.hackinabox/run/mybox/known_hosts"
   [ "$output" = "github.com ssh-ed25519 AAAAC3host-key" ]
+}
+
+# --- hib_config_copy: byte-exact atomic copy ---------------------------------
+
+@test "hib_config_copy reproduces the source content byte-for-byte" {
+  # No trailing newline: a fixture that already ends in exactly one
+  # newline round-trips identically through hib_config_write's printf
+  # '%s\n' normalisation, so it cannot tell byte-exact from normalised.
+  local src="$BATS_TEST_TMPDIR/src-gitconfig"
+  printf '[user]\n\tname = Rendle\n\temail = rendle@gmail.com' >"$src"
+  local dest="$scratch_home/.hackinabox/run/mybox/gitconfig"
+  copy "$src" "$dest"
+  [ "$status" -eq 0 ]
+  cmp -s "$src" "$dest"
+}
+
+@test "hib_config_copy does not append a trailing newline hib_config_write would" {
+  # hib_config_write's printf '%s\n' normalises every caller's content —
+  # exactly what this sibling primitive exists to avoid. Pin it directly:
+  # a source with no trailing newline stays that way.
+  local src="$BATS_TEST_TMPDIR/src-no-newline"
+  printf '[user]\n\tname = Rendle' >"$src"
+  local dest="$scratch_home/.hackinabox/run/mybox/gitconfig"
+  copy "$src" "$dest"
+  [ "$status" -eq 0 ]
+  [ "$(wc -c <"$src")" = "$(wc -c <"$dest")" ]
+}
+
+@test "hib_config_copy leaves dest's original content untouched when the final rename fails" {
+  local src="$BATS_TEST_TMPDIR/src-gitconfig"
+  printf '[user]\n\tname = New\n' >"$src"
+  local target_dir="$scratch_home/.hackinabox/run/mybox"
+  local dest="$target_dir/gitconfig"
+  mkdir -p "$target_dir"
+  printf 'ORIGINAL\n' >"$dest"
+
+  local fakebin="$BATS_TEST_TMPDIR/fake-mv-bin"
+  mkdir -p "$fakebin"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/mv"
+  chmod +x "$fakebin/mv"
+
+  run env HOME="$scratch_home" PATH="$fakebin:$PATH" bash -c "set -euo pipefail; $load_libs
+    hib_config_copy \"\$2\" \"\$3\"" _ "$repo_root" "$src" "$dest"
+
+  [ "$status" -ne 0 ]
+  run cat "$dest"
+  [ "$output" = "ORIGINAL" ]
+}
+
+# --- hib_config_generate: gitconfig (session-git-access spec) --------------
+# Unconditional -- unlike known_hosts, NOT gated on ssh_agent=yes, and an
+# absent host file writes no file at all (not an empty one).
+
+@test "generate: gitconfig is written when the host has one, WITHOUT ssh_agent declared" {
+  printf '[user]\n\tname = Rendle\n\temail = rendle@gmail.com\n' >"$scratch_home/.gitconfig"
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ -e "$scratch_home/.hackinabox/run/mybox/gitconfig" ]
+}
+
+@test "generate: gitconfig content matches the host's ~/.gitconfig byte-for-byte" {
+  # No trailing newline, deliberately: hib_config_write's printf '%s\n'
+  # round-trip (every caller feeding it $(cat ...), which strips trailing
+  # newlines) would ADD one back here, so a fixture that already ends in
+  # a single newline cannot tell a byte-exact copy from a normalised one.
+  printf '[user]\n\tname = Rendle\n\temail = rendle@gmail.com\n[core]\n\teditor = vim' >"$scratch_home/.gitconfig"
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  cmp -s "$scratch_home/.gitconfig" "$scratch_home/.hackinabox/run/mybox/gitconfig"
+}
+
+@test "generate: an absent host ~/.gitconfig writes NO file (not an empty one)" {
+  write_shape "mybox" 'project="$HOME/proj"'
+  [ ! -e "$scratch_home/.gitconfig" ]
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox/gitconfig" ]
+}
+
+@test "generate: a stale gitconfig from an earlier start is removed once the host file is gone" {
+  printf '[user]\n\tname = Old\n' >"$scratch_home/.gitconfig"
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ -e "$scratch_home/.hackinabox/run/mybox/gitconfig" ]
+
+  rm -- "$scratch_home/.gitconfig"
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox/gitconfig" ]
 }
 
 # --- placement, permissions, regeneration ------------------------------------
