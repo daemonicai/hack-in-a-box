@@ -272,6 +272,12 @@ see the section as a whole. Post it **before** any block of the section is commi
    arrives in the code with a review's blessing on top. Three separate defects in `box-shape-openings`
    entered this way. Before sending:
 
+   - **Cite, don't assert.** Hand over the `file:line` or the DEVLOG range a claim rests on, so a
+     worker or reviewer following it lands on the *source* rather than on your paraphrase. This is the
+     one thing that has ever let a reviewer catch a brief defect — in `git-identity` §4 it traced a
+     claim past the brief to the supervisor's draft and found the brief was the defect. **A brief that
+     asserts is unfalsifiable; a brief that cites is checkable by whoever reads it next**, and it costs
+     nothing to write. Every brief defect in `box-shape-openings` was an assertion.
    - **Verify every factual claim against the source**, not against your own earlier summary of it.
      Two of those three contradicted facts established correctly *earlier in the same session* —
      being right once does not carry forward.
