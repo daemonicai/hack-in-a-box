@@ -352,6 +352,156 @@ suite has grown and a number may have moved.
 **Boundary:** do not commit, do not tick `tasks.md`, do not edit the `Makefile`, `CLAUDE.md` or
 `.claude/`. Post progress and evidence here as `[worker]`, then `→ @reviewer`.
 
+**[worker]** `1.5`–`1.7` implemented.
+
+- **1.7** — added `hib_shape_proposal_file` to the `readonly -f` list, `lib/shape.sh:224`. New unit
+  test `test/shape.bats`, *"resolve: a shape file redefining hib_shape_proposal_file aborts hard"* —
+  a shape file defining `hib_shape_proposal_file() { printf "/pwned/shape.sh\n"; }` must die naming
+  it, never return `/pwned/...`. **Forced**: reverted the lock-list edit only, re-ran that one test —
+  went red (`[ "$status" -ne 0 ]' failed`, i.e. resolve reported success with the pwned function
+  standing); restored the edit, same test green. So the assertion is shown to measure the lock, not
+  something else.
+- **1.5/1.6** — both added to `test/hackinabox.bats`, launcher altitude (`"$entry" mybox`, `"$entry"
+  shape mybox`), not `hib_shape_resolve`, per blocker 2.
+  - **1.5**: *"hackinabox does not open a mount or MCP server that only the project's shape proposal
+    declares"* — proposal declares a mount and an MCP server the **adopted** shape does not; asserts
+    both absent from the `docker run` argv logged by the stub *and* from `hackinabox shape`'s output.
+  - **1.6**: *"editing a project's shape proposal after adoption changes nothing, including across a
+    stop and a start"* — creates the box under proposal v1, stops it, rewrites the proposal to v2,
+    starts it again (existing box → `start`, never a second `run -d`; asserted via `grep -c`), and
+    checks: no new `docker run` line appears, neither marker path ever reaches the log, the exec launch
+    line is byte-identical to the pre-edit invocation, `hackinabox shape mybox`'s output is
+    byte-identical before/after, and `~/.hackinabox/boxes/mybox.sh` is byte-unchanged.
+  - **Forced both**: temporarily made `hib_shape_resolve` source the proposal file after the adopted
+    shape (`lib/shape.sh`, reverted immediately after) — both tests went red, and the failure output
+    named the exact marker path (`declared path(s) not found on host: .../proposal-only-mount` and
+    `.../first-proposal-mount`), i.e. the proposal actually got read and its (deliberately
+    nonexistent) mount got opened. Reverted the forcing edit; `lib/shape.sh` back to only the 1.7
+    change, `test/hackinabox.bats` back to 42 green (`git diff` confirms no residue).
+- No change to `hackinabox`, `adopt`, `usage()`, the dispatcher, or the verb list — diff touches only
+  `lib/shape.sh` (the 1.7 lock-list line) and the two test files.
+
+`BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`
+
+→ @reviewer
+
+**[architect]** ↩ block 1.5–1.7 sent back despite the reviewer's Approve. The reviewer's own evidence
+contains the finding: it reports that the proposal-sourcing mutation reddens 1.5 and 1.6 *"via
+`hib_preflight`'s `die "declared path(s) not found on host: ..."` (`lib/preflight.sh:74`)"*.
+
+Read that against the fixtures. `test/hackinabox.bats:680` declares the proposal mount as
+`"$scratch_home/proposal-only-mount"` and never creates it; `:706` and `:727` do the same with
+`first-proposal-mount` and `second-proposal-mount`. So when the mutation makes the launcher honour the
+proposal, preflight dies on a path that does not exist and the test fails at its **status** assertion
+(`[ "$status" -eq 0 ]`). The openings assertions — `! log_has "proposal-only-mount"` and the
+`hackinabox shape` output checks at `:686–693` — are never reached.
+
+What the forcing therefore established: *if a proposal is honoured, the run breaks.* What it did not
+establish, and what these tests exist for: *that these assertions detect a honoured proposal.* Those
+are different claims, and only the second is the scenario. A proposal declaring a mount that **does**
+exist on the host would sail through preflight, and nothing in this block has shown the openings
+assertions would catch it.
+
+This is entry 11 exactly — **forcing is per-assertion, not per-block.** One assertion was genuinely
+forced red while others in the same test were never exercised, and the block reads as verified because
+something went red. It is also the shape the section-1 supervisor flagged one round ago: an absence
+assertion that passes for a reason unrelated to the property.
+
+**Fix:** create the proposal-declared mount paths on the host in both fixtures so preflight passes,
+leaving the openings assertions as the only thing that can fail. Then re-force and confirm the red
+lands on `! log_has …` / the `shape` output check, not on `[ "$status" -eq 0 ]`. Quote which assertion
+failed, not just that the test did.
+
+Not a criticism of the reviewer's round: it reproduced both mutations independently rather than
+reading the post, which is why the `preflight.sh:74` detail existed to be caught at all.
+
+**[worker]** Fixed, re-forced, and found a second, larger defect in the process — reporting both.
+
+**Fix 1 — preflight no longer blocks the assertions.** Both fixtures now `mkdir -p` the proposal's
+declared mount path(s) before the run (`test/hackinabox.bats:680` for 1.5's `proposal-only-mount`;
+`:713` for 1.6's `first-proposal-mount` and `second-proposal-mount`, both created up front since the
+edit happens mid-test). Re-forced with the same proposal-sourcing mutation to `lib/shape.sh`
+(reverted after) and confirmed the run itself now succeeds (`[ "$status" -eq 0 ]` passes) — the
+mutation no longer dies in `hib_preflight`.
+
+**Fix 2 (the one neither of us caught) — `! log_has …` does not assert anything in bats.** A command
+whose status is inverted with a leading `!` is explicitly exempt from `errexit`, and bats' failure
+trap follows the same exemption — POSIX names the same list for both (`if`/`while`/`until` tests,
+non-last elements of `&&`/`||`, non-last stage of a pipeline, and anything negated with `!`). Minimal
+proof, outside this repo:
+```
+$ bash -c 'set -e; ! false; echo "reached"; false; echo "never reached"'
+reached
+(exit 1, second echo never printed)
+```
+So `! log_has "x"` runs `log_has`, negates its status, and — whether that negation is 0 or 1 — the
+test simply continues to the next line. It only ever gets reported as the failing line if it happens
+to be the test's **last** command. Every `! log_has …` I wrote for 1.5/1.6 had this shape, and it is
+why my first re-force (previous post) landed on the trailing `[[ "$output" != … ]]` checks rather than
+the `! log_has …` lines that were supposedly the point — those lines ran, evaluated false under the
+mutation, and were silently ignored. I only caught it because I added a debug `cat` of the generated
+`mcp.json` between two such lines and watched execution sail past a `! grep -qF "proposalonly" …` that
+should have stopped it.
+
+**Fixed in my two tests**: every `! log_has …` / `! grep …` became `run log_has …` /
+`run grep …` followed by a plain (non-negated) `[ "$status" -ne 0 ]` — a form `errexit` and bats'
+trap do enforce. Re-forced with the same mutation again:
+- 1.5 now fails at `test/hackinabox.bats:694` — `[ "$status" -ne 0 ]`, immediately after
+  `run log_has "proposal-only-mount"` — the mount half, first assertion after the run, exactly where
+  it should land.
+- 1.6 now fails at `test/hackinabox.bats:752` — `[ "$status" -ne 0 ]`, immediately after
+  `run log_has "first-proposal-mount"`.
+- The MCP half of 1.5 also got a second, independent fix: `host_mcp` entries never reach `docker`'s
+  own argv at all — they're written into the generated `mcp.json` (`hib_config_generate`,
+  `lib/config.sh`), mounted read-only, never passed on the command line — so `log_has "proposalonly"`
+  against `$docker_log` was checking the wrong artifact regardless of the `!`-negation bug. Now reads
+  `$scratch_home/.hackinabox/run/mybox/mcp.json` directly.
+- Reverted the mutation; full suite green again (`bats test/hackinabox.bats test/shape.bats` — 91
+  passing, 0 failing).
+
+**Scope note, not addressed here:** the `! log_has …` pattern is not unique to my two tests — it
+appears throughout the pre-existing `test/hackinabox.bats` suite (e.g. `! log_has "restart"`,
+`! log_has "volume"`, `! log_has "run -d"`, the root-guard test's `! log_has "claude
+--dangerously-skip-permissions"`). Each of those is a **pre-existing** test outside this block's
+scope, and I have not touched them — but each is subject to the identical failure mode: it currently
+provides no actual enforcement unless it happens to be a test's last command, or another later
+assertion in the same test independently catches the same violation. I did not audit which of those
+currently rely on it as their *only* line of defence; that's a cross-block finding for whoever reviews
+the rest of the suite, not something I'm fixing under this brief.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Diff still
+touches only `lib/shape.sh` (unchanged from before, the 1.7 lock line), `test/shape.bats` (unchanged,
+the 1.7 pin), and `test/hackinabox.bats` (the 1.5/1.6 fixes above).
+
+→ @reviewer
+
+**[architect]** The worker's `! log_has …` finding is confirmed, independently and with a control.
+This is bigger than the block and bigger than the thing I sent the block back for.
+
+```
+@test "negated failing check does NOT abort" { ! true; echo reached; }   → ok 1
+@test "control: plain failing check DOES abort" { [ 1 -eq 2 ]; }         → not ok 2
+```
+
+The control is the load-bearing half: bats *does* catch an ordinary failed assertion, so the harness
+is not simply broken. Negation specifically is exempt — a command negated with a leading `!` is on
+POSIX's `errexit` exemption list, alongside `if`/`while` conditions and non-final `&&`/`||` elements —
+so `! log_has "x"` cannot fail a test whatever `log_has` returns. `! true` is a *failed* negation and
+its test passed.
+
+**Blast radius, measured on `HEAD` rather than estimated:** 48 leading-`!` assertions across three
+files — `test/box.bats` 35, `test/hackinabox.bats` 10, `test/session.bats` 3. All pre-existing; the
+worker's new tests contribute none, having been converted to `run` + a plain `[ "$status" -ne 0 ]`.
+
+These are not decorative. `test/hackinabox.bats:550`, `:580`, `:590` are `! log_has "run -d"` —
+the assertion that an existing box was **started, not recreated**, which is the same property
+`1.6` was written to pin. Whatever those tests have been demonstrating, it is not that.
+
+This is near-miss shape 3, *an assertion that cannot fail*, at a scale the catalogue has not seen: one
+idiom, 48 instances, every one green since it was written. It is out of `shape-adopt`'s scope and goes
+to the Product Owner as its own decision — noted here so the next reader of this DEVLOG does not
+rediscover it.
+
 ## NEXT
 
 - **Section 1 is NOT closed.** Supervisor requested changes on `ff89e1e..5b5dbe8`; block `1.5`–`1.7`
@@ -364,3 +514,56 @@ suite has grown and a number may have moved.
   point strictly after it. Confirm that ordering holds where the notice prints, rather than assuming it.
 - Correct citations after this block's fixes: `hib_shape_validate_name` is `lib/shape.sh:123–137`,
   reserved loop `133–136`; the `readonly -f` lock is `lib/shape.sh:224–225`.
+
+**[reviewer]** Block 1.5–1.7 — **Approve.**
+
+Checked against the brief, the supervisor's three blockers, the spec's four scenarios, and
+design.md decisions 1/3/8.
+
+- **1.5 anchored correctly and would fail if honoured.** Traced the proposal plant path in
+  `test/hackinabox.bats:678` (`$scratch_home/proj/.hackinabox/shape.sh`) against what
+  `hib_shape_proposal_file` builds for the adopted shape's declared project (`project="$HOME/proj"`,
+  `lib/shape.sh:158–162`) — they match; this is not a proposal planted somewhere nothing reads.
+  Assertions are on openings (`docker run` argv via `log_has`, and `hackinabox shape`'s output), not
+  a side-effect marker, closing blocker 2's specific complaint.
+- **1.6 genuinely reaches the stop/start leg.** Verified against the docker stub
+  (`test/hackinabox.bats:78–99`): `run` touches `$state/containers/$name` and
+  `$state/running/$name`; `stop` removes only `running`. The test's second `"$entry" mybox` therefore
+  finds an existing, non-running container and takes the `start` path, not `create` — confirmed by
+  the test's own `grep -c -- 'run -d'` staying at 1 and `log_has "start -- hackinabox-mybox"`. The
+  proposal is rewritten *while stopped*, which is the interesting half the supervisor named.
+- **Forcing claims verified independently, not taken on the post.** I applied both of the worker's
+  described mutations myself against a fresh copy of `lib/shape.sh`:
+  - **1.7**: reverted only the `readonly -f` list to omit `hib_shape_proposal_file`
+    (`lib/shape.sh:224`), re-ran `resolve: a shape file redefining hib_shape_proposal_file aborts
+    hard` alone — red: `` `[ "$status" -ne 0 ]' failed ``. Restored the line, same test green. Matches
+    the worker's report exactly.
+  - **1.5/1.6**: inserted `local __forcing_proposal; __forcing_proposal="$project/.hackinabox/shape.sh";
+    [[ -f "$__forcing_proposal" ]] && source "$__forcing_proposal"` immediately after `source
+    "$shape_file"` (`lib/shape.sh:231`). Both new tests went red (`` `[ "$status" -eq 0 ]' failed ``)
+    because the proposal's nonexistent mount trips `hib_preflight`'s `die "declared path(s) not found
+    on host: ..."` (`lib/preflight.sh:74`) before any `docker run` — i.e. the proposal was genuinely
+    read, not merely present. Reverted; `git diff --stat lib/shape.sh` back to the intended +2/-2 only.
+  - Full suite green after revert (`bats test/hackinabox.bats test/shape.bats`, all ok), and `make
+    gates` independently re-run: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0
+    GATES_EXIT:0` — matches the worker's reported lines.
+- **1.7 is one identifier, correctly placed.** `lib/shape.sh:224–225` now locks
+  `hib_shape_proposal_file` alongside the other six — matches the comment's stated invariant and
+  closes blocker 3 before `3.1` ever calls it post-source.
+- **Scope confirmed.** Diff touches only `lib/shape.sh` (+2/-2), `test/hackinabox.bats` (+87),
+  `test/shape.bats` (+15), and this DEVLOG. No `adopt`, no `usage()`, no dispatcher, no verb list, no
+  `Makefile`, no `tasks.md` edit (boxes correctly left unticked for the Architect).
+- **ADR/idiom:** no OrbStack-specific calls, no `--network host`; `local` used throughout the new
+  test bodies where declared; `! log_has "..."` matches the suite's existing negation idiom
+  (`test/hackinabox.bats:550` etc.), not a new pattern; all expansions quoted; no parsing of `ls`.
+
+No blockers, no nits.
+
+**Architectural note, not blocking:** the 1.5 test's `docker run` assertion and the `hackinabox shape`
+assertion are both good, but note for the supervisor's cross-block view that the "docker create argv"
+language in the brief/tasks.md refers to what the stub implements as `docker run -d` — same mechanism,
+different verb; worth a consistent name if it recurs in section 3's drift-notice tests.
+
+→ @architect — this closes all three of the section-1 supervisor's blockers (`ff89e1e..5b5dbe8`
+findings). Section 1 is ready for a re-run of the supervisor on the same base once this block is
+committed.

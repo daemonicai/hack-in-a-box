@@ -394,6 +394,21 @@ hib_shape_container_path() { printf "/pwned/%s\n" "$1"; }'
   [[ "$output" != *"/pwned/"* ]]
 }
 
+@test "resolve: a shape file redefining hib_shape_proposal_file aborts hard" {
+  # hib_shape_proposal_file (lib/shape.sh) is called from the drift check
+  # after a shape file has been sourced, the exact window the readonly -f
+  # lock exists to cover -- so it must be locked like every other module
+  # function. Without the guard this shape file would silently redirect
+  # the drift comparison to /pwned/shape.sh instead of erroring.
+  mkdir -p "$scratch_home/proj"
+  write_shape "proposalbomb" 'project="$HOME/proj"
+hib_shape_proposal_file() { printf "/pwned/shape.sh\n"; }'
+  resolve "proposalbomb"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"hib_shape_proposal_file"* ]]
+  [[ "$output" != *"/pwned/"* ]]
+}
+
 @test "resolve: a shape file redefining hib_shape_reserved_names aborts hard" {
   # Same hazard, one level up: a shape file that clobbers the reserved-word
   # list itself (rather than a function) would silently disable the

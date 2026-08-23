@@ -661,3 +661,106 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -ne 0 ]
   [[ "$output" == *"container runtime is not running"* ]]
 }
+
+# --- a shape proposal carried in the project is inert (1.5/1.6) ------------
+#
+# specs/box-shape/spec.md, "A shape proposal carried in the project is
+# inert". hib_shape_resolve never references a proposal path at all (by
+# design), so these are deliberately written at the launcher, not at
+# hib_shape_resolve: `hackinabox <box>` (docker run's mount/exec argv) and
+# `hackinabox shape <box>` (the enumeration) are the only places the spec
+# names, and are the only places that would go red if a proposal were
+# ever honoured. Each test declares a mount and an MCP server in the
+# proposal that the ADOPTED shape does NOT declare, so an absence
+# assertion here is not vacuous: it fails the instant either is opened.
+
+@test "hackinabox does not open a mount or MCP server that only the project's shape proposal declares" {
+  mark_image "hackinabox-base:latest"
+  write_shape "mybox" 'project="$HOME/proj"'
+  mkdir -p "$scratch_home/proj/.hackinabox" "$scratch_home/proposal-only-mount"
+  cat >"$scratch_home/proj/.hackinabox/shape.sh" <<PROPOSAL
+readonly_mounts=( "$scratch_home/proposal-only-mount" )
+host_mcp=( "proposalonly=http://host.docker.internal:9999/mcp" )
+PROPOSAL
+
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox
+  [ "$status" -eq 0 ]
+  # NOT "! log_has ...": a leading `!` is exempt from bash's errexit (and
+  # bats' ERR trap follows the same exemption), so a bare negated command
+  # never aborts the test even when what it negates is false -- confirmed
+  # by forcing (see DEVLOG). `run` + a plain, non-negated status check is
+  # the form that actually enforces the assertion.
+  run log_has "proposal-only-mount"
+  [ "$status" -ne 0 ]
+  # host_mcp entries never reach docker's own argv (they are written into
+  # the generated mcp.json, mounted read-only) -- log_has here would pass
+  # whether or not the proposal was honoured, so the real check is the
+  # file hib_config_generate actually wrote for this box.
+  run grep -qF "proposalonly" "$scratch_home/.hackinabox/run/mybox/mcp.json"
+  [ "$status" -ne 0 ]
+
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"proposal-only-mount"* ]]
+  [[ "$output" != *"proposalonly"* ]]
+}
+
+@test "editing a project's shape proposal after adoption changes nothing, including across a stop and a start" {
+  mark_image "hackinabox-base:latest"
+  touch "$scratch_home/.gitconfig"
+  write_shape "mybox" '
+project="$HOME/proj"
+readonly_mounts=( "$HOME/.gitconfig" )
+'
+  local adopted_shape="$scratch_home/.hackinabox/boxes/mybox.sh"
+  local adopted_before
+  adopted_before=$(cat "$adopted_shape")
+
+  mkdir -p "$scratch_home/proj/.hackinabox" "$scratch_home/first-proposal-mount" "$scratch_home/second-proposal-mount"
+  printf 'readonly_mounts=( "%s/first-proposal-mount" )\n' "$scratch_home" \
+    >"$scratch_home/proj/.hackinabox/shape.sh"
+
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox
+  [ "$status" -eq 0 ]
+  log_has "run -d --name hackinabox-mybox"
+  [ "$(grep -c -- 'run -d' "$docker_log")" -eq 1 ]
+
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  local shape_before="$output"
+
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" stop mybox
+  [ "$status" -eq 0 ]
+  log_has "stop -- hackinabox-mybox"
+
+  # Edit the proposal while the box is stopped -- the interesting half of
+  # the scenario, per the supervisor: a reader would assume this, not
+  # check it.
+  printf 'readonly_mounts=( "%s/second-proposal-mount" )\n' "$scratch_home" \
+    >"$scratch_home/proj/.hackinabox/shape.sh"
+
+  run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox
+  [ "$status" -eq 0 ]
+  # An existing box starts, it is not recreated -- so no second "docker
+  # run" argv is even produced for the edited proposal to have reached.
+  log_has "start -- hackinabox-mybox"
+  [ "$(grep -c -- 'run -d' "$docker_log")" -eq 1 ]
+  # NOT "! log_has ...": see the note in the sibling test above -- a
+  # leading `!` never aborts the test, so this must be `run` + a
+  # non-negated status check to actually enforce anything.
+  run log_has "first-proposal-mount"
+  [ "$status" -ne 0 ]
+  run log_has "second-proposal-mount"
+  [ "$status" -ne 0 ]
+  # The exec launch line is assembled fresh on every invocation from the
+  # adopted shape, never the proposal -- so it too is unaffected by the
+  # edit.
+  log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -w $scratch_home/proj -- hackinabox-mybox claude --dangerously-skip-permissions --settings /run/hackinabox/settings.json --mcp-config /run/hackinabox/mcp.json --strict-mcp-config"
+
+  run env HOME="$scratch_home" "$entry" shape mybox
+  [ "$status" -eq 0 ]
+  [ "$output" = "$shape_before" ]
+  [[ "$output" != *"proposal-mount"* ]]
+
+  [ "$(cat "$adopted_shape")" = "$adopted_before" ]
+}

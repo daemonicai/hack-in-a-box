@@ -221,8 +221,8 @@ hib_shape_resolve() {
   # Bash error instead of silently substituting it. Re-locking an
   # already-readonly function is a verified no-op, so this is safe to run
   # on every call, including a second box resolved in the same process.
-  readonly -f die hib_shape_validate_name hib_shape_file hib_shape_expand_path \
-    hib_shape_container_path hib_shape_resolve
+  readonly -f die hib_shape_validate_name hib_shape_file hib_shape_proposal_file \
+    hib_shape_expand_path hib_shape_container_path hib_shape_resolve
 
   # A shape file calling `exit` at its top level kills this whole process
   # (see the file header) — no mechanism here catches it; see the file
