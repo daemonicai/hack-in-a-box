@@ -22,7 +22,7 @@ Eight distinct mechanisms so far. Recognising the shape is faster than rediscove
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
-   10, 11, 15.
+   10, 11, 13, 15.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7, 12.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -32,7 +32,8 @@ Eight distinct mechanisms so far. Recognising the shape is faster than rediscove
    for a reason that run had created. Instance 12.
 7. **The harness supplied the missing precondition.** The check runs against a setup that hands the
    subject exactly what production does not, so the requirement being checked can be violated and
-   the check still passes. Instance 13.
+   the check still passes. Instance 13, also shape 3 — the mechanism is what supplied 13's assertion
+   with the input that made it unfalsifiable.
 8. **The harness read before production had finished.** Shape 7 inverted: instead of a harness
    supplying what production lacks (a false positive), the harness reads the subject before an
    asynchronous step production depends on has completed, so a correct fix looks exactly like a
@@ -363,6 +364,10 @@ always supplied it, so it could never observe the 128.
 against the box's actual behaviour. Not by any gate, reviewer or supervisor.
 **Cost:** a requirement shipped **unsatisfied** into `openspec/specs/`, and stayed there until this
 change.
+**Fix:** the launcher now publishes the host's `~/.gitconfig` into the generated config directory and
+the bootstrap delivers it into the box as an `[include]`; `git commit` with **no `-c` overrides**
+verified against container `hackinabox-spike50` in this change's `## 3.` (3.1): `COMMIT_EXIT:0`,
+`Rendle <rendle@gmail.com>`.
 
 ---
 
@@ -374,11 +379,14 @@ change.
 byte-identical to the damage, which read as the state-3 case §2 wrote a test for specifically
 **failing in production** — for a few minutes, a real defect.
 
-It was the measurement. The container's own timestamps showed why: `StartedAt=…58.089`, then
-`.bashrc` at `…58.281`, `CLAUDE.md` at `…58.284`, `.gitconfig` at `…58.288` — three bootstrap writes
-3–7ms apart, in `bootstrap.sh`'s own top-level call order, all **after** the read that reported the
-failure. The bootstrap ran; the read landed before it got there. Repeated until it was a number
-rather than one lucky reading (near-miss 9's own lesson): across three rebuilds of
+It was the measurement, not a real defect. The container's own timestamps show the bootstrap ran:
+`StartedAt=…58.089`, then `.bashrc` at `…58.281`, `CLAUDE.md` at `…58.284`, `.gitconfig` at `…58.288`
+— writes **3 ms and 4 ms** apart, spanning 7 ms, in `bootstrap.sh`'s own top-level call order, all
+after `StartedAt`. That establishes only that the bootstrap ran; the failing `docker exec`'s own
+timestamp was never recorded, so where the read fell relative to those three writes is inferred, not
+shown. What actually refuted the apparent defect is the **polled re-run** — repeating the read until
+the seed appeared confirmed the state-3 restore had been correct all along. Repeated until it was a
+number rather than one lucky reading (near-miss 9's own lesson): across three rebuilds of
 `hackinabox-spike50`, the gap between `rebuild` returning and the seed being present was **159 ms,
 122 ms and 125 ms** — an observed range over n=3, explicitly not a bound.
 

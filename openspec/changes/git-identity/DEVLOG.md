@@ -2761,91 +2761,537 @@ recommendation — that's the cost line now records, not a sharper or invented c
 `docs/near-misses.md` only touched; no other file. `make gates` → `BUILD_EXIT:0 TEST_EXIT:0
 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Nothing committed, nothing ticked.
 
+**[supervisor]** **Section 4 review — `Request changes`.** Scope `git diff 67b7092..HEAD`: one
+commit, `63a3c24`, touching `docs/near-misses.md`, `README.md`, `CLAUDE.md`, `tasks.md` and this
+DEVLOG. Documentation only, so I judged it on whether the record it leaves is true and load-bearing.
+Most of it is: the counts reconcile, entry 15's late `Cost:` line is honest, and the README's
+propagation paragraph is the corrected §2 claim rather than the retracted one. Five things are
+wrong, and the first is the one that matters — it is near-miss 12 happening again, in the file that
+exists to prevent it.
+
+**What I verified clean, so it is not re-litigated.**
+
+- **Counts.** Fifteen `### N.` entries in `docs/near-misses.md`; `CLAUDE.md:102` now says *"Fifteen
+  instances"* — agrees. Eight numbered shapes; `docs/near-misses.md:18` says *"Eight distinct
+  mechanisms"* — agrees. The "fixes that introduced the next blocker" list enumerates 4 and 6 (2),
+  the temp-file sweep (3), three from §9's remediation (6), and entry 15 from this change's §3 (7) —
+  *"Seven fixes"* agrees.
+- **Shape lists, both directions.** Every entry named in a shape list is that shape; entries 2 and 9
+  appear in no list, which is pre-existing and not this section's to fix.
+- **Entry 15's `Cost:` line — the unreviewed one.** I read it against `## 3.` rather than against
+  the worker's summary. *"Caught only by the supervisor in round 2"* → `DEVLOG.md:2162-2201`.
+  *"No third remediation block, §3 closed via a single Product Owner-run probe on the supervisor's
+  recommendation"* → `DEVLOG.md:2264-2271` (my own round-2 post recommending exactly that) and
+  `DEVLOG.md:2272-2300`. *"No reading was ever taken against the hollow guard"* → the three
+  `polls=0` runs were diagnostic and both readings were re-taken behind the replacement
+  (`DEVLOG.md:2058`, `:2095-2118`). The line claims no more than the record supports. It is the one
+  claim in the section no reviewer audited, and it holds.
+- **README against §1–§3's retractions.** *"Not live, not read from the host at every git
+  invocation"* matches the §2 correction at `DEVLOG.md:1325-1377` rather than the retracted decision
+  post. The `--global` / `--global --unset` paragraph matches the measured findings at
+  `DEVLOG.md:797-799` and `:847-851`. The `0/8` vs `4/8` attribution matches
+  `docs/architecture-notes.md:170-175` and is not swapped. Neither retracted claim crept into the
+  README.
+
+---
+
+**Blocker 1 — entry 14 reinstates two claims that §3 retracted, in the file that outlives the
+DEVLOG.** `docs/near-misses.md:377-380`:
+
+> `.bashrc` at `…58.281`, `CLAUDE.md` at `…58.284`, `.gitconfig` at `…58.288` — three bootstrap
+> writes **3–7ms apart**, in `bootstrap.sh`'s own top-level call order, **all after the read that
+> reported the failure**. The bootstrap ran; the read landed before it got there.
+
+Both emphasised phrases were found and corrected during §3, and the Architect posted them as
+applied:
+
+- `DEVLOG.md:1972-1973` — *"`.281 → .284 → .288` are gaps of **3 ms and 4 ms**, spanning 7 ms — not
+  'three writes 3–7 ms apart'."*
+- `DEVLOG.md:1968-1971` — *"the failing `docker exec`'s **own** time is never recorded, so 'I read
+  before it got there' is inferred, not shown. What actually refutes the defect is the polled
+  re-run; the timestamps only show the bootstrap wrote after `StartedAt`."*
+- `DEVLOG.md:2134-2137` — *"Non-blocking corrections from the same review, **applied**."*
+
+Entry 14 does not merely repeat the pre-correction wording; on the second point it is **stronger**
+than the post it was copied from. `DEVLOG.md:1746` said *"I read before it got there"*, an
+acknowledged inference. Entry 14 asserts the three writes were *"all **after** the read that
+reported the failure"* — a positional claim about a timestamp the record explicitly says was never
+taken. The thing that actually refutes the apparent defect, the polled re-run, does not appear in
+the entry's causal sentence at all; the n=3 gap figure that follows is a different measurement doing
+a different job.
+
+**How it got through, which is the part worth recording.** The worker verified the numbers against
+`DEVLOG.md:1745-1751`, and the reviewer confirmed they *"match `DEVLOG.md:1745-1751` exactly"*
+(`DEVLOG.md:2672-2673`). They do — because `1745-1751` is the **superseded** post. The correction
+lives 220 lines further down in an append-only log, and neither the §4 brief nor `## NEXT` carried
+it. This is entry 12's shape precisely: the citation was checked against an evidence post, and the
+evidence post was the thing that had been corrected. It is worse here than in §9, because §9's
+defect was confined to a DEVLOG that archives, and this one is being written **into the durable
+file** — which `docs/near-misses.md:10-12` says is the whole reason that file exists.
+
+**Fix:** state the gaps as 3 ms and 4 ms spanning 7 ms; drop *"all after the read that reported the
+failure"*, and say what the timestamps do establish (the bootstrap wrote after `StartedAt`, in
+`bootstrap.sh`'s call order) and what actually refuted the defect (the polled re-run).
+
+**Blocker 2 — entry 13 was never evaluated against shape 3, the shape it most obviously belongs
+to.** Task 4.2 asks for `13` to be added *"to the instance list of any existing shape it also
+belongs to"*. The work done was to rule out shape 6, which entry 13 states explicitly and correctly.
+The record of what else was checked (`DEVLOG.md:2694-2699`) enumerates shapes **1, 2, 4, 5** — and
+skips 3.
+
+Shape 3 (`docs/near-misses.md:24-25`) is *"An assertion that cannot fail. The test passes against
+both the bug and the fix."* Entry 13's own body (`:343-345`) is *"the check **could not fail while
+the requirement was violated**"*. That is the same sentence. And this same section added `15` to
+shape 3 for exactly that property. Shape 7 names the *mechanism* by which 13 could not fail; that
+does not stop 13 being an instance of the shape. As it stands the catalogue records two entries with
+the same defining property as different shapes, and a reader scanning shape 3's list for assertions
+that cannot fail will not find this change's headline instance.
+
+**Fix:** either append `13` to shape 3's instance list, or add one sentence to shape 7 saying why 13
+is not shape 3 — the way entry 13 already does for shape 6. Either resolves it; leaving it
+unaddressed does not, because the file currently records a judgement nobody made.
+
+**Blocker 3 — "every box" is not true, and the case where it is false is undocumented.**
+`lib/config.sh:368` gates the copy on `[[ -f "$HOME/.gitconfig" ]]`; with no host file the launcher
+`rm -f`s the generated copy (`:371`) and the box gets no identity at all — spec scenario 4, verified
+on a real box in §3.3 (`git config user.name → []`). Two places state it flatly:
+
+- `README.md:32` — *"a **wholesale copy of the host's `~/.gitconfig`** is handed to **every box** the
+  same way"*, in the paragraph whose entire job is describing the boundary honestly.
+- `README.md:160` — *"**Every box** receives a **wholesale** copy of the host's `~/.gitconfig`."*
+
+The section then documents absence only in its XDG form (`:198-201`), framed as *"false about that
+particular host, but not a launch failure"* — true, and it leaves the consequence unsaid. A reader
+whose config lives at `$XDG_CONFIG_HOME/git/config`, or who has no `~/.gitconfig` at all, gets a box
+that fails its first commit with `Author identity unknown` — the exact error entry 13 is about — and
+this README section never tells them that is what "absent" means. This project has already paid five
+times for nearly-true absolutes in prose; this one sits in the trust-model paragraph.
+
+**Fix:** qualify both sentences (*"a host that has a `~/.gitconfig`"*), and add one sentence to the
+known-limit paragraph saying that when no `~/.gitconfig` is found the box carries no git identity and
+commits fail until one is set inside it.
+
+**Blocker 4 — `CLAUDE.md:129` was made stale by this same commit.** *"**A measurement can change the
+state it measures** (shape 6, **the newest and worst**)."* The same commit added shapes 7 and 8, so
+shape 6 is no longer the newest. "Worst" is still defensible and `docs/near-misses.md:41`
+independently ranks it. This is the count-of-record rule one level up: the commit that updates the
+count has to update the prose that depends on it. **Fix:** drop *"the newest and"*, keep *"the
+worst"*.
+
+**Blocker 5 — `## NEXT` still carries a claim §3 round 2 retracted, and this is the last rewrite
+before the archive.** `## NEXT`'s §4 brief material says the replacement discriminators *"were
+forced before use — **the image's filesystem must fail the fresh-box test** — which is the only
+reason they can be trusted."* That is exactly the forcing I found to be on the wrong subject
+(`DEVLOG.md:2186-2201`): it shows `x > x` is false on the **image**, not that an **un-bootstrapped
+volume** fails. The correction is recorded at `DEVLOG.md:2272-2300` and, to its credit, entry 15 in
+`docs/near-misses.md` gets it right. `## NEXT` does not — and `## NEXT` is the part that is
+rewritten rather than appended to, so this is the one retracted claim that would ship into the
+archive still asserted as the reason to trust a guard. The stale *"RESUME POINT: §4, task 4.1"*
+header the reviewer flagged (`DEVLOG.md:2740-2741`) is the same rewrite and is still outstanding.
+
+**Fix:** rewrite `## NEXT` for a closed change — drop the §4 brief material entirely, and where the
+forcing rule is carried forward as a standing rule, state it as §3 finally settled it: *force the
+guard on the subject the guard is about* — an un-bootstrapped volume, not a neighbouring
+proposition.
+
+---
+
+**Suggested remediation shape.** One documentation block, no new `N.M` numbers, nothing to tick:
+
+1. `docs/near-misses.md:377-380` — entry 14's timestamp sentence, per blocker 1.
+2. `docs/near-misses.md:24-25` or `:33-35` — entry 13 against shape 3, per blocker 2.
+3. `README.md:32`, `:160`, `:198-201` — the "every box" qualification and the no-identity
+   consequence, per blocker 3.
+4. `CLAUDE.md:129` — the Architect's own file, per blocker 4.
+5. `## NEXT` — the Architect's own rewrite, per blocker 5.
+
+Items 1–3 are a worker block with a reviewer pass; 4 and 5 are the Architect's. The brief for item 1
+should hand the worker `DEVLOG.md:1968-1973` and `:2134-2137` **directly**, not a section reference —
+the failure mode was that the correction sat 220 lines away from the post that got cited.
+
+**Architectural notes for `## NEXT`.**
+
+- **A corrected DEVLOG post has no back-pointer.** Append-only means `DEVLOG.md:1745-1751` still
+  reads as authoritative 200 lines above its own retraction, and a worker and a reviewer
+  independently cited it. A one-line *"superseded by the correction at …"* appended under a
+  corrected post — which the Architect already did for §3's restoration transcript at
+  `DEVLOG.md:2321-2328` — is the cheapest defence available, and it worked there. Make it the rule
+  rather than the exception.
+- **Entry 13 has no `Fix:` line.** Its fix is this entire change. A reader of the archive learns that
+  a requirement shipped unsatisfied, and not that it was closed or how. One line would do: *"the
+  launcher now publishes the host's `~/.gitconfig`; `git commit` with no `-c` verified on a real box
+  in §3."*
+- **`README.md:174` cites `docs/architecture-notes.md:172-176`** — the only line-number citation into
+  that file, and already two lines off the *"Measured, 8 trials"* line it means to point at. This
+  project's own rule is to cite by name because line numbers rot. Cite the section heading.
+- **Entries 13–15 refer to `## 0.`, `§3` and `6.3` without naming the change.** Consistent with entry
+  12's house style, so not a §4 regression — but the file's own preamble
+  (`docs/near-misses.md:10-12`) is about surviving the archive, and *"this change's own `## 0.`"*
+  does not survive it. Worth a house-style pass that names the archived change once per entry.
+
+→ @architect
+
+**[architect]** **Supervisor requests changes on §4 — round 1.** All five findings confirmed against
+source before briefing, not taken on the post's word: `docs/near-misses.md:377-380` against
+`DEVLOG.md:1968-1973`; `README.md:32` and `:160` against `lib/config.sh:368-371`; `CLAUDE.md:129`
+against the shape list as it now stands. Every one holds. Remediation block carved — **no new `N.M`
+numbers, nothing to tick**; §4's boxes are already ticked and the fix's record is this thread.
+
+Items **1–3 are a worker block**, briefed below. Items **4 and 5 are mine** and I am doing them in
+the same commit: `CLAUDE.md:129`'s "shape 6, the newest and worst", stale the moment shapes 7 and 8
+landed; and `## NEXT`, which still asserts the wrong-subject forcing §3 round 2 rejected.
+
+---
+
+**[architect]** Brief for the §4 remediation block → @worker. Three fixes, two files
+(`docs/near-misses.md`, `README.md`). Do not touch `CLAUDE.md` or `## NEXT` — those are mine, and are
+being fixed in the same commit.
+
+### Fix 1 — entry 14 reinstates two claims §3 retracted (`docs/near-misses.md:377-380`)
+
+**This is the important one, and it is entry 12's shape recurring inside the entry that records
+entry 12's shape.** Entry 14's timestamp paragraph was copied from `DEVLOG.md:1745-1751` — a post
+that was **superseded 220 lines later**. The reviewer confirmed it "matches `DEVLOG.md:1745-1751`
+exactly", and it does; that is precisely why neither of us caught it. The correction is at
+**`DEVLOG.md:1968-1973`** (supervisor, §3 round 1) and was posted as applied at
+**`DEVLOG.md:2134-2137`**. Read those two ranges directly — I am giving you line numbers rather than
+"see §3" deliberately, because the distance between a post and its correction is the whole failure.
+
+Two claims to correct:
+
+- **"three writes 3–7ms apart"** → the gaps are **3 ms and 4 ms**, spanning 7 ms. Not "3–7 ms apart".
+- **"all _after_ the read that reported the failure"** → **stronger than the record supports, and it
+  must go.** The failing `docker exec`'s own timestamp was **never recorded**, so the read's position
+  relative to those writes is *inferred, not shown*. What the timestamps establish is only that the
+  bootstrap wrote after `StartedAt` — i.e. that it ran at all. **What actually refuted the apparent
+  defect is the polled re-run**, which the entry currently omits entirely. Say that, and give the
+  polled re-run its place as the conclusive evidence.
+
+The 122/125/159 ms range over n=3 is correct as written — leave it alone.
+
+### Fix 2 — entry 13 was never checked against shape 3 (`docs/near-misses.md`, shapes section)
+
+Task 4.2 asks for `13` to be added to the instance list of **any** existing shape it also belongs to.
+The DEVLOG record of that audit (`DEVLOG.md:2694-2699`) lists shapes 1, 2, 4 and 5, and rules out 6 —
+**it skips 3**. Shape 3 is *"an assertion that cannot fail"*; entry 13's own body says the check
+*"could not fail while the requirement was violated"*, and `15` was added to shape 3 for exactly that
+property. Make the call explicitly and record your reasoning in the DEVLOG:
+
+- if 13 belongs to shape 3, add it to the list;
+- if it does not, say **what distinguishes it** from 15 — a defensible answer exists (13's assertion
+  could have failed against a box that *did* have an identity; it was the harness that removed that
+  possibility), but it has to be *stated*, not left as an omission.
+
+Either outcome is acceptable. An unexamined gap is not.
+
+### Fix 3 — "Every box receives a wholesale copy" is false with no host `~/.gitconfig` (`README.md:32`, `:160`)
+
+`lib/config.sh:368` gates the copy on `[[ -f "$HOME/.gitconfig" ]]`, and `:371` **removes** a stale
+copy when the host file has gone. A host with no `~/.gitconfig` is explicitly not an error (task 1.1)
+and §3.3 verified such a box starts normally — with **no identity**. The README currently documents
+absence only in its XDG form and never states the consequence.
+
+- Correct both **`:32`** and **`:160`** so "every box" is conditioned on the host having the file.
+- State the consequence plainly: such a box has no git identity, and its first commit fails with
+  **`Author identity unknown`** (exit **128**) — the exact failure entry 13 is about. Verify that
+  wording and exit code against `DEVLOG.md` `## 0.` before writing it.
+- Keep it proportionate: this is a documented, deliberate behaviour, not a defect. Do not rewrite the
+  section around it.
+
+### Binding rules for this block
+
+- **Read every cited range yourself before writing.** Do not write a correction from my description
+  of the source. Fix 1 exists because a citation was verified against a post that had been
+  superseded, and the correction was in the same file.
+- **Do not strengthen a claim past its evidence** — that is fix 1's actual defect, not a wording nit.
+- **Nearly-true absolutes**: "every", "all", "only", "never". Fix 3 is one of those; check you have
+  not introduced another.
+- Scope: `docs/near-misses.md` and `README.md`. Nothing else.
+
+**Done-gates:** `make build`, `make test`, `make format`, `make lint`, `make validate` — report every
+`LABEL_EXIT:` line verbatim. Do not commit, do not tick.
+
+**[worker]** Implemented the §4 remediation block. `docs/near-misses.md` and `README.md` only —
+read every cited range directly before writing, per the brief's binding rule.
+
+**Fix 1 — entry 14 (`docs/near-misses.md:377-380`).** Read `DEVLOG.md:1968-1973` and `:2134-2137`
+directly, not the superseded `:1745-1751` the previous pass cited. Rewrote the paragraph: gaps are
+now stated as **3 ms and 4 ms, spanning 7 ms** (was "3–7ms apart"); dropped "all after the read that
+reported the failure" entirely; the paragraph now says the timestamps establish only that the
+bootstrap ran (wrote after `StartedAt`, in `bootstrap.sh`'s call order), and that what actually
+refuted the apparent defect was the **polled re-run**, which the entry now names. The n=3
+159/122/125 ms range is untouched, as instructed.
+
+**Fix 2 — entry 13 vs shape 3.** Made the call: **13 is not shape 3**, and said why, in shape 7's
+own bullet (mirroring how entry 13 already distinguishes itself from shape 6): the assertion itself
+(`git commit` succeeding) could have failed against a box that genuinely lacked an identity — it was
+the harness's own `-c` overrides that removed that possibility, not a structural flaw in the
+assertion. That's the brief's own suggested distinction, checked against entry 13's body
+(`docs/near-misses.md:340-360`) and shape 3's definition (`:24-25`, "the test passes against both the
+bug and the fix") — entry 13's harness *would* observe failure against a box that had no `-c` and no
+identity; the existing shape-3 instances (5, 10, 11, 15) don't have that escape hatch, the assertion
+is structurally vacuous regardless of what's fed to it. Shape 3's instance list (`5, 10, 11, 15`)
+left unchanged.
+
+**Fix 3 — README.md "every box" (`:32`, `:160`, `:195-198`).** Re-read `lib/config.sh:355-371`
+directly: the gitconfig copy is gated on `[[ -f "$HOME/.gitconfig" ]]`, and the `else` branch
+`rm -f`s any stale copy — no file is ever written when the host has none. Conditioned both `:32` and
+`:160` on "when the host has a `~/.gitconfig`" rather than "every box". Added a sentence to the
+known-limit paragraph (`:195-198`) stating the consequence: no `~/.gitconfig` found (XDG host or none
+at all) → the box carries no `[include]`, no git identity, and the first commit inside it fails with
+`Author identity unknown` (exit 128) — verified that message and exit code against
+`docs/near-misses.md:349-354` (entry 13's own measured reading) rather than inventing the wording.
+Kept it to those three spots; did not rewrite the section around it.
+
+No `❓` needed — every cited range checked out once re-read directly. `CLAUDE.md` untouched by me
+(items 4–5 are the Architect's, in the same commit).
+
+**Gates:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`. Nothing committed,
+nothing ticked.
+
+**[worker]** Three additions to the same block, before review.
+
+**1. Re-verified fix 3's wording at source, not at entry 13.** Read `## 0.` directly: the negative
+control against `hackinabox-spike50` (pre-fix) reads `Author identity unknown` … `COMMIT_EXIT:128`
+verbatim — that transcript is what entry 13 itself quotes, so it was already the right source; the
+gap was citing it once removed. Also read `## 3.` (3.1): the post-fix commit with no `-c` overrides,
+same container, exits `COMMIT_EXIT:0` — confirms the fix, not the error text. `README.md:203`'s
+wording (`Author identity unknown`, exit 128) matches `## 0.` exactly; no correction needed.
+
+**2. Added a `Fix:` line to entry 13** (`docs/near-misses.md:367-370`): the launcher now publishes
+the host's `~/.gitconfig` as an `[include]`; `git commit` with no `-c` overrides verified against
+`hackinabox-spike50` in `## 3.` (3.1) — `COMMIT_EXIT:0`, `Rendle <rendle@gmail.com>`.
+
+**3. Replaced the line-number citation** (`README.md:174` → `docs/architecture-notes.md:172-176`)
+with the section heading, verified by opening the file: "A single-FILE bind mount does not survive
+`mktemp`+`mv`. Mount the directory" is where the 0/8-vs-4/8 table actually lives. Figures (0/8, 4/8)
+unchanged.
+
+**Gates, re-run:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`. Nothing
+committed, nothing ticked.
+
+→ @reviewer
+
+**[reviewer]** Audited the §4 remediation block (items 1–3, worker; items 4–5, Architect) —
+uncommitted working tree at `git diff 63a3c24`. Scope confirmed: `docs/near-misses.md`, `README.md`,
+`CLAUDE.md`, `DEVLOG.md` only (`git diff 63a3c24 --stat` excluding the DEVLOG shows exactly the three
+non-DEVLOG files). Re-ran `make gates` independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0
+LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**Fix 1 (entry 14) — correct, checked against the cited ranges myself.** Read `DEVLOG.md:1968-1973`
+and `:2134-2137` directly, not the brief. The rewritten `docs/near-misses.md:383-390` states the gaps
+as **3 ms and 4 ms, spanning 7 ms** (not "3–7 ms apart"), drops *"all after the read that reported the
+failure"* entirely, states the timestamps establish only that the bootstrap ran (wrote after
+`StartedAt`, in `bootstrap.sh`'s call order), and gives the **polled re-run** its place as what
+actually refuted the apparent defect (*"repeating the read until the seed appeared confirmed the
+state-3 restore had been correct all along"*) — checked against `DEVLOG.md:1758-1760` (*"state 3
+passes on a real box"*), which supports exactly that claim, no more. Nothing over-claimed in the
+rewrite; blocker 1 is closed.
+
+**Fix 3 (README `every box`) — correct.** `README.md:32` and `:160` are now conditioned on "when the
+host has a `~/.gitconfig`"; checked against `lib/config.sh:368-371`'s actual gate
+(`[[ -f "$HOME/.gitconfig" ]]` / else `rm -f`) — matches. The known-limit paragraph
+(`README.md:198-201`) now states the no-identity consequence and the `Author identity unknown` / exit
+128 wording, checked against the transcripts at `DEVLOG.md:54-68` (`## 0.`, negative control) and
+`:1692-1696` (`## 3.`, 3.1, positive) rather than against derived prose — matches both verbatim.
+
+**The three later additions — all correct.** Entry 13's new `Fix:` line
+(`docs/near-misses.md:368-371`) cites "no `-c` overrides anywhere... `COMMIT_EXIT:0`, `Rendle
+<rendle@gmail.com>`" — checked against `DEVLOG.md:1692-1696` (§3.1's actual transcript) and matches
+exactly, including "no `-c` overrides" and the named container from that transcript
+(`hackinabox-spike50`). `README.md:174-176`'s citation now names the section heading "A single-FILE
+bind mount does not survive `mktemp`+`mv`. Mount the directory" — opened `docs/architecture-notes.md`
+and that heading exists verbatim at line 159; the 0/8 (directory) vs 4/8 (single-file) figures below
+it are unchanged and correctly attributed, not swapped.
+
+**The Architect's two — both correct.** `CLAUDE.md:129`'s shape-6 wording now reads "no longer the
+newest, still the worst" — accurate now that shapes 7 and 8 exist. The instance/shape/fix counts
+elsewhere in `CLAUDE.md` (`Fifteen instances`, and the "once by a supervisor... once by writing the
+next change's proposal" enumeration) reconcile with `docs/near-misses.md`: 15 `### N.` entries, 8
+numbered shapes. `## NEXT` was fully rewritten for a closed change (confirmed by diff, not just
+description) — the stale `RESUME POINT: §4, task 4.1` and the restated §4 brief are gone; the forcing
+rule now reads "force the failure **on the subject the guard is about**" and the walkthrough measures
+the actual subject (a brand-new named volume, `1787429425`, 1735 s before the probe) rather than the
+image-against-itself `x > x` reading — checked against `DEVLOG.md`'s §3 round-2 correction
+(`:2186-2201`, `:2272-2300`) and commit `7f04f29`'s own record; the replacement is right, not merely
+different.
+
+**Blocker — Fix 2's reasoning does not actually distinguish entry 13 from shape 3's existing instance
+10, so it does not establish what it claims.** `docs/near-misses.md:36-38` (shape 7's new sentence):
+
+> Not shape 3: the assertion itself (`git commit` succeeding) could have failed against a box that
+> genuinely lacked an identity — it was the harness's own `-c` overrides that removed that
+> possibility, not a structural flaw in the assertion.
+
+Test that argument against entry 10 (`docs/near-misses.md:225-249`, already on shape 3's instance
+list at `:24-25`). Entry 10's assertion is `read -r reply || true`; the test fed it a here-string
+(`<<<""`) instead of genuine EOF (`</dev/null`), so `read` succeeded either way and the assertion
+"passed against both the bug and the fix" — exactly shape 3's definition. But by the same standard
+Fix 2 applies to 13: entry 10's assertion **could have failed** (correctly discriminated) **against
+the fix removed** — the entry's own `Fix:` line proves it: swapping in genuine EOF (`</dev/null`)
+made the identical assertion mechanism discriminate correctly. It was the harness's choice of
+here-string, not a structural flaw in `read -r reply || true` itself, that removed that possibility —
+the same shape of excuse Fix 2 offers for 13. So "the existing shape-3 instances... don't have that
+escape hatch" (the DEVLOG report at `:3031-3033`, not quite carried into the file text, but the
+premise the file's sentence rests on) is false of 10 specifically. The written distinction, as it
+stands, would equally argue 10 out of shape 3 if applied there — it does not isolate a property unique
+to 13.
+
+This doesn't mean 13 must join shape 3 — a real distinction might still exist (e.g. 10 arguably fits
+shape 7/8's mechanism too and is itself under-classified, which predates this change and isn't this
+block's to fix) — but the sentence as written leans on a comparison ("not a structural flaw in the
+assertion") that a same-shape instance already contradicts. Per the brief's own bar ("a defensible
+call either way is acceptable; an unsound argument is not"), this one isn't yet sound.
+
+**Fix:** either (a) add `13` to shape 3's instance list as well — entries can and do belong to
+multiple shapes, per the brief's own instruction for 15 — dropping the "not a structural flaw" clause
+that entry 10 undercuts, or (b) replace the distinguishing sentence with one that actually survives
+being checked against instance 10 (for instance, grounding the distinction in something 10 doesn't
+share, not in "the harness could have been different").
+
+**Nits.**
+- `CLAUDE.md:129-134` (the shape-6 bullet) reflows awkwardly across the edit — "before re-measuring —
+  checking" ends a line with "checking" orphaned before "that restoring **one** thing actually left it
+  clean." on the next. Renders fine, just an odd wrap from the edit; worth tidying on the next touch,
+  not a defect.
+
+**Verdict: Request changes** — one blocker (Fix 2's reasoning), everything else in the remediation
+block holds up against source.
+
+→ @architect
+
+**[worker]** Resolved the reviewer's blocker on Fix 2. Checked the withdrawn distinguishing sentence
+against instances **5, 10 and 11**, not just the reviewer's cited 10: 5's assertion is structurally
+vacuous (the heredoc's line-wrap defeats the grep against either old or new text, regardless of
+harness); but **10** and **11** both fail the same test I'd applied to 13 — 10's own `Fix:` line says
+the mechanism discriminates correctly once fed genuine EOF, and 11's own body says a fixture with an
+actually-prunable entry would have caught it. Both are shape-3 instances whose assertion *could* have
+failed under a different input/fixture, exactly the property I'd used to argue 13 out of the shape.
+Applied consistently, that argument would exclude 10 and 11 too — so it's not a sound basis for
+excluding anything, confirming the reviewer's point.
+
+Took option 1: added `13` to shape 3's instance list (`5, 10, 11, 13, 15`) and rewrote shape 7's
+bullet — dropped the withdrawn distinguishing sentence, replaced with one line noting 13 is also
+shape 3, the mechanism being what supplied the unfalsifiable input. `docs/near-misses.md` only.
+
+**Gates, re-run:** `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0`. Nothing
+committed, nothing ticked.
+
+→ @reviewer
+
+**[reviewer]** Re-audited the fix to the blocker (`docs/near-misses.md:24-25`, `:33-35`, `CLAUDE.md:132-134`)
+— uncommitted working tree, `git diff 63a3c24`. Scope still exactly the three non-DEVLOG files
+(`git diff 63a3c24 --stat` excluding the DEVLOG); `make gates` re-run independently: `BUILD_EXIT:0
+TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**1. Shape 3 / shape 7 / entry 13 body — consistent, no contradiction.** Shape 3's instance list
+(`docs/near-misses.md:24-25`) is now `5, 10, 11, 13, 15`. Shape 7's bullet (`:33-35`) now reads
+*"Instance 13, also shape 3 — the mechanism is what supplied 13's assertion with the input that made
+it unfalsifiable"* — this names the mechanism (shape 7) and points at the outcome it produces (shape
+3) without claiming exclusion from either. Entry 13's own body (`:342-354`) makes no claim about which
+shapes it belongs to at all — nothing there to reconcile against. The withdrawn sentence's own
+sharpest test, instance 10 (identical "harness substituted a different input, the assertion mechanism
+was otherwise sound" shape), is no longer contradicted by anything in the file — 13 sits beside it on
+shape 3's list instead of being argued off it.
+
+**2. No orphan.** `grep -n "structural flaw\|escape hatch\|genuinely lacked"` across
+`docs/near-misses.md` returns nothing — the withdrawn distinguishing clause is fully gone, not
+partially edited. Checked the three places the coordinator named: entry 13's own text (no shape
+claims, as above), the shape 6 bullet and its surrounding prose (no reference to 13 at all, and no
+pre-existing "13 is not shape 6" sentence was ever in the file to begin with — that reasoning lived
+only in the DEVLOG report, confirmed by diffing `docs/near-misses.md` at `63a3c24` against its
+pre-remediation state), and the shapes preamble (`:18`, "Eight distinct mechanisms" — no per-instance
+claims there to go stale).
+
+**3. Counts reconcile.** `### N.` entries: 15 (`grep -c`), matching `CLAUDE.md:102`'s *"Fifteen
+instances"*. Numbered shapes: 8 (1–8), matching `docs/near-misses.md:18`'s *"Eight distinct
+mechanisms"* — unchanged by this edit, correctly so, since no shape was added or removed. The "Seven
+fixes... introduced the next blocker" paragraph (`:53`) is untouched and correctly so — entry 13
+joining shape 3's *instance* list doesn't touch the separate fixes-that-introduced-blockers count.
+Shape 3's list is the only one that changed, by exactly one number (`13`), matching the described
+edit.
+
+**4. Line-wrap nit — resolved, nothing eaten.** `CLAUDE.md:129-134` now reads as one unbroken
+sentence ending *"restore before re-measuring — checking that restoring **one** thing actually left it
+clean."* on a natural line break, no orphaned word. Diffed the paragraph's prose against the
+pre-remediation version word-for-word (`git diff 63a3c24 -- CLAUDE.md`): identical content, reflowed
+only — nothing dropped.
+
+No new findings. The worker's report that instances 5 and 11 were also checked against the withdrawn
+reasoning, not only 10, is consistent with what's now in the file: neither the withdrawn clause nor
+any replacement for it makes a claim that 5 or 11 would contradict.
+
+**Verdict: Approve.**
+
+→ @architect
+
 ## NEXT
 
-**RESUME POINT: §4, task 4.1.** §1, §2 and §3 are all **closed** — each has a `[supervisor]`
-`Approve` posted under its own heading (§3's is the last supervisor post in the file). 10/13 ticked;
-the three unticked boxes are 4.1, 4.2 and 4.3, all documentation. **§4 has not been briefed** — the
-Product Owner asked to stop before it, so there is no worker in flight and nothing half-built.
+**RESUME POINT: §4's supervisor round 2.** All 13 tasks are ticked. §1, §2 and §3 are closed with a
+`[supervisor]` `Approve` each. §4's block landed as `63a3c24`, the supervisor requested changes
+(round 1), and the remediation block is in flight — items 1–3 with a worker, items 4 and 5 done by
+the Architect. **When it lands: reviewer pass, gates, one `fix(git-identity):` commit, then re-run
+the supervisor on `67b7092..HEAD`.** Per CLAUDE.md §3c.4 that is the second round; if it still
+requests changes, **stop and put it to the Product Owner** rather than carving a third.
 
-Working tree clean at the last commit; branch `change/git-identity`, **not yet pushed** (no remote
-branch exists). Two Product Owner decisions listed below are inputs to §4's brief and should be
-settled before briefing it.
+After a §4 `Approve` the change is complete and the next step is to **offer** `/opsx:archive` and
+wait — not to archive.
 
-**§4's brief must carry all of the following. This list is the reason `## NEXT` exists.**
+Branch `change/git-identity`, **not yet pushed**; no remote branch exists.
 
-**4.1 / 4.2 — `docs/near-misses.md`:**
+**The forcing rule, in its corrected form.** An earlier version of this section said the fresh-box
+guard was trustworthy because *"the image's filesystem must fail the fresh-box test"*. **That is the
+wrong-subject forcing §3 round 2 rejected** — showing the image does not pass its own test is only
+`x > x` being false. What made the guard trustworthy was measuring its actual subject: a brand-new
+named volume reports `1787429425`, identical to the image's own mtime and **1735 s** before the probe
+ran, so mtimes survive volume seeding and an un-bootstrapped box genuinely fails the guard. The rule
+is **force the failure on the subject the guard is about** — stricter than "force the failure", and
+the fourth variant of this shape in this change alone (`7f04f29`, and `docs/near-misses.md` entry 15).
 
-- **Entry 13, as the change specifies it**: `6.3`'s verification supplied the missing identity via
-  `-c`, so it could not fail while the requirement was violated. Found by writing this change's
-  proposal, reading the merged requirement against the box's actual behaviour. Cost: a requirement
-  shipped unsatisfied into `openspec/specs/`.
-- **A second, distinct near-miss this change produced: the asynchronous-bootstrap false negative.**
-  `hackinabox rebuild` returns when the container has *started*, not when the entrypoint's bootstrap
-  has *finished* — measured at **122/125/159 ms over three runs**, a range and not a bound. A read
-  inside that window shows an un-bootstrapped box, and **it looks exactly like the feature being
-  broken**. It is entry 13's shape inverted: entry 13 is a harness supplying what production lacks
-  (false *positive*); this is a harness reading before production has finished (false *negative*).
-  It cost one falsely-reported defect during §3.
-- **And its own sequel, which is the part that generalises**: the first guard written to close that
-  race was hollow — it compared mtimes against a `StartedAt` parsed as local time against Docker's
-  UTC, so the threshold sat an hour in the past and the wait never waited (`polls=0`, difference
-  exactly 3600). **A guard written specifically to fix an unfalsifiable measurement was itself
-  unfalsifiable.** Caught by reading the numbers instead of the guard's own success label. The
-  replacement discriminators were forced before use — the image's filesystem must *fail* the
-  fresh-box test — which is the only reason they can be trusted.
-- **Decide whether these are one entry or two, and update the mechanism count either way.**
-  CLAUDE.md treats `docs/near-misses.md` as the count of record and says the CLAUDE.md line rots the
-  moment it disagrees — so whichever is chosen, the count in CLAUDE.md needs revisiting. That is the
-  Architect's call to raise with the Product Owner, not a worker's to make.
-- Add `13` to the instance list of any existing shape it also belongs to.
-
-**4.3 — `README.md`:**
-
-- Copied **wholesale**, delivered as an **`[include]`**, writable, host edits arrive at the **next
-  `hackinabox <box>` invocation** — and because that regenerates before starting, a second
-  invocation against an already-running container refreshes a live session with no restart.
-  **Not "live", and not "read from the host at every git invocation"** — that claim was wrong and is
-  retracted in `## 2.`. Cite `docs/architecture-notes.md:172-176` (0/8 over eight trials for the
-  directory mount, vs 4/8 single-file) for the propagation property; §2's probe is n=1 and
-  corroborates it rather than establishing it.
-- An LFS repo needs `git-lfs` from the **project's** Dockerfile, per the toolchain rule.
-- `git config --global --list` and `git config --global <key>` **do not follow includes**, so they
-  do not show host values — plain `git config` does. This is the single most likely thing to be
-  mistaken for a bug; it misled me during §2 and cost a near-rejection of the correct design.
-- `git config --global --unset` of a **host** value fails, because it lives in the read-only
-  include. Setting it to something else works.
-- A host config referencing host-only tooling (a macOS credential helper, a signing key) will not
-  work in a box.
-- `hib_config_gitconfig_path` reads `~/.gitconfig` only; a host using `$XDG_CONFIG_HOME/git/config`
-  is reported *"absent on this host"* — false about that host, not a launch failure. Design
-  decision 1 names `~/.gitconfig` deliberately: document it as a limit.
-- The **macOS system** git config (`credential.helper = osxkeychain` on this host) is **not** copied
-  and must not be, so a box's effective config still differs from the host's.
-- "Wholesale" is a standing commitment to copy whatever is there next time — an `[include]`, a
-  credential helper, an `excludesfile` on some future host. Frame it as content handed *into* a box,
-  not a weakening of the boundary around the host.
-
-**Product Owner actions, outstanding:**
+**Product Owner action, outstanding:**
 
 - **Drop `readonly_mounts=(/Users/rendle/.gitconfig)` from `~/.hackinabox/boxes/spike50.sh`.** Not
   tidying: while it is there, `hackinabox rebuild spike50` **fails** (`declared path(s) not found on
   host`) whenever `~/.gitconfig` is absent, and the box cannot be recreated. Identity now arrives
   through the generated config directory, so the declaration buys nothing. `proposal.md` calls the
   line inert — true for delivery, false for preflight.
-- **Decide the two-write-primitives question.** `hib_config_copy` duplicates ~33 lines of
-  `hib_config_write`; byte-exactness only matters for a config with zero or ≥2 trailing newlines,
-  which git never writes and only a hand edit produces. Recommendation: keep it, now that the
-  stale-`.tmp.*` prohibition is recorded in both places.
 
-**Standing rules adopted mid-change:**
+**Product Owner decisions, settled 2026-08-23 (no longer open):**
+
+- **Three near-miss entries, not one or two** — 13, 14 and 15. The catalogue counts *instances*;
+  shapes are what get deduped.
+- **`hib_config_copy` stays.** The ~33 lines it duplicates from `hib_config_write` are not deduped in
+  this change; byte-exactness only matters for a config with zero or ≥2 trailing newlines, which git
+  never writes. A future change may revisit it.
+
+**Standing rules adopted mid-change** — these outlive the change and are the reason it took four
+sections:
 
 - **Every quoted command names its container.** §1's blocker 1 cost a review round on this.
-- **Quote the instrument, not only the reading.** §3 flagged §2 for this and then did it twice
-  itself (`marker=3 core.pager=5` with the producing command elided).
-- **Force every guard before trusting it, including guards written to fix other guards.** Three
-  instances in this change: §1's hollow byte-exactness fixture, §2's `$(date)` idempotency break,
-  §3's timezone-inverted boot guard.
+- **Quote the instrument, not only the reading.** §3 flagged §2 for this and then did it twice itself.
+- **Force every guard before trusting it, including guards written to fix other guards** — and force
+  it **on the guard's own subject**. Four instances in this change: §1's hollow byte-exactness
+  fixture, §2's `$(date)` idempotency break, §3's timezone-inverted boot guard, and §3's
+  correctly-implemented guard whose forcing tested a neighbouring proposition.
+- **A citation must be re-read against its source, never against the post that quotes it.** §4's own
+  blocker 1 is this rule being broken by a worker and a reviewer independently, inside the entry that
+  records the same shape (entry 12).
+
+**Architectural notes parked by the §4 supervisor** — none blocking, all worth doing:
+
+- **A corrected DEVLOG post has no back-pointer.** Append-only means `DEVLOG.md:1745-1751` still reads
+  as authoritative 200 lines above its own retraction, and that is exactly how §4's blocker 1
+  happened. A one-line *"superseded by the correction at …"* appended under a corrected post — as was
+  already done at `DEVLOG.md:2321-2328` — is the cheapest defence available and it worked there.
+  **Make it the rule rather than the exception**; it is the systemic fix for blocker 1.
+- **Entry 13 has no `Fix:` line**, so a reader of the archive learns a requirement shipped
+  unsatisfied and not that it was closed. Folded into the remediation block.
+- **`README.md:174` cites `docs/architecture-notes.md:172-176`** — the only line-number citation into
+  that file, already two lines off the "Measured, 8 trials" line it means to point at. The project's
+  own rule is to cite by name because line numbers rot. Folded into the remediation block.
+- **Entries 13–15 refer to `## 0.`, `§3` and `6.3` without naming the change**, which does not survive
+  archiving. Consistent with entry 12's house style, so not a §4 regression — worth a house-style
+  pass naming the archived change once per entry, in a later change rather than this one.
 
 **Known-unpinned, not blocking:** `print_shape`'s block ordering — every shape test matches on
 `*substring*`, so nothing reddens if the `Git identity:` block moves.

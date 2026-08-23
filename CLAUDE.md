@@ -104,9 +104,9 @@ so far — `docs/near-misses.md` is the count of record, and this line rots the 
 it.** Fixes for a previous instance keep producing the next one, and **none was ever caught by a
 passing test suite** — by construction, because each *is* a passing suite that isn't measuring what it
 claims. They were caught by forcing failures, by reading across blocks, once by the Product Owner
-asking a question, once by the Product Owner running the tool for real, and once by a supervisor
-reading a section's *instrument* against the code it claimed to reproduce, and once by writing the
-next change's proposal against a requirement that had already shipped.
+asking a question, once by the Product Owner running the tool for real, once by a supervisor reading
+a section's *instrument* against the code it claimed to reproduce, and once by writing the next
+change's proposal against a requirement that had already shipped.
 
 **Forcing the failure once is necessary and not always sufficient.** Entry 9 is the Architect
 observing an *intermittent* property a single time and recording the lucky reading as a rule — which
@@ -126,12 +126,12 @@ Three later instances sharpen that, and the last two are about **measurements**,
   because each checked the claim against the evidence post — and **the evidence post was the defect**.
   No gate reads a citation against the file it cites. The line above was already right: a measurement
   gets cited, not reviewed. Re-read the instrument against the code before trusting anything it produced.
-- **A measurement can change the state it measures** (shape 6, the newest and worst). Answering a
-  prompt wrote the key that suppresses it into the box's own `$HOME`, so every later run agreed with
-  the run that answered for a reason that run had created. **Repetition is no defence against this** —
-  it is exactly what it defeats. Ask not only *"did I repeat it"* but *"did measuring change what the
-  next measurement would see"*, and where state can accumulate, restore before re-measuring — checking
-  that restoring **one** thing actually left it clean.
+- **A measurement can change the state it measures** (shape 6 — no longer the newest, still the
+  worst). Answering a prompt wrote the key that suppresses it into the box's own `$HOME`, so every
+  later run agreed with the run that answered for a reason that run had created. **Repetition is no
+  defence against this** — it is exactly what it defeats. Ask not only *"did I repeat it"* but *"did
+  measuring change what the next measurement would see"*, and where state can accumulate, restore
+  before re-measuring — checking that restoring **one** thing actually left it clean.
 
 The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
 writing a guard, a trap, a gate, or a test — the specific shapes recur.
