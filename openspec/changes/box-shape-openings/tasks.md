@@ -68,7 +68,7 @@
 
 ## 4. The record
 
-- [ ] 4.1 Add **entry 17** to `docs/near-misses.md`, following the form of entry 16: the
+- [x] 4.1 Add **entry 17** to `docs/near-misses.md`, following the form of entry 16: the
       `known_hosts` guard whose fixture generated once for a two-generation property.
       `test/config.bats:299` asserts the correct property, passes, and cannot fail for the bug,
       because a box that never declares `ssh_agent=yes` never receives the file on any generation.
@@ -76,7 +76,7 @@
       exist. Record how it was found (a supervisor reading the section's claim against
       `lib/config.sh`, not any gate), what it cost, and place it against the existing shapes — note
       whether it is a new shape or belongs to an existing one, as entry 16 does.
-- [ ] 4.2 In the same entry, record the **companion finding about forcing itself**: three instruments
+- [x] 4.2 In the same entry, record the **companion finding about forcing itself**: three instruments
       in this change agreed with the hypothesis for the wrong reason — a repro that "confirmed" the
       bug while `hib_shape_validate_name` was unsourced and silently no-opping the box check; a
       `grep -c 'rm -f -- "$known_hosts_path"'` whose double quotes let the shell expand the variable
@@ -84,11 +84,11 @@
       rule: **the forcing apparatus needs its own control**, because a broken instrument fails
       silently toward agreement. The positive control that worked — deleting `mcp.json` and asserting
       it reappears — is the pattern to name.
-- [ ] 4.3 Update the count of record in `CLAUDE.md:102` from "Sixteen instances" to match
+- [x] 4.3 Update the count of record in `CLAUDE.md:102` from "Sixteen instances" to match
       `docs/near-misses.md` after 4.1. CLAUDE.md says this line rots the moment it disagrees, so the
       two must land together. **Architect-only file** — the worker must not edit `CLAUDE.md`; report
       that 4.1 is ready and the Architect makes this edit.
-- [ ] 4.4 Re-run the archive probe against the **current** delta and record its exit line here and in
+- [x] 4.4 Re-run the archive probe against the **current** delta and record its exit line here and in
       the DEVLOG. §0's probe was run against a delta since edited twice, including a changed
       `RENAMED TO:` string, so it no longer verifies byte-for-byte what will be archived. Making this
       a task rather than an intention is the point: this project's record is that an intention stated
