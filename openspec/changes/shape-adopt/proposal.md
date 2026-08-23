@@ -62,7 +62,7 @@ requirements on the two capabilities below.
 ## Impact
 
 - `hackinabox` — new `adopt` subcommand, its usage line, and the reserved-name list that
-  `hib_shape_validate_name` checks (`lib/shape.sh:130–137`), since `adopt` becomes a subcommand and
+  `hib_shape_validate_name` checks (`lib/shape.sh:123–137`), since `adopt` becomes a subcommand and
   therefore an illegal box name.
 - `lib/shape.sh` — `hib_shape_file` stays the one place a box name becomes a path; a companion is
   needed for the proposal path, which is derived from the project directory rather than the box name.

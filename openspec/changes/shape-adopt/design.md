@@ -48,7 +48,7 @@ performed by a human rather than anything the launcher can be talked into doing 
 | 6 | Confirmation is read from the terminal, and a non-interactive invocation **refuses** rather than defaulting either way. | A gate that reads stdin has bitten this project before. Refusing is the only safe default: assuming "no" silently does nothing, and assuming "yes" adopts a session-writable file with no human in the loop. |
 | 7 | `adopt` requires the box's adopted shape to already exist, and fails naming the path when it does not. | Holds the scope decision in the code rather than in prose, and keeps "how a box is created" a single story. |
 | 8 | The launch-time drift check finds the project directory from the **adopted** shape's writable-directory declaration, not from `$PWD`. | Starting a box still takes only a box name. Reading `$PWD` on the start path would make where you happen to stand change what the launcher reports. |
-| 9 | `adopt` joins the reserved subcommand names checked by `hib_shape_validate_name` (`lib/shape.sh:130–137`). | It is a subcommand, so it cannot also be a legal box name. The existing mechanism already covers this; it just needs the new name. |
+| 9 | `adopt` joins the reserved subcommand names checked by `hib_shape_validate_name` (`lib/shape.sh:123–137`). | It is a subcommand, so it cannot also be a legal box name. The existing mechanism already covers this; it just needs the new name. |
 | 10 | Adopting while the box is running succeeds and says the change takes effect when the box is next created. | Truthful about ADR-0006 rather than pretending, and refusing would be worse: the file is a declaration, and there is nothing unsafe about editing it. |
 
 ## Risks / Trade-offs

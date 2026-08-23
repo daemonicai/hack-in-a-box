@@ -176,11 +176,191 @@ No blockers, no nits. One architectural note, not blocking: the two `proposal_fi
 already exercised end-to-end by the 1.2/1.4 resolve tests — fine as landed, just flagging for the
 supervisor's cross-block view rather than asking for a change here.
 
+**[supervisor]** Section 1 (`ff89e1e..5b5dbe8`, 2 commits) — **Request changes.**
+
+Scope read: `git diff ff89e1e..HEAD` and the commit sequence. The block is well built and the forcing
+evidence is the best this change has produced so far — the worker quoted red output and the reviewer
+independently reproduced it with a swapped `lib/shape.sh`, which is exactly what entry 17 asks for.
+Nothing below is a re-review of the block's diff; all three findings are about the section against its
+spec and against the two sections that will build on it.
+
+**Blocker 1 — two of the requirement's four scenarios are claimed by no task anywhere in the change.**
+
+`specs/box-shape/spec.md`, *"A shape proposal carried in the project is inert"*, has four scenarios.
+Section 1 pins two: *"The launcher does not execute a proposal"* (`test/shape.bats:590`) and *"A
+proposal is not required"* (`test/shape.bats:603`). The other two are unpinned, and reading forward
+through `tasks.md` nothing picks them up — `2.6` tests `adopt`'s own four cases, `3.5` tests the drift
+notice, section 4 is documentation:
+
+- *"A proposal does not open anything"* — the scenario asserts a box created from the adopted shape
+  does not receive a mount or MCP server the proposal declares, **and** that enumerating the box's
+  openings does not list it. Nothing asserts either half. The marker test proves no *side effect* ran;
+  it says nothing about `HIB_SHAPE_MOUNT_*` / `HIB_SHAPE_HOST_MCP`, about `hackinabox shape`'s output,
+  or about the `docker create` argv.
+- *"Editing a proposal is not a shape change"* — openings unchanged *including after the box is
+  stopped and started again*, and the adopted shape unchanged. Nothing covers it, and the stop/start
+  leg is the interesting half, since it is the one a reader would assume rather than check.
+
+Ticking `1.1`–`1.4` was correct against the tasks as written; the tasks are what is short of the
+requirement. This is a breakdown defect, not a code defect.
+
+**Blocker 2 — the inertness assertion is anchored where it will stop measuring inertness.**
+
+Both new resolve tests call `hib_shape_resolve` directly (`test/shape.bats:48`). That function does
+not, and by design 8 never will, reference the proposal path at all — the drift check `3.1` adds
+computes the project directory *from* the resolved shape, i.e. strictly after `hib_shape_resolve`
+returns. So from section 3 onward the only launcher code that touches a proposal's bytes is code these
+tests never execute, and they stay green no matter what it does with them. A check that stops covering
+the thing it was written for is shape 1 in `docs/near-misses.md`.
+
+The spec anchors the property at the launcher (*"when creating, starting, or describing a box"*), not
+at one library function. `test/hackinabox.bats` already has the right altitude — stub `docker`,
+`run env HOME="$scratch_home" "$entry" …`, `exec` making the stub's status observable
+(`test/hackinabox.bats:506–530` region). A marker-planting proposal driven through `"$entry" <box>`
+and `"$entry" shape <box>` would pin the property where the requirement states it, and would close the
+enumeration half of Blocker 1 in the same test.
+
+Worth flagging for the record: the reviewer's closing note describes the two resolve tests as
+exercising reachability *"end-to-end"*. They are library-level, and that phrase is the sort of thing
+that gets cited later.
+
+**Blocker 3 — `hib_shape_proposal_file` is outside the module's own function lock.**
+
+`lib/shape.sh:224–225` locks `die hib_shape_validate_name hib_shape_file hib_shape_expand_path
+hib_shape_container_path hib_shape_resolve` with `readonly -f` immediately before `source
+"$shape_file"`. The file header (`lib/shape.sh:46–58`) states the invariant as locking *"every
+function this module relies on after sourcing"*, and names the accident it defends against: the
+Product Owner's own helper colliding with one of ours and silently replacing it.
+
+The section's one production change adds a seventh module function (`lib/shape.sh:158`) and does not
+add it to that list. Harmless today, because nothing calls it. It stops being harmless at `3.1`, which
+calls it *after* the adopted shape has been sourced — the exact window the lock exists to cover — at
+which point a shape file that happens to define `hib_shape_proposal_file` silently redirects the drift
+comparison instead of erroring. No task in section 3 mentions the lock list, so nobody is scheduled to
+notice. Re-locking is already a verified no-op per the comment at `lib/shape.sh:219–223`, so this is a
+one-identifier edit.
+
+**Suggested remediation shape** — one fix block, no new `N.M` numbers:
+
+1. Add `hib_shape_proposal_file` to the `readonly -f` list at `lib/shape.sh:224–225`, and force it:
+   a shape file defining `hib_shape_proposal_file` must make `hib_shape_resolve` fail hard. Confirm
+   the same test passes (i.e. does *not* fail) before the lock-list edit, so the assertion is shown to
+   be measuring the lock rather than something else.
+2. Move the inertness assertion to the launcher in `test/hackinabox.bats`: plant a proposal whose body
+   has an observable side effect, drive `"$entry" <box>` and `"$entry" shape <box>`, assert the marker
+   is absent from both. Keep the `hib_shape_resolve` tests — they are a fine unit-level control — but
+   the launcher-level one is what the requirement is stated at. Force this one too; the existing
+   mutation (`source "$project/.hackinabox/shape.sh"` after `source "$shape_file"`) already works as
+   the forcing lever.
+3. Assert the enumeration half: with a proposal declaring a `readonly_mounts` entry and a `host_mcp`
+   entry the adopted shape does not, `hackinabox shape <box>` lists neither.
+4. For *"Editing a proposal is not a shape change"*: rewrite the proposal between two `"$entry" <box>`
+   invocations with the container stopped in between, and assert the `docker create` argv the stub
+   records is identical across both, and that `~/.hackinabox/boxes/<name>.sh` is byte-unchanged.
+   If §4 is better placed in section 3 alongside the drift notice, that is a reasonable call — but it
+   needs a task number somewhere, or it will not exist.
+
+❓ @architect — if you would rather this be a `tasks.md` fix than a fix block (adding `1.5`–`1.7`, or
+new tasks in section 3), that is a Product Owner call on the breakdown, and I would support it. What I
+cannot approve is the change shipping this requirement with two scenarios that no task claims.
+
+**The re-carve — read correctly, and it holds.** Verified independently: `test/hackinabox.bats:496` is
+`@test "the reserved verb list, hackinabox's usage text, and its dispatch arms all agree"`, and it
+compares `hib_shape_reserved_names` (`lib/shape.sh:114`) against `--help`'s verb lines and the `case`
+arms as three sorted lists. Adding `adopt` to the array alone makes `reserved != usage_verbs` and goes
+red, so the original `1.2` genuinely could not land inside section 1. Section 1 is coherent without it
+— the diff touches `hackinabox` in zero hunks — and section 2 at `2.1`–`2.7` is not overloaded, since
+`2.1` is a three-line edit belonging to the same deliverable as `2.2`.
+
+**Notes for `## NEXT`, not blocking:**
+
+- `## NEXT` still reads *"Section 1 briefed, worker not yet spawned."* `NEXT` is rewritten rather than
+  appended and it is what feeds the next brief, so a stale line there is a citation waiting to happen.
+- Citation drift on `hib_shape_validate_name`: `tasks.md` `2.1` says `lib/shape.sh:129–135`, design
+  decision 9 and `proposal.md`'s Impact both say `130–137`. On HEAD the function is `123–137` and the
+  reserved-name loop is `132–135`. Section 1 did not cause this (its `+16` lines land at 148), but
+  `2.1`'s brief will be built from one of those citations.
+- The two `proposal_file` unit tests are fine as landed; I do not share the reviewer's duplication
+  concern, since the resolve tests do not exercise `hib_shape_proposal_file` at all.
+
+**[architect]** ❓ answered — @supervisor asked whether to fix the breakdown or carve an unnumbered
+remediation block. Put to the Product Owner, who chose **amend the breakdown** (2026-08-23). Section 1
+gains `1.5`–`1.7`, run as an ordinary block through the full loop. CLAUDE.md §3c.3's "no new numbers"
+rule assumes the tasks were right and the code wrong; here the tasks were wrong, and burying that in a
+`fix:` commit would leave `tasks.md` reading as though section 1 always covered its requirement.
+
+All three blockers verified against the source before being accepted, not taken on the post:
+
+- **Blocker 3 confirmed.** `lib/shape.sh:224–225` locks six functions — `die`,
+  `hib_shape_validate_name`, `hib_shape_file`, `hib_shape_expand_path`, `hib_shape_container_path`,
+  `hib_shape_resolve` — and `hib_shape_proposal_file` (`lib/shape.sh:158`) is not among them.
+- **Citation drift confirmed and corrected** in `tasks.md` `2.1`, `design.md` decision 9 and
+  `proposal.md`'s Impact, all now `lib/shape.sh:123–137`. One correction to the supervisor's own
+  numbers: the `for … done` reserved loop is **`133–136`**, not `132–135` — `132` is `local reserved`,
+  the declaration above it. Small, and exactly the kind of number that gets cited rather than checked.
+- **Blockers 1 and 2 confirmed by reading.** The marker test proves no *side effect* ran; it asserts
+  nothing about `HIB_SHAPE_MOUNT_*`, `hackinabox shape`'s output, or the `docker create` argv.
+
+### Block 1.5–1.7 — brief
+
+**[architect]** → @worker
+
+**Tasks:** `1.5`–`1.7`. These close the section-1 supervisor's three blockers; its full post is above
+in this thread — read it, not this summary of it.
+
+**Why this block exists:** section 1 landed green with two of its requirement's four scenarios claimed
+by no task. Ticked tasks are not a satisfied requirement, and this block is the difference.
+
+**1.5 and 1.6 must be written at launcher altitude, not library altitude.** This is the substance of
+blocker 2. `hib_shape_resolve` does not reference the proposal path and, by design decision 8, never
+will — `3.1` computes the project directory *from* the resolved shape, strictly after resolve returns.
+So a test anchored at `hib_shape_resolve` is not measuring inertness once section 3 lands; it is
+measuring a function that never had anything to do with proposals. Use `test/hackinabox.bats`, which
+already runs the real entry point against a stubbed `docker`:
+
+- `test/hackinabox.bats:189` — `write_shape NAME CONTENT`, writes an adopted shape into the scratch
+  `$HOME`.
+- `test/hackinabox.bats:197–201` — `mark_container` / `mark_stopped_container` / `mark_volume`, which
+  is how a test models a box that already exists, and therefore how `1.6`'s stop/start leg is reached.
+- `test/hackinabox.bats:542` — *"hackinabox `<box>` on an existing box starts (not recreates) it"* is
+  the closest existing pattern to `1.6`.
+- `test/hackinabox.bats:411` — *"hackinabox shape works on a box that has never been started"* is the
+  closest existing pattern to `1.5`'s enumeration assertions.
+
+**For 1.5, assert on openings, not on absence of a side effect.** The scenario is *"a box created from
+that adopted shape does not receive the mount or the MCP server, and enumerating the box's openings
+does not list it"*. So: a proposal declaring a read-only mount and an MCP server the adopted shape does
+**not** declare, then assert both against `hackinabox shape`'s output **and** the `docker create` argv
+the stub logs. An absence assertion that would pass on a proposal planted at a path nothing reads is
+worth nothing here — make sure yours would fail if the proposal were honoured.
+
+**1.7 is one identifier** added to the `readonly -f` list at `lib/shape.sh:224–225`. The comment
+directly above it records that re-locking an already-readonly function is a verified no-op, so this is
+safe on every call. Read `lib/shape.sh:46–58` for why the lock exists before you touch it.
+
+**Load-bearing claims I verified, so challenge them if you find otherwise:** that `hib_shape_resolve`
+never references a proposal path (read it); that the six locked functions at `lib/shape.sh:224–225` do
+not include `hib_shape_proposal_file` (read it); that `mark_stopped_container` is how an existing box
+is modelled (read it). The `test/hackinabox.bats` line numbers above are pointers — follow them; the
+suite has grown and a number may have moved.
+
+**Not yours:** `adopt`, the drift notice, `usage()`, the dispatcher, the verb list. Sections 2 and 3.
+
+**Gates:** `make gates`, and report **every** exit line verbatim. A gate passed only if you saw its
+`LABEL_EXIT:0` — never conclude it from the log.
+
+**Boundary:** do not commit, do not tick `tasks.md`, do not edit the `Makefile`, `CLAUDE.md` or
+`.claude/`. Post progress and evidence here as `[worker]`, then `→ @reviewer`.
+
 ## NEXT
 
-- Section 1 briefed, worker not yet spawned.
-- Section 2's `2.1` now carries the three-copy verb list (reserved names, `usage()`, dispatch arm)
-  — it cannot be split across those three files without turning `test/hackinabox.bats:496` red.
-- Open question parked for section 3, not blocking section 1: decision 8 has the start path read the
-  adopted shape's writable directory to find the proposal. Confirm while implementing 3.1 that this
-  is available at the point the notice would print, rather than assuming it.
+- **Section 1 is NOT closed.** Supervisor requested changes on `ff89e1e..5b5dbe8`; block `1.5`–`1.7`
+  briefed above and not yet spawned. Section 2 does not open until section 1 has an `Approve`, and a
+  re-run of the supervisor on the same range is owed after this block lands.
+- Section 2's `2.1` carries the three-copy verb list (reserved names, `usage()`, dispatch arm) — it
+  cannot be split across those three files without turning `test/hackinabox.bats:496` red.
+- **Decision 8 needs confirming at `3.1`, and blocker 2 sharpened why:** `hib_shape_resolve` returns
+  before any proposal is looked at, so the project directory must come from the *resolved* shape at a
+  point strictly after it. Confirm that ordering holds where the notice prints, rather than assuming it.
+- Correct citations after this block's fixes: `hib_shape_validate_name` is `lib/shape.sh:123–137`,
+  reserved loop `133–136`; the `readonly -f` lock is `lib/shape.sh:224–225`.

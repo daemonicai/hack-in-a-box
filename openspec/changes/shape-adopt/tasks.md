@@ -11,13 +11,24 @@
       producing — record the red output in the DEVLOG.
 - [x] 1.4 Add a test that a project with no proposal resolves and starts exactly as before, so the
       new path is optional rather than assumed.
+- [ ] 1.5 Pin the spec's *"A proposal does not open anything"* scenario at launcher altitude: a
+      proposal declaring a read-only mount and an MCP server the adopted shape does not, asserted
+      against `hackinabox shape`'s output and the `docker create` argv — not against a side effect.
+      Added after the section-1 supervisor found no task in the change claimed this scenario.
+- [ ] 1.6 Pin the spec's *"Editing a proposal is not a shape change"* scenario, including the
+      stop/start leg the scenario names, which nothing currently exercises.
+- [ ] 1.7 Add `hib_shape_proposal_file` to the `readonly -f` lock at `lib/shape.sh:224–225`. The
+      header states the invariant as *"every function this module relies on after sourcing"*
+      (`lib/shape.sh:46–58`); task 3.1 calls this function after the adopted shape is sourced, so the
+      gap is latent now and live then.
 
 ## 2. `hackinabox adopt <box>`
 
 - [ ] 2.1 Add `adopt` to **all three** copies of the verb list at once — `hib_shape_reserved_names`
       (`lib/shape.sh:114`), the `usage()` heredoc, and a `case` dispatch arm in `hackinabox`. The test
       at `test/hackinabox.bats:496` asserts the three are equal, so any one of them alone goes red.
-      This also makes `adopt` an illegal box name via `hib_shape_validate_name` (`lib/shape.sh:129–135`).
+      This also makes `adopt` an illegal box name via `hib_shape_validate_name` (`lib/shape.sh:123–137`,
+      reserved loop at `133–136`).
 - [ ] 2.2 Implement the subcommand: run from the project, resolve the proposal from `$PWD` and the
       adopted shape from the box name, and fail — naming the path it looked for — when either is
       absent (design decisions 1, 7).
