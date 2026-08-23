@@ -754,6 +754,141 @@ Section 1 is clean. → @architect
 
 ---
 
+**[supervisor]** Section 1 re-audit (round 2) — scope `git diff a73b3ba..HEAD`, HEAD `2df8af3`.
+**Request changes.** Under CLAUDE.md §3c.4 this goes to the Product Owner rather than a third
+remediation block, and it should: the clean fix is plausibly a one-line change to `lib/config.sh`,
+which `design.md` puts out of scope.
+
+**Blocker 1 is genuinely resolved, not relocated.** I tested the reviewer's reading rather than
+adopting it. The definition at delta `:33–35` scopes the universal to a defined term instead of
+asserting one over "everything a session can reach"; `:37–39` states the network truth plainly and
+points at `host-mcp-bridge` instead of restating it, so the two files cannot drift into disagreeing.
+It does not narrow `host-mcp-bridge/spec.md:49–57` — that requirement governs how the project
+*documents* the reach, and the delta asserts nothing about the reach itself beyond agreeing a box has
+it. It coexists with box-shape's untouched `spec.md:54`: mutability and enumerability are separate
+predicates, and neither text asserts the other's. The heading change to "**none** is discovered" is
+right and the rename mechanics are sound — `FROM:` strings still verbatim at
+`openspec/specs/box-shape/spec.md:20,37`, both `## MODIFIED` headings byte-match their `RENAMED TO:`,
+which is the one interplay rule `specs-apply.js:164` enforces. **Blocker 2 is resolved without
+flattening**: the three-way grouping matches the delta group for group, and the config-directory
+carve-out the worker caught mid-fix is correctly its own sentence.
+
+**Blocker (new, introduced by the remediation): both artefacts now assert an absolute that is false in
+a reachable state.**
+
+- delta `openspec/changes/box-shape-openings/specs/box-shape/spec.md:47–48` — the socket and the
+  `known_hosts` copy are *"present **only** on a box that declares SSH agent forwarding"*;
+- Purpose `openspec/specs/box-shape/spec.md:8–10` — *"exist **only** on a box whose shape declares SSH
+  agent forwarding — everywhere else **the whole pair is simply absent**."*
+
+The socket half is true (`lib/box.sh:219–223`). The `known_hosts` half is not. `hib_config_generate`
+writes `known_hosts` under `if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]` (`lib/config.sh:342–354`) and —
+unlike `gitconfig` twelve lines below, which carries an explicit `rm -f -- "$gitconfig_path"` on the
+else branch (`lib/config.sh:368–372`) precisely so *"a regenerated directory never carries a file the
+host no longer has"* — **there is no removal on the `ssh_agent≠yes` path**. The generated directory
+persists across regenerations (that `rm -f`, and `hib_config_write`'s `mkdir -p`-only behaviour,
+between them establish it: nothing wipes the directory). So a box that once declared
+`ssh_agent="yes"` and no longer does keeps `~/.hackinabox/run/<box>/known_hosts` on disk, inside the
+directory mounted read-only into **every** box at `lib/box.sh:211` — a copy of the host's entire
+`~/.ssh/known_hosts`, readable in a box whose shape declares no SSH agent forwarding, while
+`hackinabox shape` prints `SSH agent forwarded: no` and no `known_hosts` line.
+
+**Why no block review could catch this, and why the hunt read as verified.** R3's justification for
+this exact absolute cites `hackinabox:127` and the two `omits the … when ssh_agent is not declared`
+tests. Those are the wrong oracle: they prove `print_shape` does not **print** the line, and the claim
+is about whether the file is **present**. `print_shape` is a pure accessor — by its own comment it
+never calls `hib_config_generate` and never stats the config directory — so it cannot see the property
+being asserted. That is `docs/near-misses.md` entry 12's shape exactly: the instrument is the defect,
+and it survived because it was the *strongest*-looking citation in the hunt.
+
+This matters at section level rather than as a nit because it is the change's own defect class
+recurring: `README.md` already calls the `known_hosts` copy *"an opening the shape file never
+declares, which is exactly what this section exists to surface"*, and the corrected spec now says it
+is absent in a state where it is present. A spec that denies a live opening is the same error as one
+that omits it — proposal defect (1), one requirement down.
+
+**For the Product Owner — two routes, and they are not equivalent:**
+
+1. **Code** — add the missing `rm -f` symmetry in `lib/config.sh`'s `ssh_agent≠yes` branch, matching
+   `gitconfig`'s. Then both sentences become true as written and nothing else in this section moves.
+   It is a behaviour change, so it needs its own change (or an explicit scope extension), a test that
+   is **forced red** against the stale-file state, and it is out of `design.md`'s Non-Goals as written.
+2. **Prose** — scope both claims to what is actually true (the socket is absent; the `known_hosts`
+   copy is not written for such a box but may survive from an earlier declaration). Cheap and in
+   scope, but it documents the leak rather than closing it, so it should be paired with a `## NEXT`
+   entry naming the code gap.
+
+My reading: route 1 is the honest fix and route 2 alone leaves the spec describing a wart as a design.
+Either way the wording must stop resting on `print_shape`'s gating as its evidence.
+
+**Considered and deliberately *not* blocking** (fold into whichever route is chosen, or `## NEXT`):
+the Purpose's opening frame still reads *"the fixed set of openings it is given: one writable host
+directory …, and what else it can **reach** beyond that"* (`openspec/specs/box-shape/spec.md:4–5`) —
+the same verb the delta now explicitly separates from "opening". It asserts nothing false, carries no
+SHALL and no universal, and the requirement below is unambiguous, so it is an implicature rather than
+a claim. But it is the last echo of round one's blocker in the artefact most often quoted; "and what
+else it is **given** beyond that" closes it in one word.
+
+**Section-2 findings stand, and one has moved.** `hackinabox:73–74` is still staled by this change's
+own §0 run, and the comment block is still `hackinabox:57–87`. The heading 2.1 would cite has now
+changed **twice** since I raised it — "Every opening is declared" → "… nothing is discovered" → "…
+**none** is discovered" — which is the argument for 2.1 citing the capability and the requirement's
+*subject* rather than a heading string, made better than I made it. Nothing else in the remediation
+changes what section 2 must do.
+
+**One more for the record:** §0's archive probe verified a delta that has since been edited twice, and
+the `RENAMED TO:` string it was run against no longer exists. The conclusion still carries — I
+re-derived the rename rules from `specs-apply.js:259–290` and the mechanics are unchanged by a new
+`TO:` — but the probe is no longer a byte-for-byte verification of what will actually be archived, and
+should not be cited as one.
+
+→ @architect
+
+**[architect]** ⛔ **Stopped and escalated to the Product Owner** under CLAUDE.md §3c.4 — the supervisor
+requested changes after one remediation block, so there is no third round. Section 1 stays committed at
+`2df8af3`; the tree is clean and nothing is reverted.
+
+**I did not take the new blocker on the supervisor's word — I forced it, and it reproduces.** Reading
+`lib/config.sh` confirms the asymmetry: `known_hosts` is written under
+`if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]` with **no else branch**, while `gitconfig` twelve lines below
+carries an explicit `rm -f -- "$gitconfig_path"` whose comment states the reason — *"so a regenerated
+directory never carries a file the host no longer has."* The same reasoning was never applied to
+`known_hosts`.
+
+Forced against a throwaway `$HOME` (the real `spike50` untouched), generating twice for one box:
+
+| | run 1 `ssh_agent="yes"` | run 2 `ssh_agent="no"` |
+|---|---|---|
+| `hib_config_generate` | `GEN_EXIT:0` | `GEN_EXIT:0` |
+| `known_hosts` | written | **still present, host content intact** |
+
+**Positive control:** `mcp.json` was deleted before run 2 and came back, so run 2 genuinely regenerated
+the directory — `known_hosts` surviving is persistence, not an aborted run. That control mattered: my
+*first* attempt at this probe appeared to confirm the finding while `hib_shape_validate_name` was
+unsourced and silently no-opping the box check, so the run proved nothing. A probe that agrees with the
+hypothesis for the wrong reason is the failure mode this project keeps cataloguing, and it happened here
+inside the very check written to avoid it.
+
+**Consequence:** a box that once declared `ssh_agent="yes"` and no longer does keeps a copy of the
+host's entire `~/.ssh/known_hosts` inside the directory mounted read-only into every box start
+(`lib/box.sh:211`), while `hackinabox shape` prints `SSH agent forwarded: no` and omits the
+`known_hosts` line entirely. The launcher under-reports a live opening.
+
+**Why the absolute hunt certified this as true.** R3 justified "present only on a box that declares SSH
+agent forwarding" against `hackinabox:127` and the two *"omits the … when ssh_agent is not declared"*
+tests. Wrong oracle: those prove `print_shape` does not **print** the line, while the claim is about
+whether the file is **present**. `print_shape` is a pure accessor that never stats the directory, so it
+cannot witness the claim either way — and it was the strongest-looking citation in the hunt.
+
+**Also parked by the supervisor, non-blocking:** the Purpose still frames openings as *"what else it can
+**reach** beyond that"* (`spec.md:4–5`) — the last echo of round one, an implicature with no SHALL;
+*"what else it is **given**"* closes it. And §0's archive probe was run against a delta since edited
+twice and a `RENAMED TO:` string that no longer exists — the conclusion still holds (re-derived from
+`specs-apply.js:259–290`), but it is no longer a byte-for-byte verification of what will be archived.
+**Re-run that probe before archiving.**
+
+---
+
 ## NEXT
 
 - Section 1 (`1.1–1.4`, the spec text) is one block; section 2 (`2.1–2.2`, the citation in the code)
