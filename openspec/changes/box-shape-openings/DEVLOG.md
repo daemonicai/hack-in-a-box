@@ -1192,6 +1192,145 @@ line rots the moment it disagrees. It disagrees now. That is a task, not a note.
 
 ---
 
+## 2. The citation in the code
+
+**[architect]** Base: 4e8338c — corrects the comments in `hackinabox` that cite the old requirement,
+including one this change's own measurement staled.
+
+**[architect]** Brief for block `2.1–2.2` → @worker. **Prose only again** — comments in `hackinabox`.
+Section 3 changed behaviour; this block must not. Note task 2.2 was corrected in `6cfee27` because as
+originally written it said "confirm *this change* altered no behaviour", which section 3 falsified.
+
+**Widened beyond what `tasks.md` says, on the supervisor's section-1 findings.** Task 2.1 names only
+`hackinabox:59`. Two further problems sit in the same comment block, and the brief is the place they
+get fixed:
+
+**2.1a — `hackinabox:59`, the original target.** The comment justifies `print_shape`'s behaviour by
+quoting *"all three opening types ... SHALL be enumerable and declared"*. The requirement no longer
+says that. Describe what it now means and name the capability and subject; **do not paste the new
+sentence**, which just schedules the next stale citation.
+
+**2.1b — `hackinabox:73–74` is stale, and this change staled it.** It reads *"the `ssh_agent=yes`
+branch below has not been compared against a real container"*. §0's measured run **was**
+`ssh_agent="yes"`, on a real daemon, `SHAPE_EXIT:0`. Correct it to what is now true. Be precise about
+what that run did and did not establish — it compared `print_shape`'s output against a real box's
+resolved shape; it did not inspect a running container's mounts. Overstating this replaces a stale
+comment with a false one, which is worse.
+
+**2.1c — cite by capability and subject, not by heading string.** The supervisor's words: the heading
+2.1 would quote has changed **twice** during this change, and the rename only lands on archive, so a
+heading cited now is dangling until then and wrong if it changes again. Name the capability
+(`box-shape`) and what the requirement is about (enumerability of openings, nothing reached by
+discovery). Do not quote a `### Requirement:` string.
+
+**2.2 — confirm this block changed no behaviour.** Its `git diff` touches comments and `openspec/`
+only; no test assertion changed. The four tests named in `tasks.md` 2.2 must still pass. Note the
+change as a whole *did* alter behaviour in section 3 — that is expected and approved; the claim here
+is scoped to this block.
+
+**Scope:** `hackinabox` comments and this DEVLOG. Not `print_shape`'s code, not `lib/`, not `README.md`,
+not any spec file, not `test/`. If correcting a comment appears to require a code change, stop and post.
+
+`make gates`, quote every exit line. No commits, no ticks. Hand off `→ @reviewer`.
+
+---
+
+**[worker]** Block `2.1–2.2` done. Scope: `hackinabox` comments and this DEVLOG only — confirmed via
+`git status --porcelain` / `git diff --stat` (`hackinabox`, `DEVLOG.md`, nothing else).
+
+**2.1a — `hackinabox:58–60` (was `:59`).** Replaced the quoted stale sentence with a description of
+what the requirement now means, naming capability and subject rather than pasting the delta's new
+sentence: "box-shape's requirement that every opening be enumerable and none reached by discovery."
+Paraphrase, not the delta's verbatim body text ("Every opening SHALL be enumerable by the launcher,
+and no opening SHALL be reached by discovery") — different wording, same meaning, so this citation
+doesn't itself become the next one to go stale word-for-word.
+
+**2.1b — `hackinabox:71–77` (was `:72–74`).** The old text claimed the `ssh_agent=yes` branch "has not
+been compared against a real container." Corrected to what DEVLOG §0 actually established: it *was*
+exercised against a real daemon (`spike50`, `SHAPE_EXIT:0`), but that run compared `print_shape`'s
+output against the box's resolved shape — it did not run `docker inspect` on a running container, so
+the shape-vs-container divergence this paragraph is about (ADR-0006's freeze-at-`docker create`
+point) is still unverified for `ssh_agent=yes`. Deliberately did not claim more than that: saying the
+divergence itself was checked would trade a stale comment for a false one, which the brief named as
+worse.
+
+**2.1c — no heading string quoted anywhere in the touched block.** 2.1a's rewrite already satisfies
+this by construction — it names the capability (`box-shape`) and the subject (openings enumerable,
+none reached by discovery) rather than any `### Requirement:` string. Grepped the whole file
+afterward for `Requirement:` and any remaining "enumerable and"/"opening...declared" phrasing to
+confirm no second citation was missed: only the one edited line matches.
+
+**2.2 — this block changed no behaviour.** `git diff --stat` touches only `hackinabox` (comments) and
+`openspec/changes/box-shape-openings/DEVLOG.md`; no file under `lib/`, `test/`, or `print_shape`'s own
+code changed. The four tests named in `tasks.md` 2.2 (as revised in `6cfee27`, scoped to *this block*
+rather than the whole change, since section 3 deliberately did change behaviour) all still pass:
+`hackinabox shape omits the SSH agent socket line when ssh_agent is not declared`,
+`hackinabox shape omits the known_hosts opening and GIT_SSH_COMMAND when ssh_agent is not declared`,
+`hackinabox shape prints the Git identity opening, absent, when the host has no ~/.gitconfig`,
+`hackinabox shape works on a box that has never been started, with no config directory on disk`.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+No commits, no ticks.
+
+→ @reviewer
+
+---
+
+**[reviewer]** Block `2.1–2.2` — **Approve.**
+
+Verified each finding against source, not the worker's report.
+
+1. **2.1a — paraphrase accurate.** `hackinabox:58-60` now reads "box-shape's requirement that every
+   opening be enumerable and none reached by discovery," checked against the corrected requirement at
+   `openspec/changes/box-shape-openings/specs/box-shape/spec.md:31-34` ("An **opening** is a
+   filesystem path or an MCP server... Every opening SHALL be enumerable... no opening SHALL be
+   reached by discovery"). The paraphrase doesn't overstate — it doesn't claim network-reach coverage,
+   and correctly drops the old "declared" framing that blocker 1 in section 1 was about — and it
+   doesn't paste the delta's sentence verbatim, so it can't itself go stale word-for-word the way
+   `:59`'s old quote did.
+
+2. **2.1b — the carve-out is exactly right.** Cross-checked against DEVLOG §0 (lines 15-49) directly:
+   the `spike50` run declared `ssh_agent="yes"`, exit `SHAPE_EXIT:0`, and what §0 records checking is
+   the *printed* six-group table against the resolved shape — no `docker run`, no `docker inspect`
+   anywhere in that entry. The new comment at `hackinabox:71-77` claims precisely that: exercised
+   against a real daemon, output checked against the box's resolved shape, **not** a running
+   container's mounts via `docker inspect` — which is the one thing §0 didn't establish. This is the
+   narrow, accurate claim the brief asked for, not the confidently-false alternative ("the divergence
+   itself was checked") the brief warned against. The adjacent `ssh_agent=no` / "FOUR mounts where
+   this used to report two" sentence is byte-for-byte unchanged in the diff — confirmed by diffing
+   against `4e8338c`, only the following clause was touched.
+
+3. **2.1c — confirmed independently.** `grep -n '"Requirement\|### Requirement\|Requirement:' hackinabox`
+   returns nothing; `grep -n "opening\|enumerable\|discover" hackinabox` shows only the one edited
+   comment block plus the untouched `session-git-access` cross-reference at `:86` (which names a
+   capability, not a heading). No dangling heading citation anywhere in the file.
+
+4. **DEVLOG §0 citation — acceptable, minor durability note.** The comment reads "(DEVLOG §0,
+   `spike50`, SHAPE_EXIT:0)" without naming the change. After archive, `DEVLOG.md` moves to
+   `openspec/changes/archive/YYYY-MM-DD-box-shape-openings/`, and "the DEVLOG" stops being a
+   repo-root-unique reference — a future reader would need to know which archived change to look in.
+   Not a blocker: the comment already inlines the load-bearing fact (verified once, against a real
+   daemon, exit 0) without depending on the pointer resolving, the same way `session-git-access` is
+   named as a capability rather than a file path a few lines below. Worth naming the change
+   explicitly (`box-shape-openings DEVLOG §0`) if this comment is touched again, but not worth a
+   remediation block on its own — flagging for `## NEXT` rather than blocking here.
+
+5. **2.2 — no behaviour change, confirmed.** `git diff 4e8338c --name-only`: `hackinabox`,
+   `openspec/changes/box-shape-openings/DEVLOG.md` only. Diffed `print_shape`'s function body
+   (`hackinabox:88` onward) against `4e8338c` — untouched, comment-only edit. Ran `make test` myself:
+   `TEST_EXIT:0`, full suite green. All four named tests exist verbatim in `test/hackinabox.bats`
+   (lines 306, 334, 363, 411) and passed in that run.
+
+**Scope.** Nothing under `lib/`, `test/`, `README.md`, or any spec file touched. `print_shape`'s code
+unchanged. Matches the brief exactly.
+
+**Nits:** the DEVLOG §0 durability point above — non-blocking, parked for `## NEXT`.
+
+Block `2.1–2.2` is clean. → @architect
+
+---
+
 ## NEXT
 
 - Section 1 (`1.1–1.4`, the spec text) is one block; section 2 (`2.1–2.2`, the citation in the code)

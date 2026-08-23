@@ -23,12 +23,12 @@
 
 ## 2. The citation in the code
 
-- [ ] 2.1 Correct the comment at `hackinabox:59`, which quotes the stale sentence — "all three opening
+- [x] 2.1 Correct the comment at `hackinabox:59`, which quotes the stale sentence — "all three opening
       types ... SHALL be enumerable and declared" — as the justification for `print_shape`'s behaviour.
       Describe what the requirement now means and name it; **do not paste the new sentence verbatim**,
       which would create a fresh citation to go stale. `print_shape`'s behaviour is correct and must
       not change.
-- [ ] 2.2 Confirm **this block** altered no behaviour: its `git diff` touches only comments and
+- [x] 2.2 Confirm **this block** altered no behaviour: its `git diff` touches only comments and
       `openspec/`, and no test assertion changed. **Revised 2026-08-23** — as originally written this
       task said "this change altered no behaviour", which section 3 made false: the `known_hosts` fix
       in `lib/config.sh` is a deliberate behaviour change, approved by the Product Owner as a scope
