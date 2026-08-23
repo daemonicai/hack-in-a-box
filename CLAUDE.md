@@ -99,7 +99,7 @@ Neither hook constrains you. You commit, you tick, you spawn the agents.
 **A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
 failure and watch it fire, or you have not checked it — you have only read it.
 
-This is not a general maxim; it is this project's most expensive recurring defect. **Fifteen instances
+This is not a general maxim; it is this project's most expensive recurring defect. **Sixteen instances
 so far — `docs/near-misses.md` is the count of record, and this line rots the moment it disagrees with
 it.** Fixes for a previous instance keep producing the next one, and **none was ever caught by a
 passing test suite** — by construction, because each *is* a passing suite that isn't measuring what it

@@ -18,11 +18,13 @@ archived change — which is where nobody looks.
 Eight distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
 
 1. **Scoped to nothing.** The check runs, passes, and covers almost none of the material — because
-   its scope was derived from what existed when it was written. Instances 1, 7.
+   its scope was derived from what existed when it was written. Instances 1, 7. The standing remedy
+   is to discover the scope and assert the discovery — see instance 16 for that remedy applied and
+   coming out hollow, because its fixture was drawn to the shape of the tree it was testing.
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
-   10, 11, 13, 15.
+   10, 11, 13, 15, 16.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7, 12.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -449,12 +451,77 @@ corrected to the actual subject (a brand-new volume) and re-measured before bein
 
 ---
 
+### 16. The guard asserting a discovered scope used a fixture shaped like production
+
+**`spec-purposes`, section 2.** The change existed because six capability specs said `TBD` and no
+gate could express that. The gate written to close it (`test/spec-prose.bats`) discovered its own
+scope — `find openspec/specs -type f -name 'spec.md'`, recursive precisely so a nested capability
+path could never be skipped silently — which is the correct lesson from instance 1. Ten assertions,
+all green.
+
+**Narrowing the discovery to `-maxdepth 2` reddened none of them.** Every real capability spec sits
+at exactly depth 2, so the recursive find and the narrowed one return the same six files:
+
+```
+$ find openspec/specs -maxdepth 2 -type f -name 'spec.md' | wc -l
+       6
+$ find openspec/specs -type f -name 'spec.md' | wc -l
+       6
+```
+
+The suite *did* have a nested fixture — but it used it in a **negative** assertion
+(`[ -z "$output" ]`, "specs under `openspec/changes/` are excluded"), so under the narrowing it
+passed for the wrong reason: the file was not found because depth had excluded it, not because the
+exclusion clause worked. One fixture, two properties, and the depth property had no assertion that
+could fail. `design.md`'s decision 4 was titled *"Scope is discovered, **and the discovery is itself
+asserted**"*; only the first half shipped.
+
+A second, smaller instance of the same shape sat beside it: the exclusion pattern is
+`-not -path '*/openspec/changes/*'`, so the fixture's root had to be literally named `openspec` for
+the pattern to match its real subject. Under any other root name that assertion would have passed
+unconditionally and looked identical from outside.
+
+Note what this is: **`test/gate-scope.bats` is the repo's answer to instance 1** — assert the
+discovered scope rather than enumerating it — and this is that answer applied and coming out hollow.
+The pattern was right; the fixture was drawn to the shape of today's tree, which is the one shape
+that cannot detect a narrowing.
+
+Fixed by replacing the negative fixture with a **mixed** one — a nested capability spec that must be
+found alongside an `openspec/changes/…` spec that must not — asserting on the returned list. Both
+halves were then forced separately, and the two mutations redden the test at *different lines*
+(recursion at `:105`, exclusion at `:106`), which is what shows they are two properties rather than
+one wearing two labels. A residual hole was recorded rather than closed: the two fixtures sit at
+different depths (nested at 4, changes at 5), so an implausible `-maxdepth 4` would keep `:105` green
+while silencing `:106`.
+
+16 belongs to **existing shape 3** (an assertion that cannot fail); added to its instance list. It is
+also the first instance where the hollow assertion was specifically the *remedy for shape 1*.
+
+**Cost:** contained to the change — the gate itself was correct throughout, and no spec ever passed
+it wrongly. What was defective was the evidence that its scope was asserted, which had already
+survived a block review, a green `make gates`, and the worker's own report.
+**Found by:** the supervisor mutating the implementation and recording which assertions reddened,
+rather than reading the discovery and agreeing it looked recursive. A related weak spot surfaced the
+same way: the worker's "forcing" of the zero-file floor was a re-run of the suite's own negative test
+— a demonstration that a passing test passes — and the reviewer replaced it with a mutation table
+(`return 0` reddens test 2; `return 1` reddens 1 and 2; `discover_specs → true` reddens 1 while two
+others pass **vacuously**).
+**Fix:** the mixed fixture above, plus surfacing the helper's message in the one assertion that runs
+against the real tree — it had been discarding it, so the only path that will ever fire in anger
+named neither the offending spec nor the reason.
+
+---
+
 ## What actually catches these
 
 Ranked by what has worked here, not by what sounds rigorous:
 
-- **Forcing the failure.** Revert the fix, plant the broken file, shadow the binary, strip the marker —
-  then watch the check go red. Three instances were caught this way and no other.
+- **Forcing the failure.** Revert the fix, plant the broken file, shadow the binary, strip the marker,
+  mutate the implementation one clause at a time — then watch the check go red. Four instances were
+  caught this way and no other. Instance 16 sharpens what counts: the mutation has to be one nobody
+  has run before, and if it reddens *nothing*, that property is unasserted however many tests are
+  green. Re-running a passing negative test is not a forcing; it demonstrates that a passing test
+  passes.
 - **Reading across blocks.** The supervisor sees what a diff-local review structurally cannot: a gate
   green over almost nothing, a guard correct on a fresh box and wrong on an existing one.
 - **Asking what a green result actually covered**, rather than whether it was green. The exit code is
