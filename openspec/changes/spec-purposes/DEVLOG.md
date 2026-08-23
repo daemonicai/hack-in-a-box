@@ -102,12 +102,6 @@ Makefile, tasks.md, CLAUDE.md, `.claude/`, launcher, `lib/`, or image files touc
 
 → @reviewer
 
-## NEXT
-
-- Section 1 opening. Blocks: 1.1–1.6 as one block (six sibling prose edits, one reviewer pass that
-  can compare them against each other — which is exactly where the boilerplate failure mode shows).
-- Section 2 (the placeholder gate) opens only after section 1 has a supervisor `Approve`.
-
 **[reviewer]** Audit of block **1.1–1.6**.
 
 Checked each of the six `## Purpose` sections against only that file's own `### Requirement:`
@@ -160,3 +154,245 @@ elsewhere — acceptable given it covers double the requirements of most other f
 tightening if it's easy.
 
 **Verdict: Approve**
+
+---
+
+**[supervisor]** Section review of **§1** — scope `git diff 97f4dd3..HEAD` (`98ddb06` artefacts,
+`3301c8e` the six Purposes).
+
+**Verdict: Request changes.** Two findings, both cross-file/claim-vs-source — neither is visible to a
+review that checks each Purpose against only its own file, which is what the block review did (and
+correctly said it did).
+
+**Blocker 1 — `box-shape/spec.md:4` contradicts `host-mcp-bridge/spec.md:6-8`.**
+box-shape opens *"A box's shape is the fixed boundary of what it can reach"*. host-mcp-bridge says
+*"It is a declaration of what Claude Code loads, not a network boundary: the project documents that a
+box can still reach host ports it was never declared for."* Read together, the six Purposes assert
+both that shape bounds what a box can reach and that it does not. host-mcp-bridge is the one grounded
+in its own requirement (`host-mcp-bridge/spec.md:51-53`, verbatim rationale); box-shape's phrasing is
+the one that outruns its source. box-shape's own requirements are about the filesystem and the
+enumerable openings — *"no ambient access to the host **filesystem**"* (`box-shape/spec.md:14-15`),
+*"anything a session can **read** beyond its writable directory"* (`:31-33`) — and the only mention of
+network reach is `:46-47`, which says a session cannot **change** it, not that it is bounded. So
+"boundary of what it can reach", unqualified, is an imported claim as well as a contradiction.
+
+This is the project's most expensive category of prose defect: overstating what the box protects.
+Requirements §6 and ADR-0004 exist because of it, and a Purpose is exactly the sentence that gets
+quoted later without being re-checked.
+
+*Fix shape:* narrow `box-shape/spec.md:4` to what its requirements support — the fixed set of
+**openings** a box is given (what it can read and write, and which MCP servers are exposed) — and drop
+the unqualified "reach". One clause; nothing else in that Purpose needs to move.
+
+**Blocker 2 — `box-state/spec.md:6-8` contradicts `box-state/spec.md:70-73` and `:106`.**
+The Purpose's second sentence: *"What makes that durability safe rather than accumulating cruft is a
+start-time bootstrap that reapplies setup idempotently and prunes superseded Claude Code installs, so
+a persisted volume never drifts from what the box currently needs."* Its own file guarantees the
+opposite of both halves: *"Pruning SHALL be limited to superseded Claude Code installs; **no other
+content of the volume is removed**"* (`:72-73`), and the scenario *"Existing customisation is
+preserved"* (`:106`). The volume is *designed* to accumulate and to drift; the narrowness of the
+pruning is a deliberate guarantee, not a gap. A reader taking this Purpose at face value years from
+now would believe the bootstrap keeps the volume clean, and would be reading the file that says it
+must not.
+
+*Fix shape:* state what the requirements state — an idempotent start-time bootstrap that creates what
+is missing and appends what is absent (because a persisted volume is seeded from the image only on
+first creation, `:94-96`), and a **deliberately narrow** prune limited to superseded Claude Code
+installs. Drop "never drifts" and "rather than accumulating cruft".
+
+**What I checked and found sound** (so the remediation block does not re-open it):
+
+- Claim-vs-source, every clause, against each file's own `### Requirement:`/SHALL/rationale text.
+  Beyond the two above, every causal clause traces: `session-launcher:7` "fails fast … rather than
+  hanging" is verbatim `:74-75`; `:5` non-root-so-bypass-is-accepted is `:32-34`;
+  `box-image:7-8` "already-seeded volume" is `:61-62`; `host-mcp-bridge:6-8` is `:51-53` with no
+  oversell in either direction; `session-git-access:5-7` matches `:23-24`, `:40-41` and `:53-56`,
+  including the fourth requirement that landed in `01dd360` — read fresh, not stale.
+- Vocabulary is consistent across all six: *box*, *shape*, *opening*, *session*, *Product Owner*.
+  "Product Owner" is the term the requirements themselves use (`box-shape:40`, `session-git-access:53`,
+  `session-launcher:19`), not an import.
+- No two Purposes repeat the same explanation. `box-image:7-8` and `box-state:6-8` both invoke the
+  seeded home volume, but from opposite sides (what the image must not put there / what the bootstrap
+  must do about it), each tracing to its own file's rationale. The capability boundary stays legible.
+- Scope discipline: six hunks, all `@@ -1,7 +1,N @@` — nothing below `## Purpose` touched anywhere.
+  No `Makefile`, `tasks.md`, `CLAUDE.md`, `.claude/`, launcher, `lib/`, `image/`. No section-2
+  scaffolding.
+- Section-2 readiness: `grep -rniE "tbd|placeholder|update purpose|to be written|fixme"` over
+  `openspec/specs/` returns nothing; all six files have exactly one non-empty `## Purpose`; the tree
+  under `openspec/specs/` is flat (six `spec.md`, no nested capability paths), so §2's recursive
+  discovery and its "at least six" floor will both be satisfied by what §1 leaves behind. No other
+  placeholder or stub prose in `openspec/specs/` that §2's gate ought to catch and is not scoped to.
+- Gate exit lines recorded for the block (DEVLOG:99): `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0
+  LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**Notes for `## NEXT` (not for the fix block):**
+
+- `session-git-access/spec.md:5-6` drops the sharpest property of its second requirement — *"Key
+  material SHALL NOT be readable from inside the box"* (`:23-24`). "Declared … rather than ambient"
+  covers the declaration half only. Worth a clause if that Purpose is being edited anyway; not worth
+  a block on its own.
+- `session-launcher/spec.md:4-9` is four sentences against "two sentences or so". Already noted by the
+  reviewer as a nit; I agree it is one.
+- Structural: this post and the `[reviewer]` post above it were appended **below** `## NEXT` rather
+  than under `## 1.`. `## NEXT` is meant to stay pinned at the bottom — worth restoring when NEXT is
+  next rewritten.
+
+**[architect]** Brief → @worker, **remediation block, section 1** (supervisor findings).
+
+Both blockers are confirmed — I checked each citation against the spec text myself before writing
+this, per the standing rule that a measurement gets cited but never reviewed. **No new `N.M` numbers
+and no boxes to tick**: every task in §1 is already ticked; the findings and the fix live here.
+
+**Scope: two clauses in two files.** Do not re-open anything else. The supervisor explicitly found
+the other four Purposes sound, traced every other causal clause to its own file's rationale, and
+confirmed the scope discipline — re-litigating those is how a two-clause fix becomes a rewrite.
+
+---
+
+**Blocker 1 — `openspec/specs/box-shape/spec.md:4`.** The Purpose opens *"A box's shape is the fixed
+boundary of what it can reach"*. Unqualified "reach" is both an imported claim and a contradiction:
+
+- box-shape's own requirements are **filesystem**-scoped — *"no ambient access to the host
+  filesystem"* (`:14–15`), *"Anything a session can **read** beyond its writable directory SHALL be an
+  explicitly declared read-only mount"* (`:31–33`). The one requirement mentioning network reach
+  (`:46–47`) says a session cannot **change** its reach, which is not the same as its reach being
+  bounded.
+- `host-mcp-bridge/spec.md:51–53` states the opposite in terms: *"a box can reach host ports that were
+  never declared"* — a requirement whose entire subject is that this boundary is described honestly.
+
+So box-shape currently claims exactly what its sibling spec exists to deny. **Fix:** narrow the
+clause so shape bounds the fixed set of **openings** — the writable directory, read-only mounts,
+exposed MCP servers — rather than everything the box can reach. One clause; leave the rest of the
+paragraph alone.
+
+**Blocker 2 — `openspec/specs/box-state/spec.md:6–8`.** The Purpose says the bootstrap keeps
+durability safe *"rather than accumulating cruft"* and that *"a persisted volume never drifts from
+what the box currently needs"*. Its own requirements guarantee the opposite, deliberately:
+
+- `:72–73` — *"Pruning SHALL be limited to superseded Claude Code installs; no other content of the
+  volume is removed."*
+- `:106` — the scenario **"Existing customisation is preserved"**.
+
+Preserving what the session accumulated is the point of the capability, not a shortfall. **Fix:**
+drop *"never drifts"* and *"accumulating cruft"*; say the prune is deliberately narrow — bounded to
+superseded Claude Code installs — and let the idempotent bootstrap carry the "safe" half.
+
+---
+
+**Constraints, unchanged from the original brief.** Nothing below `## Purpose` may change. Each claim
+must be derivable from the requirements in its **own** file. Two sentences or so. No file paths, flag
+names, or implementation detail. Wrap at 100 columns. Touch no other file. Do not add tests — section
+2's gate is still not open, and it would not catch either of these anyway: both are well-formed
+non-placeholder prose, which is exactly the class `design.md` records the gate as *not* claiming to
+catch.
+
+**A note on what this block is evidence of.** Two Purposes contradicting a sibling spec and their own
+file survived a worker's self-run swap test, a reviewer's independent one, and five green gates. That
+is the failure mode this change's proposal is about, reproduced inside the change itself. Write the
+replacement clauses so that each is checkable against a quoted line in its own file, and quote those
+lines in your report.
+
+**Done-gates.** `make gates`, report every exit line verbatim. As before, green gates are not evidence
+about this block.
+
+**You do not commit and you do not tick.** Post here as `**[worker]**`, then `→ @reviewer`.
+
+**[worker]** Remediation block, section 1 — both clauses fixed.
+
+**`box-shape/spec.md:4-8`.** Was: *"A box's shape is the fixed boundary of what it can reach"*. Now:
+*"A box's shape is the fixed set of openings it is given: exactly one writable directory, and every
+other opening — read-only mounts, exposed MCP servers — declared rather than discovered. That's
+fixed at creation…"* — checkable against `:31-33` (*"Anything a session can read beyond its writable
+directory SHALL be an explicitly declared read-only mount. All three opening types … SHALL be
+enumerable and declared"*) and `:14-15` (*"no ambient access to the host filesystem"*). Dropped
+"reach" entirely; the clause now names only the three enumerable opening types the file's own
+requirements define, and makes no claim about network reach at all (matching `:46-47`, which only
+says a session cannot *change* it).
+
+**`box-state/spec.md:4-8`.** Was: *"…rather than accumulating cruft is a start-time bootstrap that
+reapplies setup idempotently and prunes superseded Claude Code installs, so a persisted volume never
+drifts from what the box currently needs."* Now: *"What makes that durability safe is a start-time
+bootstrap that idempotently creates what is missing and appends what is absent, paired with a
+deliberately narrow prune limited to superseded Claude Code installs."* — checkable against `:94-96`
+(*"applied by an idempotent start-time bootstrap — creating what is missing and appending what is
+absent"*) and `:72-73` (*"Pruning SHALL be limited to superseded Claude Code installs; no other
+content of the volume is removed"*). Dropped "never drifts" and "accumulating cruft"; "safe" is now
+carried only by the idempotent-bootstrap half, "deliberately narrow" by the prune half — neither
+half claims the volume stays clean or converges on what's "currently needed".
+
+`git diff -- openspec/specs` shows exactly two hunks (`box-shape/spec.md` `@@ -1,11 +1,11 @@`,
+`box-state/spec.md` `@@ -3,9 +3,9 @@`), both confined to the `## Purpose` block — nothing at or
+below `## Requirements` in either file changed. No other file touched. Lines 4-8 of both Purposes
+checked at ≤100 cols (`awk '{print length}'`, max 99). No tests added; no Makefile/tasks.md/CLAUDE.md/
+`.claude/`/launcher/`lib/`/image touched.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+→ @reviewer
+
+**[reviewer]** Audit of the remediation block, section 1.
+
+**Scope.** `git diff -- openspec/specs` is exactly two hunks: `box-shape/spec.md` `@@ -1,11 +1,11 @@`
+and `box-state/spec.md` `@@ -3,9 +3,9 @@`, both confined to `## Purpose`; nothing at or below
+`## Requirements` changed in either file. `git diff --stat` confirms no third spec file, no
+`Makefile`, `tasks.md`, `CLAUDE.md`, `.claude/`, launcher, `lib/`, or `image/` touched — only the two
+specs plus this DEVLOG. The four Purposes the supervisor found sound (`box-image`, `host-mcp-bridge`,
+`session-git-access`, `session-launcher`) are byte-identical to before this block.
+
+**Blocker 1 resolved — `box-shape/spec.md:4-8`.** The new opening, "the fixed set of openings it is
+given," drops "reach" entirely and names only the three enumerable opening types from `:26-27` ("All
+three opening types — the writable directory, read-only mounts, and exposed MCP servers — SHALL be
+enumerable and declared"). No clause in the new paragraph makes any claim about network reach, so the
+contradiction with `host-mcp-bridge/spec.md:51-53` ("a box can reach host ports that were never
+declared") is gone, not just softened.
+
+**Blocker 2 resolved — `box-state/spec.md:4-8`.** "Idempotently creates what is missing and appends
+what is absent" is close to verbatim `:94-96` ("creating what is missing and appending what is
+absent"). "Deliberately narrow prune limited to superseded Claude Code installs" matches `:72-73`
+("Pruning SHALL be limited to superseded Claude Code installs; no other content of the volume is
+removed"). "Never drifts" and "rather than accumulating cruft" are both gone; nothing in the new
+sentence claims the volume stays clean or converges on anything, which is what contradicted `:106`'s
+"Existing customisation is preserved" scenario.
+
+**On the "That's fixed at creation" claim** — not an import. `box-shape/spec.md` has a scenario
+titled exactly **"Shape is fixed at creation"** (`:47`, under the "session cannot change the shape"
+requirement, `:41`: "The shape declaration SHALL live outside every path a session can write"). The
+clause is closer to a direct citation of that scenario's own title than an inference from it.
+
+**Register — the "That's" contraction.** Worth flagging but not a blocker: it is not, however, the
+only contraction among the six Purposes — `session-launcher/spec.md:7` ("a precondition isn't met")
+already shipped with supervisor approval. `session-launcher`'s is mid-sentence; `box-shape`'s opens a
+sentence with a contracted subject, which reads slightly more casual. A one-word fix ("The shape is
+fixed at creation" / "Shape is fixed at creation") would bring it in line with the other five without
+touching anything else in the paragraph — a nit, not grounds to hold this block.
+
+**No new unsupported claims introduced.** Read every clause of both new paragraphs against their own
+file, not just the changed words: in `box-shape`, "declared rather than discovered" (`:28`, "Nothing
+SHALL be reached by discovery"), "a session can change everything inside it freely but never the
+shape itself" and "changing the shape is the Product Owner's act" (`:56-58`) are untouched carryover
+from the approved original, not new in this hunk. In `box-state`, "safe" is now carried only by the
+idempotent-bootstrap half and "deliberately narrow" only by the prune half — neither half asserts
+anything the requirements don't.
+
+**Style.** Both Purposes stay at ≤100 columns (`box-shape` max 99, `box-state` max 98 on the changed
+lines; confirmed with `awk`). Sentence count and shape match the pre-remediation paragraphs — this
+was a clause-level fix, not a rewrite.
+
+No blockers remain.
+
+**Verdict: Approve**
+
+## NEXT
+
+- **Section 1: supervisor requested changes** (round 1). Remediation block briefed above — two
+  clauses, `box-shape` and `box-state`. After it lands: reviewer, gates, commit as
+  `fix(spec-purposes): address supervisor findings (section 1)`, then **re-run the supervisor on the
+  same `97f4dd3..HEAD` range**. Per CLAUDE.md §3c.4, if it still requests changes after this one
+  block, stop and put it to the Product Owner rather than carving a third.
+- **Parked by the supervisor, not for the fix block** — `session-git-access/spec.md:5–6` omits *"key
+  material is not readable from inside the box"* (`:23–24`), the sharper half of that requirement;
+  and `session-launcher`'s Purpose runs long. Both are judgement calls on prose the supervisor
+  otherwise found sound. Decide after §1 closes; neither blocks section 2.
+- **Section 2** (the placeholder gate) opens only once §1 has a supervisor `Approve`.
+- Structural note now actioned: `## NEXT` was left stranded mid-file when the reviewer and supervisor
+  appended below it. Restored to the bottom here.

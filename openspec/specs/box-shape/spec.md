@@ -1,11 +1,11 @@
 # box-shape Specification
 
 ## Purpose
-A box's shape is the fixed boundary of what it can reach: exactly one writable directory, and every
-other opening — read-only mounts, exposed MCP servers — declared rather than discovered. That
-boundary is set once, outside anywhere a session can write, and a session can change everything
-inside it freely but never the shape itself; changing the shape is the Product Owner's act, done
-outside the session.
+A box's shape is the fixed set of openings it is given: exactly one writable directory, and every
+other opening — read-only mounts, exposed MCP servers — declared rather than discovered. That's
+fixed at creation, outside anywhere a session can write, and a session can change everything inside
+it freely but never the shape itself; changing the shape is the Product Owner's act, done outside
+the session.
 
 ## Requirements
 

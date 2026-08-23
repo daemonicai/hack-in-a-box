@@ -3,9 +3,9 @@
 ## Purpose
 A box behaves like a durable machine rather than a disposable one: conversation history, package
 caches and an updated Claude Code survive both restart and rebuild, and authenticating is a cost
-paid once per box, not per session. What makes that durability safe rather than accumulating cruft
-is a start-time bootstrap that reapplies setup idempotently and prunes superseded Claude Code
-installs, so a persisted volume never drifts from what the box currently needs.
+paid once per box, not per session. What makes that durability safe is a start-time bootstrap that
+idempotently creates what is missing and appends what is absent, paired with a deliberately narrow
+prune limited to superseded Claude Code installs.
 
 ## Requirements
 
