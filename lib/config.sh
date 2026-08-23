@@ -339,9 +339,10 @@ hib_config_generate() {
   hib_config_write "$settings_path" '{"skipDangerousModePermissionPrompt": true}'
   hib_config_write "$mcp_path" "$mcp_content"
 
+  local known_hosts_path
+  known_hosts_path=$(hib_config_known_hosts_path "$box") || die "could not resolve known_hosts's path for box '$box'"
   if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]; then
-    local known_hosts_path known_hosts_content
-    known_hosts_path=$(hib_config_known_hosts_path "$box") || die "could not resolve known_hosts's path for box '$box'"
+    local known_hosts_content
     # An absent host known_hosts is not a broken launch (§4's rule: a
     # mechanism earns a constraint only against a caller that exists
     # today) -- write an empty file and let ssh warn, rather than trust,
@@ -351,6 +352,13 @@ hib_config_generate() {
       known_hosts_content=$(cat -- "$HOME/.ssh/known_hosts") || die "could not read $HOME/.ssh/known_hosts"
     fi
     hib_config_write "$known_hosts_path" "$known_hosts_content"
+  else
+    # Same principle as gitconfig below: a regenerated directory never
+    # carries a file the host no longer has. A box that stops declaring
+    # ssh_agent="yes" must not keep serving a stale copy of the host's
+    # ~/.ssh/known_hosts out of a directory still mounted read-only into
+    # every later start.
+    rm -f -- "$known_hosts_path"
   fi
 
   # gitconfig: unconditional, NOT gated on ssh_agent — identity is

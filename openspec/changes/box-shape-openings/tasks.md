@@ -39,25 +39,25 @@
 
 ## 3. The stale known_hosts opening
 
-- [ ] 3.1 Write a test in `test/config.bats` for the two-generation property: generate for a box
+- [x] 3.1 Write a test in `test/config.bats` for the two-generation property: generate for a box
       declaring `ssh_agent=yes`, assert `known_hosts` is present, remove the declaration, generate
       again, assert it is gone. Model it on the gitconfig equivalent, `generate: a stale gitconfig
       from an earlier start is removed once the host file is gone` — that test generates twice and
       is why the gitconfig bug does not exist. **Do not fix the code yet.**
-- [ ] 3.2 **Force the new test red against unfixed `lib/config.sh` and quote the failing output.**
+- [x] 3.2 **Force the new test red against unfixed `lib/config.sh` and quote the failing output.**
       A test that has never been observed failing is not evidence. Note `test/config.bats:299`
       asserts the same property, passes today, and cannot fail for this bug — its fixture generates
       once on a clean scratch home, so it never enters the state where the bug exists. If your new
       test passes before the fix, its fixture has the same flaw and the test is worthless.
-- [ ] 3.3 Add the missing `rm -f` symmetry to `hib_config_generate` in `lib/config.sh` so a
+- [x] 3.3 Add the missing `rm -f` symmetry to `hib_config_generate` in `lib/config.sh` so a
       regenerated configuration directory never carries a `known_hosts` the box no longer declares —
       matching what `gitconfig` already does at `lib/config.sh:368–372`, and matching that block's
       stated reason rather than inventing a new rule. Then confirm the test from 3.1 goes green.
-- [ ] 3.4 Re-check `test/config.bats:299` in light of 3.1: it asserts the right property with a
+- [x] 3.4 Re-check `test/config.bats:299` in light of 3.1: it asserts the right property with a
       fixture that cannot observe it. Decide whether it is now redundant, worth strengthening, or
       worth keeping as the single-generation case — and say which and why. Do not silently leave two
       tests whose names claim the same thing when only one can fail.
-- [ ] 3.5 Confirm the fix did not change the declared case: a box that still declares
+- [x] 3.5 Confirm the fix did not change the declared case: a box that still declares
       `ssh_agent=yes` must keep getting its `known_hosts`, and the existing tests naming that
       behaviour must still pass — `generate: known_hosts is written when ssh_agent=yes`,
       `generate: known_hosts is empty-but-present when the host has none`, and

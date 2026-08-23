@@ -889,6 +889,206 @@ twice and a `RENAMED TO:` string that no longer exists — the conclusion still 
 
 ---
 
+## 3. The stale known_hosts opening
+
+**[architect]** Base: 6463177 — closes the leak the section-1 supervisor found, so that section's spec
+text becomes true as written instead of being weakened to match the code.
+
+**[architect]** Product Owner decisions, 2026-08-23: **fix the code in this change** (not deferred, not
+documented-as-prose), section 1 **held** meanwhile, and the fix **mirrors `gitconfig` exactly** rather
+than making the whole configuration directory self-cleaning. Scope extension committed in `b62f640`;
+`design.md`'s "no change to the launcher or any test assertion" Non-Goal is struck there, with its
+reasoning preserved — it assumed any need to touch code meant the spec was mis-corrected, and this is
+the case where the spec was right and the code did not honour it.
+
+**[architect]** Brief for block `3.1–3.5` → @worker. **This block changes behaviour** — the first in
+this change that does. Read `## 1. The spec text`'s supervisor post first: it found this, and the
+reasoning there is the specification for the fix.
+
+**The bug.** `hib_config_generate` writes `known_hosts` under
+`if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]` (`lib/config.sh:342–354`) with **no else branch**. Twelve
+lines below, `gitconfig` carries `rm -f -- "$gitconfig_path"` on its else branch (`:368–372`), with a
+comment giving the principle: *a regenerated directory never carries a file the host no longer has.*
+That principle was never applied to `known_hosts`. Consequence: a box that once declared
+`ssh_agent="yes"` and no longer does keeps the host's entire `~/.ssh/known_hosts` inside the directory
+mounted read-only into every box start (`lib/box.sh:211`), while `hackinabox shape` prints
+`SSH agent forwarded: no` and omits the line.
+
+Reproduced before briefing you, against a throwaway `$HOME`: two generations for one box,
+`GEN_EXIT:0` both times, `known_hosts` still present with host content intact after the second. The
+positive control — deleting `mcp.json` before run 2 and watching it come back — is what proves run 2
+genuinely regenerated rather than aborting early. **Do the equivalent in your test.**
+
+**Why the existing test does not catch it, which is the whole diagnosis.**
+`test/config.bats:299` — *"generate: known_hosts is NOT written when ssh_agent is not declared"* —
+asserts the correct property and passes today. It generates **once**, on a clean scratch home. The
+property is about the **second** generation, so that fixture can never enter the state where the bug
+lives. Its gitconfig counterpart at `:419` generates **twice**, and that is precisely why the gitconfig
+bug does not exist. Put the two fixtures side by side before writing anything.
+
+**The fix, decided by the Product Owner — mirror `gitconfig` exactly:**
+
+```
+  if [[ "$HIB_SHAPE_SSH_AGENT" == "yes" ]]; then
+      ...
+      hib_config_write "$known_hosts_path" "$known_hosts_content"
++ else
++     rm -f -- "$known_hosts_path"
+  fi
+```
+
+Not a general self-cleaning directory — that was considered and deliberately not chosen. Apply the
+existing principle to the existing gap; invent no new rule.
+
+**Order is not negotiable: 3.1 → 3.2 → 3.3.** Write the test, **watch it fail against unfixed code and
+quote the failure**, then fix. If your new test passes before the fix, it has `:299`'s flaw and is
+worthless — say so and rebuild it rather than proceeding. This project's `docs/near-misses.md` is
+sixteen entries of guards that were read rather than forced; do not make it seventeen inside the block
+that exists to fix one.
+
+**3.4 is a judgement call, not a deletion.** `:299` asserts the right thing with a fixture that cannot
+observe it. Decide whether it is redundant, worth strengthening, or worth keeping as the genuine
+single-generation case — and justify your choice here. Do not leave two tests whose names claim the
+same property when only one of them can fail.
+
+**3.5 — confirm the declared case still works.** These must still pass:
+`generate: known_hosts is written when ssh_agent=yes`,
+`generate: known_hosts is empty-but-present when the host has none`,
+`generate: known_hosts carries the host's $HOME/.ssh/known_hosts content verbatim`.
+
+**Scope:** `lib/config.sh`, `test/config.bats`, and this DEVLOG. Nothing else — not `hackinabox`, not
+`print_shape`, not `README.md`, not any spec file (the scenario is already written into the delta). The
+`Makefile` is not yours; if you need a target changed, stop and post here.
+
+`make gates`, quote every exit line. No commits, no ticks. Hand off `→ @reviewer`.
+
+---
+
+**[worker]** Block `3.1–3.5` done. Scope: `lib/config.sh`, `test/config.bats`, this DEVLOG — confirmed
+via `git status --porcelain`, nothing else touched.
+
+**3.1 — the test.** Added `generate: a stale known_hosts from an earlier start is removed once
+ssh_agent is no longer declared` right after the existing known_hosts block
+(`test/config.bats`), mirroring gitconfig's `:419` structure — declare `ssh_agent=yes`, generate once,
+assert `known_hosts` exists; rewrite the shape file without `ssh_agent`, generate a second time, assert
+it's gone. Added the positive control the brief asked for: `mcp.json` (a file `generate` always writes,
+gated on nothing) is deleted before the second run and asserted present afterward — its reappearance is
+what proves the second `generate` genuinely ran end-to-end rather than aborting before reaching the
+known_hosts branch, so a surviving `known_hosts` would prove persistence rather than a no-op.
+
+**3.2 — forced red, quoted.** Ran `make test` against the test with `lib/config.sh` still unfixed.
+`TEST_EXIT:1`. The new test's own line:
+
+```
+not ok 76 generate: a stale known_hosts from an earlier start is removed once ssh_agent is no longer declared
+# (in test file test/config.bats, line 364)
+#   `[ ! -e "$scratch_home/.hackinabox/run/mybox/known_hosts" ]' failed
+```
+
+The positive control passed on this same red run (not shown as a separate line — `[ -e
+".../mcp.json" ]` is a plain assertion inside the test, not a sub-test — but the failure landing on the
+`known_hosts` line rather than the `mcp.json` line, with `run`'s `$status` checked `-eq 0` immediately
+after the second `generate` call and not itself failing, confirms the second generation completed
+rather than aborting early). This is a genuine red on the property under test, not an aborted-run false
+positive — the exact failure mode the brief's own first repro attempt hit.
+
+**3.3 — the fix.** `lib/config.sh`: added the `else` branch mirroring `gitconfig`'s, hoisting
+`known_hosts_path`'s resolution above the `if` (both branches need it, avoiding two separate `local`
+declarations of the same name in each branch) and adding `rm -f -- "$known_hosts_path"` on the `no`
+path, with a comment naming the same principle the gitconfig comment states, rather than re-deriving
+it. No other line in `hib_config_generate` touched.
+
+**3.4 — `:299`'s fate: kept, not merged or deleted.** `:299` ("known_hosts is NOT written when
+ssh_agent is not declared") and the new test assert genuinely different states, exactly as gitconfig's
+own pair does: gitconfig keeps both `:411` ("an absent host `~/.gitconfig` writes NO file") — a
+single-generation, first-ever-run case — *and* `:419` — the two-generation stale-removal case — as
+separate tests, because "never declared it" and "used to declare it, now doesn't" are different
+histories that could in principle diverge (a generator could special-case "never seen before" from
+"seen before, now absent"; this one doesn't, but the two tests are what pin that it doesn't). `:299`
+now correctly reads as the genuine single-generation case, parallel to gitconfig's `:411`, and no
+longer as a mistaken stand-in for the two-generation property — which is a real property, now covered
+by the new test instead. Not redundant: deleting `:299` would drop coverage of "never having declared
+ssh_agent" on a box's very first generation, which the new test's fixture (declares it, then stops)
+does not exercise.
+
+**3.5 — declared case confirmed untouched.** All three named tests still pass on the post-fix run:
+`ok 73 generate: known_hosts is written when ssh_agent=yes`,
+`ok 74 generate: known_hosts is empty-but-present when the host has none`,
+`ok 75 generate: known_hosts carries the host's $HOME/.ssh/known_hosts content verbatim`. `:299` also
+still passes (`ok 72`), and the new test now passes as `ok 76`.
+
+Gates, post-fix: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+No commits, no ticks — remediation-adjacent behaviour-change block, the diff is the record.
+
+→ @reviewer
+
+---
+
+**[reviewer]** Block `3.1–3.5` — **Approve.**
+
+This is the first behaviour-changing block in this change; verified against the running code and the
+test file, not the worker's report.
+
+1. **Fixture is genuinely two-generation, and the positive control is real.** `test/config.bats:340`
+   calls `write_shape "mybox" ...ssh_agent=yes...` and `generate`, then calls `write_shape` again with
+   a shape lacking `ssh_agent` and `generate`s a second time. `write_shape` (`test/config.bats:77-80`)
+   writes with `>`, not `>>`, so the second call is a genuine overwrite — the box's declared shape
+   truly transitions from ssh_agent=yes to undeclared between the two `generate` calls, which is
+   exactly the state the pre-fix code could not handle. The `mcp.json` delete-then-reassert control is
+   real: `mcp.json` is written unconditionally, early in `hib_config_generate`
+   (`lib/config.sh:337-338`), well before the known_hosts branch; its reappearance after `[ "$status"
+   -eq 0 ]` on the second `generate` call proves the function ran to completion end-to-end rather than
+   aborting before reaching the known_hosts logic. A control that could pass on a no-op second run
+   would be worthless — this one can't, since a `die` anywhere before the `rm -f` would flip `$status`
+   non-zero and fail the assertion immediately after the second `generate` call.
+
+2. **3.4's judgement call holds up.** Confirmed by reasoning about the pre-fix code directly: with no
+   `else` branch, a box that never declares `ssh_agent=yes` never gets a `known_hosts` file written on
+   *any* generation, so `:299` ("known_hosts is NOT written when ssh_agent is not declared", a
+   single-generation fixture on a clean scratch home) passes trivially whether or not the else-branch
+   bug exists — it cannot reach the state the bug lives in, matching the diagnosis exactly. `:299` and
+   the new test assert different histories (never-declared vs. declared-then-undeclared), the same
+   split gitconfig keeps between its own first-generation absence case and `:446`'s two-generation
+   stale-removal case. No pair of tests here claims the same property under different names — only the
+   new test's name asserts removal, and only it can fail for that bug.
+
+3. **The `known_hosts_path` hoist is safe.** `lib/config.sh:342-343` resolves it once, function-scoped
+   via `local`, above the `if`; `known_hosts_content` stays declared inside the `if` body only, where
+   it's the sole consumer (`lib/config.sh:344-354`) — no scope widening, matching gitconfig's existing
+   `gitconfig_path`/no-separate-content pattern. Resolving unconditionally on every generate (including
+   when `ssh_agent` is unset) is intentional and correct: the else branch needs the same path the if
+   branch would have used, and `hib_config_known_hosts_path` (`lib/config.sh:159-163`) is a pure string
+   accessor over an already-validated box name (`hib_config_dir` calls `hib_shape_validate_name`) — no
+   new failure mode is introduced for a box that never declares forwarding; `3.5`'s three declared-case
+   tests plus `:299` all still pass, confirming no regression.
+
+4. **`rm -f -- "$known_hosts_path"` is safe.** Properly quoted, uses `--` to block flag injection.
+   `known_hosts_path` cannot be empty or unexpected: `hib_config_dir` (`lib/config.sh:130-134`) rejects
+   an empty or malformed box name via `hib_shape_validate_name`
+   (`lib/shape.sh:123-137` — non-empty, `^[A-Za-z0-9][A-Za-z0-9_-]*$` only, no `/`, no `..`, no
+   whitespace, dies otherwise) before ever composing the path, and `hib_config_known_hosts_path` itself
+   `die`s on any resolution failure via the caller's `|| die` — so `rm -f` only ever runs against the
+   deterministic `$HOME/.hackinabox/run/<validated-box-name>/known_hosts`, never an unresolved or
+   attacker-influenced string.
+
+5. **Declared case untouched.** `ok 73/74/75` in the worker's report correspond to the three named
+   tests (`test/config.bats` known_hosts-written, empty-but-present, content-verbatim) — re-read them
+   against the diff and confirmed the `if` branch's body is byte-for-byte unchanged from `b62f640`;
+   only the `else` clause and the pre-`if` hoist are new.
+
+**Scope check.** `git diff b62f640 --stat`: `lib/config.sh`, `test/config.bats`, this DEVLOG — no spec
+file, no `Makefile`, no `hackinabox`, no `README.md`. The fix mirrors `gitconfig`'s existing
+if/else-with-`rm -f` shape exactly; no general self-cleaning-directory mechanism was introduced —
+confirmed the diff touches nothing besides the `known_hosts` branch (settings.json/mcp.json writes,
+gitconfig handling, and the rest of `hib_config_generate` are untouched).
+
+**Nits:** none.
+
+Block `3.1–3.5` is clean. → @architect
+
+---
+
 ## NEXT
 
 - Section 1 (`1.1–1.4`, the spec text) is one block; section 2 (`2.1–2.2`, the citation in the code)

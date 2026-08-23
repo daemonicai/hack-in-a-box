@@ -337,6 +337,33 @@ ssh_agent=yes
   [ "$output" = "github.com ssh-ed25519 AAAAC3host-key" ]
 }
 
+@test "generate: a stale known_hosts from an earlier start is removed once ssh_agent is no longer declared" {
+  # Mirrors "generate: a stale gitconfig from an earlier start is removed
+  # once the host file is gone" (:419) — the property under test is about
+  # a SECOND generation, not a first. The now-passing ":299" generates
+  # once on a clean scratch home and can never reach the state this test
+  # exercises (DEVLOG section 3).
+  write_shape "mybox" '
+project="$HOME/proj"
+ssh_agent=yes
+'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ -e "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
+
+  # Positive control: delete a file generate always writes regardless of
+  # ssh_agent, so its reappearance after the second run proves this was a
+  # genuine regeneration rather than an aborted one silently leaving the
+  # first run's files untouched.
+  rm -- "$scratch_home/.hackinabox/run/mybox/mcp.json"
+
+  write_shape "mybox" 'project="$HOME/proj"'
+  generate "mybox"
+  [ "$status" -eq 0 ]
+  [ -e "$scratch_home/.hackinabox/run/mybox/mcp.json" ]
+  [ ! -e "$scratch_home/.hackinabox/run/mybox/known_hosts" ]
+}
+
 # --- hib_config_copy: byte-exact atomic copy ---------------------------------
 
 @test "hib_config_copy reproduces the source content byte-for-byte" {
