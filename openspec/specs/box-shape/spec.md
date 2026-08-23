@@ -1,11 +1,16 @@
 # box-shape Specification
 
 ## Purpose
-A box's shape is the fixed set of openings it is given: exactly one writable directory, and every
-other opening — read-only mounts, exposed MCP servers — declared rather than discovered. That's
-fixed at creation, outside anywhere a session can write, and a session can change everything inside
-it freely but never the shape itself; changing the shape is the Product Owner's act, done outside
-the session.
+A box's shape is the fixed set of openings it is given: one writable host directory for the project
+it's working on, and what else it can reach beyond that — read-only mounts, including the generated
+configuration directory every box receives; host MCP servers; the forwarded SSH agent socket
+together with the copy of the host's `known_hosts`; the copy of the host's git identity; and the
+box's own `$HOME` volume. Each of these is enumerable by the launcher, whether or not the box's
+shape file declares it, and nothing is reached by discovery. Beyond the writable project directory,
+every other filesystem opening is read-only except the socket and the `$HOME` volume, which are
+read-write by design. That's fixed at creation, outside anywhere a session can write, and a session
+can change what's inside it freely but never the shape itself; changing the shape is the Product
+Owner's act, done outside the session.
 
 ## Requirements
 

@@ -1,22 +1,22 @@
 ## 1. The spec text
 
-- [ ] 1.1 Check both `FROM:` strings in `specs/box-shape/spec.md` character-for-character against the
+- [x] 1.1 Check both `FROM:` strings in `specs/box-shape/spec.md` character-for-character against the
       requirement headings currently in `openspec/specs/box-shape/spec.md`. **`make validate` does not
       check this** — a `FROM:` naming a requirement that does not exist was probed on 2026-08-23 and
       reported `valid`. Confirm by hand that `A box has exactly one writable directory` and
       `Every opening is declared` both still exist verbatim; report if either has moved or changed.
-- [ ] 1.2 Read the delta's rewritten requirements against the measured output of
+- [x] 1.2 Read the delta's rewritten requirements against the measured output of
       `hackinabox shape spike50` (recorded in the DEVLOG brief) and against `print_shape`
       (`hackinabox:88–152`). Every opening group the launcher prints must appear in the enumeration,
       and every opening the delta names must be one the launcher actually grants. Report any
       mismatch rather than editing the launcher — a mismatch means the spec is wrong, not the code.
-- [ ] 1.3 Rewrite `box-shape`'s `## Purpose` **directly in `openspec/specs/box-shape/spec.md`** —
+- [x] 1.3 Rewrite `box-shape`'s `## Purpose` **directly in `openspec/specs/box-shape/spec.md`** —
       OpenSpec ignores a `## Purpose` in a delta for an existing capability, so this cannot be done
       through `specs/box-shape/spec.md`. Derive it from the corrected requirements in this change's
       delta. It currently says "exactly one writable directory, and every other opening — read-only
       mounts, exposed MCP servers — declared rather than discovered": all three of those clauses are
       part of the defect.
-- [ ] 1.4 Re-read 1.3's new Purpose hunting only for absolutes — "all", "every", "only", "never",
+- [x] 1.4 Re-read 1.3's new Purpose hunting only for absolutes — "all", "every", "only", "never",
       "exactly" — and confirm each surviving one is true of the six opening groups rather than of the
       three the old text described. Five defects in a prose-only section were introduced this way, one
       of them by the fix for another (`docs/near-misses.md`).
