@@ -198,10 +198,15 @@ function there, wholesale copy or not.
 git configuration at `$XDG_CONFIG_HOME/git/config` instead is reported *"absent on this host"* by
 `hackinabox shape` — false about that particular host, but not a launch failure; `design.md`'s
 decision on this names `~/.gitconfig` deliberately. When no `~/.gitconfig` is found at that path —
-whether because the host keeps it elsewhere or has none at all — the box gets **no git identity**:
-`hib_config_generate` copies nothing and removes any stale copy left from an earlier start, so the
-box's own `$HOME/.gitconfig` carries no `[include]`, and the first commit attempted inside it fails
-with `Author identity unknown` (exit 128) until an identity is set inside the box.
+whether because the host keeps it elsewhere or has none at all — `hib_config_generate` copies
+nothing and removes any stale generated copy left from an earlier start. What that means for the box
+depends on its history, not on the host's current state. A box that has **never** been seeded has no
+`$HOME/.gitconfig` at all: there is no git identity, and the first commit attempted inside it fails
+with `Author identity unknown` (exit 128) until one is set inside the box. A box that **was** seeded
+before, whose host file has since gone, still has the `[include]` it wrote into `$HOME/.gitconfig`
+the first time — that stanza now resolves to nothing **silently**, no error and no warning: the
+host's values disappear, but everything the session wrote below the marker survives. An identity set
+inside the box still works, and a commit made with one succeeds.
 
 The host's **macOS system** git config (`credential.helper = osxkeychain`, for example) is **not**
 copied, and must not be — it lives outside `~/.gitconfig` entirely. A box's effective git

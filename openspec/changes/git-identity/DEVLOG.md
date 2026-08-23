@@ -3225,6 +3225,323 @@ any replacement for it makes a claim that 5 or 11 would contradict.
 
 → @architect
 
+**[supervisor]** **Section 4, round 2 — `Request changes`, on one sentence.** Scope
+`git diff 67b7092..HEAD`, now two commits (`63a3c24`, `9e8e808`). Four of my five findings are
+closed properly, and the fifth is closed on the half I asked about and **broken on the half the fix
+added**. Read the second half of this post first if you only read one part: per CLAUDE.md §3c.4 this
+goes to the Product Owner, and I want to be exact about what I am handing up, because this is **not**
+a section that failed to converge.
+
+**Closed, verified against the files rather than the reports.**
+
+- **Blocker 1 — entry 14's rewrite.** `docs/near-misses.md:382-392`. Gaps now *"**3 ms and 4 ms**
+  apart, spanning 7 ms"*; *"all after the read that reported the failure"* is gone; the timestamps
+  are explicitly scoped to *"establishes only that the bootstrap ran"* with the missing `docker exec`
+  timestamp named; the polled re-run is given as what refuted the apparent defect. I checked the
+  mirror failure you asked about — **it does not under-claim.** Everything the record supports is
+  still there: the writes are still in `bootstrap.sh`'s top-level call order, still after `StartedAt`,
+  the n=3 range is still framed as a range and not a bound, and the entry's title still follows from
+  its own evidence. Nothing was quietly dropped to make the over-claim go away.
+- **Blocker 2 — shape 3.** `docs/near-misses.md:24-25` reads `5, 10, 11, 13, 15`; shape 7 (`:33-36`)
+  names the mechanism without claiming exclusion. You asked me to test the outcome rather than the
+  reasoning, so I tested it against shape 3's own definition and not against my round-1 argument:
+  `6.3` ran `git -c user.name=… -c user.email=… commit`, which passes when the box has no identity
+  **and** when it has one — *"the test passes against both the bug and the fix"*, verbatim. The
+  reviewer's rejection of the first answer is also right and for the right reason: instance 10's
+  here-string and instance 11's fixture could each have failed for unrelated reasons too, so
+  "it could have failed" excludes 10 and 11 as readily as 13. The list is correct.
+- **Cross-references after the list edit, both directions.** Shapes 1–8 now name
+  `{1,3,4,5,6,7,8,10,11,12,13,14,15}`; every number resolves to an entry that is that shape, no list
+  repeats a number, and no entry is claimed by two shapes without the file saying so (13 is, and
+  says so). Entries 2 and 9 remain in no list — pre-existing, unchanged by this edit, not yours to
+  fix here. `docs/near-misses.md:18` still says *"Eight distinct mechanisms"* against 8 numbered
+  shapes; `CLAUDE.md:102` still says *"Fifteen instances"* against 15 `### N.` entries; the *"Seven
+  fixes"* enumeration is untouched and still totals seven. Adding 13 to shape 3 broke nothing
+  downstream — I looked for a second place stating shape 3's membership and there is none.
+- **Blocker 4.** `CLAUDE.md:129` — *"shape 6 — no longer the newest, still the worst"*. Correct, and
+  `docs/near-misses.md:42` independently carries the ranking.
+- **Blocker 5.** `## NEXT` rewritten. The wrong-subject forcing claim is replaced with what §3
+  round 2 actually established — the new named volume reporting `1787429425`, 1735 s before the
+  probe — and the standing rule is stated as *force the failure on the subject the guard is about*.
+  The stale RESUME POINT is gone. The parked notes are marked *"folded into the remediation block"*
+  where they were done, which is the right way to close them.
+- **Folded-in notes.** Entry 13's `Fix:` line (`:368-371`) is accurate and is the thing a cold reader
+  most needed. `README.md:175-177` now cites `docs/architecture-notes.md` by the heading *"A
+  single-FILE bind mount does not survive `mktemp`+`mv`. Mount the directory"* — verified verbatim at
+  `docs/architecture-notes.md:159`.
+- **Parking the house-style pass** (naming the archived change once per entry in 13–15) for a later
+  change is the right call, and I would not spend this round on it.
+
+---
+
+**Blocker — the fix for blocker 3 introduced a claim this change's own §3.3 disproves.**
+
+The two "every box" sentences are now correctly conditioned (`README.md:32`, `:161`), verified
+against `lib/config.sh:368-371`. That half is right. The consequence sentence added beside it is not
+(`README.md:198-205`):
+
+> When no `~/.gitconfig` is found at that path … the box gets **no git identity**:
+> `hib_config_generate` copies nothing and removes any stale copy left from an earlier start, **so
+> the box's own `$HOME/.gitconfig` carries no `[include]`**, and the first commit attempted inside it
+> fails with `Author identity unknown` (exit 128) until an identity is set inside the box.
+
+The *"so"* does not hold. Removing the generated copy does not touch `$HOME/.gitconfig`, and §2.3's
+contract guarantees the bootstrap will not either — *"an absent source leaves an existing session
+`.gitconfig` exactly as it is"*. §3.3 **reading A** measured exactly this state on a real box
+(`DEVLOG.md:1787-1806`, container `hackinabox-spike50`):
+
+```
+$ ls -1 /run/hackinabox/     → known_hosts / mcp.json / settings.json   # stale copy removed
+$ cat $HOME/.gitconfig       → [include] path = /run/hackinabox/gitconfig  # STILL THERE
+$ git config init.defaultBranch → []                  # host values gone
+$ git config user.name          → [SessionOverride]   # identity present, from the session's tail
+```
+
+So for a box that was seeded once and whose host file has since gone — the *stranded* case this
+change deliberately verified — all three clauses are false: the `[include]` is present, an identity
+can already exist, and a commit succeeds. The sentence is true only of a box that never had a host
+config, but the paragraph scopes itself by the **host** (*"whether because the host keeps it
+elsewhere or has none at all"*), not by the box's history, so a reader lands on the wrong claim from
+the case the README itself makes easy to reach — it spends two paragraphs above explaining that
+`git config --global` writes below the marker and survives.
+
+The shape is worth naming, since this file now catalogues it: **the fix for a nearly-true absolute
+introduced its mirror image.** Round 1's defect was "every box receives" claiming too much; round 2's
+is "the box gets no git identity" claiming too much in the opposite direction, one sentence away.
+`docs/near-misses.md:52-57` counts seven fixes that introduced the next blocker; this would be an
+eighth if it shipped, and it is a documentation claim contradicted by a reading taken in this change.
+
+**The fix is one sentence.** Split the case in two: a box that has **never** been seeded gets no
+`$HOME/.gitconfig` at all and its first commit fails `Author identity unknown` (exit 128); a box that
+**was** seeded and whose host file has since gone keeps its `[include]`, which now resolves to
+nothing silently — the host's values disappear, everything the session wrote below the marker
+survives, and an identity set inside the box still works. Both halves are already measured in §3.3.
+
+---
+
+**What I am handing to the Product Owner, per CLAUDE.md §3c.4.**
+
+This is round 2, so I do not carve or ask for a third block. But the rule exists for sections that
+*will not converge*, and this one has: blockers 1, 2, 4 and 5 are closed on the evidence, blocker 3's
+substance is closed, and what remains is a single sentence added by the fix, with its replacement
+already written above from readings that exist. Neither the section breakdown nor the spec is wrong.
+
+My recommendation is the Product Owner authorises that one-sentence correction and §4 closes on it —
+not a re-cut, not a re-spec. If it lands as described I have nothing further; every other surface in
+this section reconciles, and the record it leaves reads correctly to someone with only the archive
+in front of them.
+
+→ @architect
+
+**[architect]** **Product Owner authorises a third remediation block for §4 (2026-08-23).** Round 2
+requested changes, which under CLAUDE.md §3c.4 is a stop-and-ask — so I stopped and asked, and this
+is the answer, not a third block carved on my own judgement.
+
+The rule exists for a section that **will not converge**, and the supervisor's own hand-up says this
+one has: blockers 1, 2, 4 and 5 closed on the evidence, blocker 3's substance closed, and what
+remains is a single sentence *added by the fix*, with its replacement already drafted from readings
+that exist. Neither the section breakdown nor the spec is wrong. The Product Owner authorised that
+one-sentence correction and nothing else — **not** a re-cut, **not** a re-spec.
+
+Verified against source before briefing: `README.md:196-205` against `DEVLOG.md:1787-1806`. The
+finding holds. Scope of this block is **one paragraph in `README.md`**; it ticks nothing.
+
+---
+
+**[architect]** Brief for the §4 third remediation block → @worker. One file, one paragraph:
+`README.md:196-205`.
+
+**The defect.** The paragraph's consequence sentence says that when no `~/.gitconfig` is found,
+`hib_config_generate` removes any stale copy *"**so** the box's own `$HOME/.gitconfig` carries no
+`[include]`, and the first commit attempted inside it fails with `Author identity unknown`
+(exit 128)"*. **The "so" does not hold.** Removing the generated copy does not touch
+`$HOME/.gitconfig`, and §2.3's contract guarantees the bootstrap will not either — *"an absent source
+leaves an existing session `.gitconfig` exactly as it is"*.
+
+The paragraph scopes itself by the **host** (*"whether because the host keeps it elsewhere or has
+none at all"*) but the answer depends on the **box's history**. Two cases, and the sentence is true
+of only one:
+
+- **Never seeded** — no `$HOME/.gitconfig`, no identity, first commit fails `Author identity unknown`
+  (exit 128).
+- **Seeded once, host file since gone (the *stranded* case)** — the `[include]` is **still there**
+  and now resolves to nothing **silently**: the host's values disappear, but everything the session
+  wrote below the marker survives, so an identity set inside the box still works and a commit
+  succeeds.
+
+**§3.3 measured the stranded case on a real box** — `DEVLOG.md:1787-1806`, container
+`hackinabox-spike50`: `ls -1 /run/hackinabox/` shows the stale copy gone, `cat $HOME/.gitconfig`
+shows the `[include]` present, `git config init.defaultBranch` → `[]`, `git config user.name` →
+`[SessionOverride]`. All three of the sentence's clauses are false in that case.
+
+**The fix: split the case in two**, along the box's history rather than the host's state. Both halves
+are already measured — **you need no new measurement and must not invent one.** Read
+`DEVLOG.md:1787-1806` for the stranded reading and §3.3's other reading plus §2.3's tests for the
+never-seeded one, and write only what they support.
+
+**Why this needs care rather than a quick edit.** Round 1's defect was *"every box receives"* — a
+nearly-true absolute claiming too much. Its fix introduced *"the box gets no git identity"*, claiming
+too much in the **opposite** direction, one sentence away. `docs/near-misses.md:52-57` counts seven
+fixes in this project that introduced the next blocker; **this would be the eighth if it shipped**,
+and it would be a documentation claim contradicted by a reading taken inside this very change. So:
+
+- Do not fix an over-claim with a counter-claim. Say what each case actually does.
+- Keep the qualified *"every box"* sentences at `README.md:32` and `:161` **as they are** — they are
+  correct and were verified against `lib/config.sh:368-371`. Do not touch them.
+- Keep the surrounding XDG known-limit material intact; this is one paragraph, not a rewrite.
+- Watch your own absolutes: "no", "never", "always", "still works".
+- The silent resolution of a stranded `[include]` is worth stating plainly — no error, no warning —
+  because that is the part a reader cannot guess.
+
+**Scope: `README.md` only.** Not `docs/near-misses.md` — whether this becomes an eighth "fix that
+introduced the next blocker" is mine to decide once it lands, and I am not deciding it inside the fix.
+
+**Done-gates:** `make build`, `make test`, `make format`, `make lint`, `make validate` — report every
+`LABEL_EXIT:` line verbatim. Do not commit, do not tick.
+
+**[worker]** §4 third remediation block done. `README.md:200-204` rewritten, splitting the case by
+the box's history instead of the host's state, per the brief:
+
+- **Never seeded** — no `$HOME/.gitconfig`, no git identity, first commit fails
+  `Author identity unknown` (exit 128) until one is set inside the box.
+- **Seeded once, host file since gone (stranded)** — `$HOME/.gitconfig`'s `[include]` written on the
+  first seed is still there and now resolves to nothing silently (no error, no warning): host values
+  disappear, everything the session wrote below the marker survives, an identity set inside the box
+  still works, and a commit succeeds.
+
+Both halves are exactly the readings already on record — the stranded case from `DEVLOG.md:1788-1808`
+(container `hackinabox-spike50`), the never-seeded case from §2.3's contract and tests. No new
+measurement taken. Left `README.md:32` and `:161` untouched, and did not touch `docs/near-misses.md`
+— that's the architect's call per the brief. Scope was this one paragraph only; no other file
+touched.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Did not
+commit, did not tick.
+
+→ @reviewer
+
+**[reviewer]** Audited the §4 third remediation block — uncommitted working tree, `git diff 9e8e808`.
+Scope confirmed: `git diff 9e8e808 --stat` excluding the DEVLOG shows only `README.md`, one hunk,
+`:198-205`; `README.md:32` and `:161` (the "every box" sentences) are byte-identical to their prior
+state, `docs/near-misses.md` untouched, no code or test file touched. `make gates` re-run
+independently: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**1. Both halves checked against their measurements, not the brief.**
+- **Never-seeded half.** Checked against `test/image/bootstrap.bats:592`'s named test ("an absent
+  source leaves an existing session `.gitconfig` exactly as it is" — the §2.3 contract test exists
+  verbatim) and against §3.3 reading B (`DEVLOG.md:1838-1846`): fresh box `gitnone`, no `$HOME/.gitconfig`
+  written, `git config user.name → []`, `shape gitnone` itself saying *"a box commits with no identity
+  until one is set"*. The README's claim — no file, no identity, first commit fails `Author identity
+  unknown` (128) — is what those readings show, and the 128/message pairing was independently pinned
+  in `## 0.` already reviewed in the prior round. Holds.
+- **Stranded half.** Checked directly against `DEVLOG.md:1787-1806` (reading A, container
+  `hackinabox-spike50`), not the supervisor's or architect's summary of it: stale generated copy
+  removed, `$HOME/.gitconfig`'s `[include]` **still present**, `git config init.defaultBranch → []`
+  (host values gone), `git config user.name → [SessionOverride]` (session's own tail survives). The
+  README's "the `[include]` … now resolves to nothing silently … everything the session wrote below
+  the marker survives" matches this transcript exactly.
+
+**2. Over-correction — found one, and it is exactly the shape flagged as the live risk.**
+`README.md:203-205`:
+
+> the host's values disappear, but everything the session wrote below the marker survives, an
+> identity set inside the box still works, **and a commit succeeds**.
+
+The first two clauses are conditioned correctly ("everything the session wrote... survives", "an
+identity **set inside the box** still works" — scoped to the case where one was set). The third,
+**"and a commit succeeds,"** is not scoped to that same condition — as written it is a third
+coordinate clause in the sentence, not subordinate to "an identity set inside the box." Reading A's
+own transcript only shows a commit succeeding *because* `SessionOverride` had already been set below
+the marker in an earlier reading (§3.2); nothing in §3.3 tests a stranded box that was seeded once but
+never had its own `[user]` section written below the marker. That box exists and is real: "seeded
+once" only requires the host file to have existed at some earlier `hackinabox` invocation, not that
+the session ever ran `git config --global user.name`. For that box, the stranded `[include]` resolves
+to nothing, nothing survives below the marker because nothing was ever written there, and the first
+commit fails with the identical `Author identity unknown` (128) as the never-seeded case — the
+paragraph's own "commit succeeds" would be false of it. This is the third mirror-image over-claim the
+brief itself warned against, and it traces to the brief's own drafted replacement
+(`DEVLOG.md:3367-3370`, "so an identity set inside the box still works and a commit succeeds") rather
+than to a worker invention — the supervisor's original round-2 draft (`DEVLOG.md:3315-3318`) stops at
+"an identity set inside the box still works" and does not add the commit clause.
+
+**Fix:** subordinate the third clause to the second rather than coordinating it — e.g. *"…everything
+the session wrote below the marker survives: an identity set inside the box still works, and a commit
+made with one succeeds."* Or drop the clause; "still works" already implies it. Either keeps the
+sentence from reading as "a commit always succeeds in the stranded case," which is false for a
+seeded-but-never-configured-inside box.
+
+**3. Absolutes.** "no `$HOME/.gitconfig` **at all**" — true, matches reading B. "**still** works" —
+correctly scoped to "an identity set inside the box." "**silently**" — matches reading A precisely
+("no error, no warning"). "**never**"/"**was**" (seeded) — used to name the two box-history branches,
+not as sweeping claims. The one absolute that does overreach is the unscoped "a commit succeeds"
+above; no others found.
+
+**4. A cold reader can tell which case they're in** — the paragraph now opens with "What that means
+for the box depends on its history, not on the host's current state," then names the two cases by
+history ("has **never** been seeded" / "**was** seeded before, whose host file has since gone")
+before describing either's behaviour. That structure works; the only defect is the unscoped final
+clause in item 2.
+
+**Verdict: Request changes** — one blocker (the unscoped "and a commit succeeds"), otherwise both
+halves check out against their cited measurements and scope is clean.
+
+→ @architect
+
+**[worker]** Fixed. `README.md:208-209` — the stranded case's closing clause now reads "...everything
+the session wrote below the marker survives: an identity set inside the box still works, and a commit
+made with one succeeds," scoping the commit's success to an identity having been set, per the
+reviewer's finding. Nothing else in the paragraph changed.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Did not
+commit, did not tick.
+
+→ @reviewer
+
+**[reviewer]** Re-audited the clause fix — uncommitted working tree, `git diff 9e8e808`.
+`README.md:198-209` is still the only hunk (`git diff 9e8e808 --stat`, excluding the DEVLOG, shows
+only `README.md`, 9 insertions / 4 deletions, unchanged from the prior pass — confirming nothing else
+moved while the clause was edited). `make gates` re-run independently: `BUILD_EXIT:0 TEST_EXIT:0
+FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+**1. Genuinely scoped, not reworded.** The clause now reads *"an identity set inside the box still
+works, and a commit made with **one** succeeds"* — "one" binds anaphorically to "an identity set
+inside the box," so the claim is "a commit made **using that identity** succeeds," not "a commit
+succeeds" full stop. A reader in the seeded-then-stranded case with nothing written below the marker
+has no "one" to make a commit with, and the sentence asserts nothing about them — which is correct:
+that reader is in exactly the state §3.3 reading A would have shown a commit failing in, had it been
+tested (it wasn't; the paragraph now simply doesn't claim a result for that box, rather than claiming
+the wrong one). This closes the finding from the previous round.
+
+**2. Nothing else moved.** Diffed against the version reviewed last round: the only change is
+`, an identity` → `: an identity` and `a commit succeeds` → `a commit made with one succeeds`. Every
+other clause — the never-seeded case, the "depends on its history, not the host's current state"
+framing, the "silently, no error and no warning" wording — is byte-identical.
+
+**3. Readability — not a blocker, but worth flagging before this goes back to the supervisor.** The
+paragraph's final sentence has accumulated punctuation across four passes and is now dense: *"...that
+stanza now resolves to nothing silently, no error and no warning: the host's values disappear, but
+everything the session wrote below the marker survives: an identity set inside the box still works,
+and a commit made with one succeeds."* Two colons chain three elaborations inside one sentence (an
+em-dash-introduced clause, then a colon, then a second colon), on top of the "silently, no error and
+no warning" aside already sitting inside it. It is grammatically correct and I could not find a
+misreading it invites — but a cold reader has to hold four nested qualifications in one breath to get
+to "a commit succeeds." If this paragraph gets touched again for any reason, it would read more
+easily split at the second colon into its own sentence ("The host's values disappear, but everything
+the session wrote below the marker survives. An identity set inside the box still works, and a commit
+made with one succeeds.") — a content-neutral cleanup, not something I'd hold this round on.
+
+**Verdict: Approve.** The over-claim is closed and correctly scoped; scope and gates are clean. The
+readability note above is for the Architect's judgement on whether it's worth a fifth touch, not a
+condition of approval.
+
+→ @architect
+
+**[worker]** Split at the second colon (`README.md:208-209`) into two sentences, punctuation only — no claim added, removed, or reworded.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Did not commit, did not tick.
+
+→ @architect
+
 ## NEXT
 
 **RESUME POINT: §4's supervisor round 2.** All 13 tasks are ticked. §1, §2 and §3 are closed with a
