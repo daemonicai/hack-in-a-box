@@ -84,7 +84,15 @@ assert_at_least_six_specs() {
 @test "discovery reaches a nested capability and still excludes openspec/changes" {
   root="$BATS_TEST_TMPDIR/openspec"
   nested="$root/specs/identity/user-auth/spec.md"
-  changes="$root/changes/some-change/specs/some-cap/spec.md"
+  # Deliberately SHALLOWER than $nested (3 levels under $root vs 4), not at the
+  # realistic changes/<name>/specs/<cap>/spec.md depth of 5. The exclusion
+  # assertion below is negative, so it also passes when discovery simply never
+  # reaches the file: at depth 5 a discovery narrowed to `-maxdepth 4` would
+  # keep the positive assertion green and silence the negative one for the
+  # wrong reason. Placed above the nested spec, any depth limit that still
+  # finds $nested also finds $changes, so only the path exclusion can keep it
+  # out of the output.
+  changes="$root/changes/some-change/spec.md"
   mkdir -p "$(dirname "$nested")" "$(dirname "$changes")"
   cat >"$nested" <<'EOF'
 ## Purpose

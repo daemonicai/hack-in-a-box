@@ -99,14 +99,15 @@ Neither hook constrains you. You commit, you tick, you spawn the agents.
 **A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
 failure and watch it fire, or you have not checked it — you have only read it.
 
-This is not a general maxim; it is this project's most expensive recurring defect. **Seventeen instances
+This is not a general maxim; it is this project's most expensive recurring defect. **Eighteen instances
 so far — `docs/near-misses.md` is the count of record, and this line rots the moment it disagrees with
 it.** Fixes for a previous instance keep producing the next one, and **none was ever caught by a
 passing test suite** — by construction, because each *is* a passing suite that isn't measuring what it
 claims. They were caught by forcing failures, by reading across blocks, once by the Product Owner
 asking a question, once by the Product Owner running the tool for real, once by a supervisor reading
-a section's *instrument* against the code it claimed to reproduce, and once by writing the next
-change's proposal against a requirement that had already shipped.
+a section's *instrument* against the code it claimed to reproduce, once by writing the next
+change's proposal against a requirement that had already shipped, and once by reading the specs
+*before* writing a proposal against a parked note that a later change had already closed.
 
 **Forcing the failure once is necessary and not always sufficient.** Entry 9 is the Architect
 observing an *intermittent* property a single time and recording the lucky reading as a rule — which
@@ -152,6 +153,15 @@ it — neither of which any gate reads:
   every factual claim against the source rather than against your own earlier summary; check any
   command you instruct against the recipient's permission boundary; and say which claims are
   load-bearing, so the reviewer knows what it cannot verify. All three were caught by the supervisor.
+- **A parked note says something *was* open; only the source says whether it *is*** (entry 18). A
+  `## NEXT` is written by the role with the most context at the moment it has the most, which is
+  exactly what makes it citable — and nothing ever revisits it. When a later change closes the item,
+  the note reads the same as it did when true. Two habits follow. **Re-derive a parked item from the
+  source before acting on it** — the specs, not the note, and certainly not your summary of the note.
+  And **do not pick "the last change" by name order**: archives are `YYYY-MM-DD-<name>`, so
+  same-day changes sort alphabetically, and reading `spec-purposes`' `NEXT` as current missed that
+  `box-shape-openings` — earlier by name, six commits later by history — had already closed its
+  first item.
 
 The catalogue, with how each was found and what it cost, is **`docs/near-misses.md`**. Read it when
 writing a guard, a trap, a gate, or a test — the specific shapes recur.

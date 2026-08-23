@@ -5,7 +5,8 @@ A session can commit and push the project it works on, authored under the Produc
 identity, with no prompt for either. The credential and the identity it commits under both arrive
 as declared openings sourced from the host rather than ambient access or invented values, and the
 launcher checks the credential is usable before a session ever starts rather than letting the
-failure surface at the moment of pushing.
+failure surface at the moment of pushing. The credential is usable from inside the box without its
+key material being readable there.
 
 ## Requirements
 

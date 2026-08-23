@@ -15,7 +15,7 @@ archived change — which is where nobody looks.
 
 ## The shapes that recur
 
-Eight distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
+Nine distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
 
 1. **Scoped to nothing.** The check runs, passes, and covers almost none of the material — because
    its scope was derived from what existed when it was written. Instances 1, 7. The standing remedy
@@ -40,6 +40,12 @@ Eight distinct mechanisms so far. Recognising the shape is faster than rediscove
    supplying what production lacks (a false positive), the harness reads the subject before an
    asynchronous step production depends on has completed, so a correct fix looks exactly like a
    failure (a false negative). Instance 14.
+9. **The record outlived the condition it recorded.** A note accurately describing an open problem is
+   read later as though it still describes one, because nothing revisits it when the problem is closed
+   elsewhere. Instance 18. Distinguish it from the rest by what was consulted: shapes 1–8 are checks
+   run against the subject that fail to measure it, while this one never reaches the subject at all —
+   a secondary record stands in for it. The remedy is a reading order, not a check: a parked note says
+   something *was* true, and only the source says whether it *is*.
 
 **Shape 6 outranks the rest.** This project's standing defence against a lucky single reading (entry
 9) is *repeat until you have a number* — and shape 6 is exactly what defeats that defence. Runs 6
@@ -604,6 +610,49 @@ counterparts side by side, one generation against two — was named by the Archi
 before the `else` branch was written; `:299` kept as the genuine single-generation case rather than
 merged or deleted, since it still pins "never declared" as a distinct history from "declared, then
 undeclared."
+
+---
+
+### 18. A parked note read as current state, three commits after it was closed
+
+**Session start, 2026-08-23, no change in flight.** Asked where things stood, the Architect listed the
+follow-ups parked in the last change's `## NEXT` — first among them a contradiction between
+`box-shape/spec.md` saying *"All three opening types"* and `session-git-access/spec.md` requiring the
+git credential opening be listed among a box's openings, a fourth. It was reported as the obvious next
+change, the Product Owner agreed, and the proposal was one step from being written.
+
+The contradiction no longer existed. `box-shape-openings` had already fixed it: `grep -rn "three"
+openspec/specs/` returns nothing, `box-shape/spec.md:90–99` lists six opening categories including
+*"the copy of the host's git identity"*, and the enumeration scenario at `:116–122` names the git
+identity opening explicitly. The whole Purpose had been rewritten around it.
+
+**The mechanism is the archive's sort order.** The `NEXT` came from
+`archive/2026-08-23-spec-purposes/DEVLOG.md`, selected as the newest by `ls | tail -1` — which returns
+the alphabetically last name, not the chronologically last change. Both archived on the same day, so
+the date prefix cannot separate them; `box-shape-openings` sorts *earlier* by name and landed *later*
+by six commits (`5ed1a0c` vs `af43f7f`, positions 6 and 22 in `git log main`). The one change whose
+`NEXT` was read was the one whose open items the *next* change had already closed.
+
+**What makes this a near miss rather than a filing error:** a `NEXT` is written by the only role that
+can see the whole section, at the moment it has the most context, and it is therefore the most
+citable artefact this project produces. Nothing updates it. When the item it parks is closed by a
+later change, the note does not change — it is append-only by design and archived besides — so it goes
+on reading exactly as it did when true. Every property that makes it good evidence at the time of
+writing is preserved verbatim after it stops being evidence at all. This is entry 12's lesson
+(**a measurement gets cited, not reviewed**) with the decay running on the *world* rather than on the
+instrument: the record was accurate when written and no one had to be careless for it to become false.
+
+**Cost:** none that landed. The proposal was never written. Had it been, the loop would have
+absorbed it cleanly: the specs would have validated, and a worker briefed to fix a contradiction that
+does not exist would have found nothing to change — but only after a `propose` round, since neither
+the reviewer nor the supervisor is ever spawned before an implementation block exists.
+**Found by:** the "verify every factual claim against the source" rule in the brief checklist,
+applied one step early — the specs were read *before* the proposal rather than while writing it. The
+rule had been added to `CLAUDE.md` in `6724ba8`, three commits before this session, for defects in
+briefs. Its first catch was a claim that never reached a brief.
+**Fix:** none available in code — no gate reads a `NEXT`, and one that tried would be entry 12's
+"gate claiming otherwise" all over again. What is available is the reading order, recorded as shape 9
+below: a parked note states that something *was* open, and the source states whether it *is*.
 
 ---
 
