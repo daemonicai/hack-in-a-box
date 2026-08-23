@@ -1,7 +1,12 @@
 # session-launcher Specification
 
 ## Purpose
-TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+The launcher turns a single command into a running Claude Code session attached to a project's box,
+launched as a non-root user so permission checks can be disabled without the CLI refusing to start.
+Once attached, the session preserves host-like terminal behaviour across the container boundary,
+and the launcher fails fast with a named reason rather than hanging when a precondition isn't met.
+It also exposes the rest of a box's lifecycle explicitly — sharing a running box from a second
+terminal, rebuilding, and removing state — so nothing happens as a side effect of something else.
 
 ## Requirements
 

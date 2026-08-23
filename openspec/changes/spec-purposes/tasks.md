@@ -6,24 +6,24 @@ specs has failed — that is the boilerplate failure mode this section is most l
 Two sentences or so; say what the capability covers and why it exists, not how it is implemented.
 **Nothing below `## Purpose` may change** in any of these files.
 
-- [ ] 1.1 `openspec/specs/box-image/spec.md` — covers the base image: a non-root user with
+- [x] 1.1 `openspec/specs/box-image/spec.md` — covers the base image: a non-root user with
       unrestricted in-box privilege, tools discoverable in later shells, a minimal base that
       per-project images extend, and image-installed tools living outside the persisted home
-- [ ] 1.2 `openspec/specs/box-shape/spec.md` — covers the shape of a box: exactly one writable
+- [x] 1.2 `openspec/specs/box-shape/spec.md` — covers the shape of a box: exactly one writable
       directory, every opening declared, a session unable to change its box's shape but free to
       change what is inside it
-- [ ] 1.3 `openspec/specs/box-state/spec.md` — covers what survives and what is re-applied: state
+- [x] 1.3 `openspec/specs/box-state/spec.md` — covers what survives and what is re-applied: state
       across restart and rebuild, authentication as a first-run cost, Claude Code staying current,
       superseded installs pruned, setup applied idempotently at start
-- [ ] 1.4 `openspec/specs/host-mcp-bridge/spec.md` — covers reaching declared HTTP MCP servers on
+- [x] 1.4 `openspec/specs/host-mcp-bridge/spec.md` — covers reaching declared HTTP MCP servers on
       the host, a session's MCP surface being exactly what was declared, and stating the extent of
       that boundary honestly
-- [ ] 1.5 `openspec/specs/session-git-access/spec.md` — covers committing and pushing, the git
+- [x] 1.5 `openspec/specs/session-git-access/spec.md` — covers committing and pushing, the git
       credential arriving through a declared opening without being readable, an unusable credential
       reported before a session starts, and committing under the Product Owner's identity. **Its
       fourth requirement landed on 2026-08-23**; a Purpose written from the first three would be
       stale on arrival
-- [ ] 1.6 `openspec/specs/session-launcher/spec.md` — covers one command starting work, permission
+- [x] 1.6 `openspec/specs/session-launcher/spec.md` — covers one command starting work, permission
       checks disabled, the session behaving as it does on the host, failing fast and readably,
       opening an interactive shell in a running box, and explicit box lifecycle
 

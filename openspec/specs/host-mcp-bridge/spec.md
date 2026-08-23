@@ -1,7 +1,11 @@
 # host-mcp-bridge Specification
 
 ## Purpose
-TBD - created by archiving change boxed-claude-sessions. Update Purpose after archive.
+This capability lets a session call HTTP MCP servers running on the host, but only the ones its
+box's shape declares — nothing planted in the project directory and nothing offered by the
+authenticated account widens that surface. It is a declaration of what Claude Code loads, not a
+network boundary: the project documents that a box can still reach host ports it was never
+declared for, rather than overstating what this capability protects.
 
 ## Requirements
 
