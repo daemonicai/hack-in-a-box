@@ -70,11 +70,12 @@ EOF
 # reports the shape file's intent, not the running container's state.
 # The ssh_agent=no case was measured against a real daemon on spike50 as
 # FOUR mounts where this used to report two; the ssh_agent=yes branch was
-# exercised against a real daemon too (DEVLOG §0, `spike50`,
-# SHAPE_EXIT:0), but that run checked this function's output against the
-# box's resolved shape, not a running container's actual mounts via
-# `docker inspect` — the shape-vs-container divergence this note
-# describes is still unverified for ssh_agent=yes. The generated
+# exercised end-to-end on a real box (box-shape-openings DEVLOG §0,
+# `spike50`, SHAPE_EXIT:0), its output read against the box's shape
+# file — but `hackinabox shape` contacts no daemon at all, so the branch
+# has still not been compared against a real container, and the
+# shape-vs-container divergence this note describes remains unverified
+# for ssh_agent=yes. The generated
 # config directory and the $HOME volume are added by the launcher on
 # every box; the SSH agent socket is added only when ssh_agent=yes. All
 # are pure string/path accessors
