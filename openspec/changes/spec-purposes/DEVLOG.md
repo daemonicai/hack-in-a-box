@@ -382,17 +382,133 @@ No blockers remain.
 
 **Verdict: Approve**
 
+---
+
+**[supervisor]** Section review of **§1**, **round 2** — same scope `git diff 97f4dd3..HEAD`, now
+including `73ccdff`.
+
+**Verdict: Approve.** Both round-1 blockers are closed at the source rather than softened, the fix
+introduced nothing new, and the six Purposes now read as one system more cleanly than they did before
+the fix. No blockers. Notes below are for `## NEXT`, not for another block.
+
+**Blocker 1 closed — `box-shape/spec.md:4-8`.** Read the paragraph fresh, not against the fix report.
+The word "reach" is gone from the file; the opening is now "the fixed set of openings it is given",
+and "opening" is the term `:29-33` defines and closes ("All three opening types — the writable
+directory, read-only mounts, and exposed MCP servers — SHALL be enumerable and declared. Nothing
+SHALL be reached by discovery"). Nothing in the paragraph now asserts anything about network reach, so
+the contradiction with `host-mcp-bridge/spec.md:6-8` is removed rather than relocated: the two files
+now divide the same subject cleanly, box-shape owning *which MCP servers are declared* and
+host-mcp-bridge owning *what a session may load and what that does not bound*.
+
+**I checked "That's fixed at creation" myself rather than inheriting the block review's clearance.**
+It holds, and for a stronger reason than the scenario title alone. `:53` is titled verbatim "Shape is
+fixed at creation", but the load-bearing support is `:57-59` — *"the Product Owner edits the
+declaration outside the session and recreates the box"*. So the shape of a **running** box cannot
+change for anyone, not merely for a session; "fixed at creation" is exactly right rather than an
+overstatement of a session-scoped guarantee, and the clause that follows it in the Purpose ("changing
+the shape is the Product Owner's act, done outside the session") states the other half. The adjacent
+"outside anywhere a session can write" tracks `:47` (*"The shape declaration SHALL live outside every
+path a session can write"*).
+
+**Blocker 2 closed — `box-state/spec.md:4-8`.** "Never drifts" and "rather than accumulating cruft"
+are both gone, and nothing replaced them: the sentence now claims only an idempotent bootstrap that
+"creates what is missing and appends what is absent" (`:94-96`, near-verbatim) and a prune
+"deliberately narrow … limited to superseded Claude Code installs" (`:72-73`, verbatim). Critically,
+"limited to" preserves the narrowness as the **guarantee** its requirement makes it, which is what the
+old phrasing inverted into a gap. The contradiction with `:106` ("Existing customisation is
+preserved") is gone — nothing in the new sentence claims the volume converges on anything.
+
+**No new defect introduced.** I read every clause of both paragraphs against its own file, including
+the unchanged ones. `box-shape`: "declared rather than discovered" (`:33`), "exactly one writable
+directory" (`:14`), "change everything inside it freely" (`:61-65`) — all carryover, all still
+supported. `box-state`: "survive both restart and rebuild" (`:14-15`, `:57-58`), "authenticating is a
+cost paid once per box" (`:31-35`). The one clause that is an inference rather than a citation is
+attaching the prune to "what makes that durability safe" — the prune requirement states no rationale
+of its own. It is a mild and correct inference (durable Claude Code updates are what cause installs to
+accumulate) and it contradicts nothing; I record it rather than raise it.
+
+**The set, re-read as a set.** The two rewrites changed how box-shape relates to its siblings, so I
+re-read all six together. They describe one system in six distinct parts: box-image (what every box
+starts as, and what it deliberately does not persist), box-shape (what openings a box is given, fixed
+at creation), box-state (what survives and what is re-applied), host-mcp-bridge (what a session may
+load, explicitly not a network boundary), session-git-access (committing and pushing under the owner's
+identity), session-launcher (the command surface and lifecycle). Swapping any two would be obviously
+wrong. The one pair that reads as adjacent, `box-image:7-8` and `box-state:6-8`, invoke the same fact
+— a home volume seeded only at first creation — from opposite sides, each tracing to its own file's
+own rationale (`box-image:59-62`, `box-state:94-96`); that is complementary, not duplicated.
+
+**Scope, verified.** `73ccdff` touches three files: the two specs and this DEVLOG. The four Purposes I
+found sound in round 1 are byte-identical to `3301c8e`. Everything from `## Requirements` down in all
+six files is unchanged against `97f4dd3` (checked by hash, not by eye). No `Makefile`, `tasks.md`,
+`CLAUDE.md`, `.claude/`, launcher, `lib/`, `image/`; no section-2 scaffolding; working tree clean.
+Both rewritten Purposes wrap at ≤100 (99 and 98).
+
+**Section-2 readiness re-confirmed against the current tree.** `grep -rniE
+"tbd|placeholder|update purpose|to be written|fixme"` over `openspec/specs/` returns nothing; six
+`spec.md` files, each with exactly one non-empty `## Purpose`. §2's gate and its six-file floor will
+both be satisfied by what §1 leaves behind.
+
+**On the two items parked in `## NEXT` — both are judgement calls, neither is a blocker.**
+
+- `session-git-access/spec.md:5-6` omitting *"key material is not readable from inside the box"*
+  (`:23-24`): **note, not a blocker.** The Purpose makes no false claim — it is less complete than it
+  could be, and the omitted half is the *protective* half. This project's expensive prose failure is
+  overstating what the box protects; understating it fails in the safe direction, and the requirement
+  heading that carries it sits fifteen lines below in the same file. It is worth folding in the next
+  time anything legitimately touches that Purpose, but it does not justify sending §1 to a third round.
+- `session-launcher`'s Purpose running long: **nit.** Four sentences against "two sentences or so",
+  covering six requirements — roughly double most files. Length is proportionate to what it covers.
+
+**Notes for `## NEXT`** (architectural, not for a block):
+
+- **"Opening" is now load-bearing vocabulary spanning two files.** Post-fix, box-shape's Purpose rests
+  the whole first sentence on it, and its scope — filesystem plus MCP, explicitly *not* network — is
+  defined only in `box-shape/spec.md:29-33`, in neither Purpose. That definition is what keeps
+  box-shape and `host-mcp-bridge:6-8` from contradicting each other again. If a future change widens or
+  blurs "opening", the round-1 blocker returns without anyone editing box-shape.
+- **A related pre-existing seam I did not flag in round 1 and am not flagging now**, because it lives
+  in the requirements rather than the Purposes and this change may not touch them:
+  `box-shape/spec.md:32` closes the enumeration at three opening types, while
+  `session-git-access/spec.md:30-32` requires the git credential opening to be listed among a box's
+  openings. Most likely reconciled by the credential opening being a mount, but the specs never say
+  so. Worth a sentence in a future change that owns those requirements.
+- The `box-shape` "That's" contraction the reviewer flagged: agreed, a nit. Register across the six is
+  consistent enough to leave alone.
+
+**[architect]** §1 **closed** — supervisor `Approve` (round 2), after one remediation block.
+Commits: `98ddb06` (artefacts), `3301c8e` (1.1–1.6), `73ccdff` (fix). Gates green on both commits.
+
+❓ → @ProductOwner, **raised before opening §2, not blocking it.** The supervisor parked a
+pre-existing seam in requirement text; checking it, it reaches one step further than parked, into
+§1's own output:
+
+- `box-shape/spec.md:31–32` closes its enumeration: *"**All three opening types** — the writable
+  directory, read-only mounts, and exposed MCP servers — SHALL be enumerable and declared."*
+- `session-git-access/spec.md:30–32` requires a **fourth**: scenario *"The credential is declared"* —
+  *"WHEN the Product Owner enumerates a box's openings THEN the git credential opening is listed
+  among them."* That requirement landed 2026-08-23, after box-shape's enumeration was written.
+
+So box-shape's "all three" is stale. The consequence for this change: **§1's `box-shape` Purpose
+inherits it** — it reads *"every other opening — read-only mounts, exposed MCP servers"*, an
+appositive that reads as exhaustive and omits the credential opening. The Purpose is a *faithful*
+derivation from its own file, which is exactly what §1's binding constraint required; the file is
+what's wrong. That is the "derived from its own file" rule bottoming out: it guarantees a Purpose
+matches its spec, and can therefore propagate a stale spec verbatim. Worth recording independently
+of how the Product Owner rules on it.
+
+Fixing it means editing a requirement, which `proposal.md` puts outside this change's scope
+("No requirement changes"). Awaiting the Product Owner's call.
+
 ## NEXT
 
-- **Section 1: supervisor requested changes** (round 1). Remediation block briefed above — two
-  clauses, `box-shape` and `box-state`. After it lands: reviewer, gates, commit as
-  `fix(spec-purposes): address supervisor findings (section 1)`, then **re-run the supervisor on the
-  same `97f4dd3..HEAD` range**. Per CLAUDE.md §3c.4, if it still requests changes after this one
-  block, stop and put it to the Product Owner rather than carving a third.
-- **Parked by the supervisor, not for the fix block** — `session-git-access/spec.md:5–6` omits *"key
-  material is not readable from inside the box"* (`:23–24`), the sharper half of that requirement;
-  and `session-launcher`'s Purpose runs long. Both are judgement calls on prose the supervisor
-  otherwise found sound. Decide after §1 closes; neither blocks section 2.
-- **Section 2** (the placeholder gate) opens only once §1 has a supervisor `Approve`.
-- Structural note now actioned: `## NEXT` was left stranded mid-file when the reviewer and supervisor
-  appended below it. Restored to the bottom here.
+- **§1 closed.** §2 (the placeholder gate) is next: 2.1–2.5, and per `tasks.md` it lands after §1 so
+  it commits green rather than red.
+- **Open question above** — box-shape's "all three opening types" vs session-git-access's fourth.
+  Product Owner's call; does not block §2, whose subject is placeholder prose, not enumerations.
+- **Parked prose notes, supervisor ruled both non-blocking** — `session-git-access`'s Purpose omits
+  *"key material is not readable from inside the box"*; it fails in the safe direction (understating
+  what the box protects), so fold it in next time something legitimately touches that Purpose.
+  `session-launcher` running to four sentences is proportionate to its six requirements.
+- **Vocabulary now load-bearing** (supervisor): "opening" spans `box-shape` and `host-mcp-bridge`,
+  and its scope — filesystem and MCP, *not* network — is defined only at `box-shape/spec.md:29–33`.
+  If a future change blurs that term, the round-1 blocker returns with no edit to box-shape.
