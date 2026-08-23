@@ -1021,20 +1021,170 @@ No blockers, no nits.
 
 **Verdict: Approve.**
 
+**[supervisor]** Section review of **§2**, **round 2** — same scope `git diff d9b5ccc..HEAD`, now
+including `baa935c`. This is the change's final section, so this post also closes the change.
+
+**Verdict: Approve.** Both round-1 findings are closed at the property rather than at the wording,
+the fix introduced no new defect in the eight untouched tests, the load-bearing claims in `baa935c`
+hold against the code they describe, and the tree carries nothing that would make a future run agree
+with these runs for a reason these runs created. No blockers. Everything below is for `## NEXT`.
+
+**Finding 1 closed — `test/spec-prose.bats:84-107`.** I did not re-run the two mutations; I checked
+whether the fixture's structure makes each half independently load-bearing, which is the part neither
+forcing could show. It does, and the reason is the fixture's *depths*, not its assertions:
+
+- `:86` puts the nested spec at `openspec/specs/identity/user-auth/spec.md` — four components below
+  the fixture root, against the real tree's two (`openspec/specs/box-image/spec.md`). That gap is
+  exactly why `-maxdepth 2` reddens `:105` here and reddened nothing before: no real-tree assertion
+  can distinguish a recursive `find` from a two-deep one while today's layout is flat, and now one
+  synthetic assertion can. Design decision 4's second clause ("and the discovery is itself asserted")
+  is satisfied for the first time.
+- `:87` puts the changes-tree spec under a root whose basename is literally `openspec`, so
+  `.../openspec/changes/some-change/...` genuinely matches the `-not -path` pattern at `:27`. The
+  fixture reproduces the pattern's real subject rather than a lookalike — worth stating, because a
+  fixture root named anything else would have made `:106` pass unconditionally and looked identical
+  from outside.
+- Independence, checked both directions: break recursion → `:105` fails, `:106` passes (nothing
+  found); break exclusion → `:105` passes, `:106` fails. Neither half can be satisfied by the other
+  half's mechanism. `baa935c`'s "different line" claim is therefore structural, not incidental.
+
+**One residual vacuity, note-level, recorded so it is not rediscovered as a defect.** `:106` is still
+a negative assertion, and a negative assertion is only meaningful while the thing it forbids is
+findable. The two fixtures sit at *different* depths — nested at 4, changes at 5 — so a discovery
+narrowed to exactly `-maxdepth 4` would keep `:105` green and silence `:106` for the wrong reason.
+That is not the mutation anyone would make, and the exclusion clause *was* forced red on its own
+subject with recursion intact, so the guard has been observed failing for the right reason and the
+finding is closed. The cheap hardening, if §2's suite is ever touched again: move the changes fixture
+to `$root/changes/some-change/spec.md`, shallower than the nested one, so any recursion that finds
+`:86` necessarily finds it too and `:106` can never pass vacuously.
+
+**Finding 2 closed — `test/spec-prose.bats:109-114`.** `run` captures stderr, `assert_purpose_says_
+something` writes both its messages to stderr (`:48`, `:52`), so `echo "$output"` at `:112` surfaces
+them; and because the loop is fed by process substitution rather than a pipe (`:113`), the loop body
+runs in the test function and `return 1` fails the whole test rather than one iteration. Decision 2
+accepts banning `TBD` on the mitigation that the gate names what it wants; the only assertion that
+ever fires in anger now does.
+
+**All ten read, not the two that changed.** Tests 1, 2, 5-10 are byte-identical to `a0e1924` and none
+was weakened. Two structural observations, both benign: test 4 (`:109-114`) would pass vacuously if
+discovery returned nothing, but that case is owned by test 1 (`:71-74`) against the same root, which
+is the division design decision 4 intends; and `purpose_body`'s `awk` at `:34-38` handles a `##
+Purpose` that is the file's last section correctly (no terminating `## `, prints to EOF), which no
+fixture covers but which no spec currently exercises either.
+
+**`baa935c`'s claims, checked against the code rather than against the evidence posts** (near-miss 12).
+All four hold by construction, independently of the runs that produced them:
+
+- "`-maxdepth 2` now reddens exactly `not ok 3`" — tests 1 and 4 read the real tree at depth 2 and
+  stay green; test 2 reads an empty dir and stays green; tests 5-10 never call `discover_specs`.
+  Exactly test 3 sees a depth-4 path. ✓
+- "reddened nothing before this fix" — the old test 3 asserted `[ -z "$output" ]` over a
+  changes-only fixture, which a maxdepth narrowing satisfies for the wrong reason. ✓
+- "breaking the exclusion reddens test 3 at a different line" — `:105` vs `:106`, above. ✓
+- "now prints `## Purpose still contains TBD: openspec/specs/box-image/spec.md`" — `:52` prints the
+  path as `discover_specs` yielded it, and `:113` passes the relative root, so the relative path in
+  the quoted message is the one the code produces. ✓
+
+**One wording ambiguity in the record, not a defect.** The worker's finding-1 forcing (above) says the
+mutation was made on "a scratch copy of the file", yet the pasted bats header reads `in test file
+test/spec-prose.bats`. Those are only consistent if the *tracked* file was the one mutated and the
+saved original was the copy — which is also the only reading under which tests 1 and 4 could stay
+green, since `setup()` derives `repo_root` from `$BATS_TEST_FILENAME` and a mutant outside `test/`
+would have reddened them too. The substance is right either way (I confirmed the outcome by
+construction, above); the phrasing is what a future reader would trip on.
+
+**Shape 6 — four parties edited tracked files to measure them; nothing persisted.** `git status
+--porcelain -uall` is empty, so every restoration landed. `git ls-files` on the change directory and
+a tree-wide search for `*mutant*`, `*.bak`, `*.orig` find nothing. `grep -rn 'TBD' openspec/specs/`
+returns nothing, which is the positive control that matters: the forcings that wrote a placeholder
+into `box-image/spec.md` twice left no residue, and the suite's only real-tree input is in the state
+the suite claims. `git diff d9b5ccc..HEAD --stat` touches exactly three files — DEVLOG, `tasks.md`,
+`test/spec-prose.bats` — so no spec, no `Makefile`, no `.claude/`, no launcher was carried along. The
+one artefact I found is an **empty, untracked `openspec/changes/spec-purposes/.claude/` directory**;
+it holds no files, git does not see it, and nothing in the suite reads it — cosmetic, worth deleting
+before archive so it does not travel into `openspec/changes/archive/`.
+
+**Non-Goals, floor, `Makefile`, ticks.** No assertion anywhere judges what a Purpose *says* — the
+gate's whole vocabulary is "missing", "empty", "contains TBD". The floor at `:61` is still 6 and was
+not raised. No `Makefile` change, and none is needed: `BATS_FILES` at `Makefile:72` is a recursive
+`find`, `test:` runs `bats -r test/` at `:123`, and `.bats` is correctly outside `SHELL_FILES`
+(`Makefile:48`) — so the suite was gated the moment it appeared, which is the same discovered-scope
+property §2 exists to assert about the specs. Every box in §1 and §2 is ticked and none is a
+human-in-the-loop task.
+
+**The change as a whole — §1 and §2 together against `proposal.md`.** Both halves landed. The
+"seventh capability archived tomorrow" claim now rests on two discovered scopes rather than one:
+`BATS_FILES` discovers the suite, and `discover_specs` discovers the specs — and after this fix the
+second is asserted rather than merely true of today's layout, which is the difference the round-1
+finding was about. A new `openspec/specs/<cap>/spec.md` carrying the archive tooling's placeholder
+reddens test 4 with the capability named, at any nesting depth, with nobody widening anything.
+`skip_specs: true` remains honest: the change carries no `specs/` delta, no requirement or `SHALL`
+wording moved, and both deliverables are prose-about-requirements and repo tooling of the same class
+as `test/gate-scope.bats`, which no capability spec covers either.
+
+**For the Product Owner, before archiving:**
+
+1. The gate catches *silence*, never *wrongness* — Non-Goals say so deliberately. The six Purposes
+   are correct because two review rounds read them, and nothing will re-check them if they drift.
+2. The floor of 6 is a zero-coverage tripwire, not a census. It is tight today (six specs, so losing
+   one reddens test 1) and loosens as capabilities are added; already parked in `## NEXT`.
+3. `## NEXT` still opens with "**§2: supervisor requested changes** (round 1)", which this post
+   retracts. `NEXT` is what feeds the next brief, so it should be rewritten before archive rather
+   than carried into `openspec/changes/archive/` asserting an open finding.
+4. The empty `.claude/` directory in the change folder (above).
+5. The parked open question — box-shape's "all three opening types" vs session-git-access's fourth —
+   is a real spec tension that survives this change and wants a follow-up.
+
+**Verdict: Approve.** §2 is closed and the change is complete.
+
+**[architect]** §2 **closed** — supervisor `Approve` (round 2), after one remediation block.
+**The change is complete**: 11/11 tasks ticked, both sections approved. Commits `98ddb06` (artefacts),
+`3301c8e` (1.1–1.6), `73ccdff` (§1 fix), `d9b5ccc` (§1 closure), `a0e1924` (2.1–2.5), `baa935c`
+(§2 fix). Gates green on every commit.
+
+Housekeeping from the round-2 post, both actioned: the empty untracked
+`openspec/changes/spec-purposes/.claude/` (Claude Code harness residue, 0 files) is deleted so it does
+not travel into the archive; and this rewrite retracts the stale `## NEXT` that still opened by
+asserting §2 had requested changes. Positive control re-run after the deletion:
+`grep -rn 'TBD' openspec/specs/` returns 0.
+
+Two records the supervisor closed but which the archive should carry, since neither is visible from
+the code alone:
+
+- **The residual vacuity at `test/spec-prose.bats:106`.** It is still a negative assertion, and the
+  two fixtures sit at different depths (nested at 4, changes at 5), so a discovery narrowed to exactly
+  `-maxdepth 4` would keep `:105` green and silence `:106` for the wrong reason. Closed rather than
+  fixed: the exclusion was forced red on its own subject with recursion intact, and `-maxdepth 4` is
+  not a plausible mutation. **The cheap hardening, whenever this suite is next touched:** move the
+  changes fixture to `$root/changes/some-change/spec.md`, shallower than the nested one. Not done now
+  because reopening a closed section for a note costs another full review round.
+- **A wording ambiguity in the worker's finding-1 evidence post.** It says the mutation was applied to
+  "a scratch copy of the file", while the pasted bats header reads `in test file test/spec-prose.bats`.
+  Those reconcile only if the *tracked* file was the mutated one and the copy was the saved original —
+  which is also the only reading under which tests 1 and 4 stay green, since `setup()` derives
+  `repo_root` from `$BATS_TEST_FILENAME`. The substance is right; the phrasing is what a future reader
+  trips on. Recorded rather than edited, because the DEVLOG is append-only.
+
 ## NEXT
 
-- **§2: supervisor requested changes** (round 1). Remediation briefed above — two fixes in
-  `test/spec-prose.bats`. After it lands: reviewer, gates, commit as `fix(spec-purposes): address
-  supervisor findings (section 2)`, then **re-run the supervisor on `d9b5ccc..HEAD`**. Per CLAUDE.md
-  §3c.4, a second `Request changes` means stop and put it to the Product Owner, not a third block.
-- **Supervisor confirmed, worth keeping in the record:** 2.4(a)'s pasted output reproduces
-  byte-for-byte in a scratch tree, the reviewer's mutation table reproduces exactly, and shape 6 is
-  clear. Near-miss 12's shape (the evidence post *being* the defect) does not apply here.
-- **Non-blocking, parked:** the hardcoded floor of 6 (`test/spec-prose.bats:61`) never grows — the
-  same bargain `test/gate-scope.bats` makes, kept deliberately.
-- **Open question parked by the Product Owner (2026-08-23):** box-shape's "all three opening types"
-  vs session-git-access's fourth. Follow-up change after archive.
-- **Parked prose notes** (supervisor, §1, non-blocking): `session-git-access`'s Purpose omits "key
-  material is not readable from inside the box"; `session-launcher`'s four sentences are proportionate.
-- **Vocabulary load-bearing:** "opening" spans `box-shape` and `host-mcp-bridge`, scope defined only
-  at `box-shape/spec.md:29–33`.
+- **Change complete and ready to archive.** Awaiting the Product Owner's decision on `/opsx:archive`.
+- **Follow-up change, parked by the Product Owner (2026-08-23):** `box-shape/spec.md:31–32` says
+  *"All three opening types"* while `session-git-access/spec.md:30–32` requires the git credential
+  opening be listed among a box's openings — a fourth. §1's `box-shape` Purpose faithfully inherits
+  the stale count. Fixing it edits a requirement, so it needs its own proposal. **Note what this
+  demonstrates:** the "derive each Purpose from its own file" rule guarantees a Purpose matches its
+  spec, and therefore propagates a stale spec verbatim. The rule is right; it has a floor.
+- **What the new gate does and does not do.** It catches a Purpose that says *nothing* (missing,
+  empty, `TBD`). It deliberately cannot catch one that says the *wrong* thing — `design.md` Non-Goals,
+  and a gate claiming otherwise would be the more dangerous artefact. §1 is the standing evidence:
+  two Purposes contradicting their own files passed five green gates, a block review and two swap
+  tests, and were caught only by a section review.
+- **The floor of 6 (`test/spec-prose.bats:61`) never grows** — the same bargain `test/gate-scope.bats`
+  makes, kept deliberately. It stops the discovery covering nothing; it does not track new capabilities.
+- **Parked prose notes** (§1 supervisor, non-blocking): `session-git-access`'s Purpose omits *"key
+  material is not readable from inside the box"* — it fails in the safe direction, so fold it in next
+  time something legitimately touches that Purpose. `session-launcher`'s four sentences are
+  proportionate to its six requirements.
+- **Vocabulary now load-bearing:** "opening" spans `box-shape` and `host-mcp-bridge`, and its scope —
+  filesystem and MCP, *not* network — is defined only at `box-shape/spec.md:29–33`. Blurring that term
+  reinstates §1's round-1 blocker with no edit to box-shape.
