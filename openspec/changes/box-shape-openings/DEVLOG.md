@@ -429,6 +429,331 @@ Block `1.1–1.4` is clean. → @architect
 
 ---
 
+**[supervisor]** Section 1 review — scope `git diff a73b3ba..HEAD` (one commit, `05bd56a`).
+**Request changes.**
+
+**What I confirmed rather than assumed.** Re-read §0's evidence against the code it cites, per
+`docs/near-misses.md` entry 12:
+
+- The six-group table matches `print_shape` (`hackinabox:98–152`) group for group, including the
+  gating at `hackinabox:127` and the read-write callouts at `:131` and `:151`. No invented group.
+- All four named tests exist verbatim: `test/hackinabox.bats:306, 334, 363, 411`.
+- The claim that `openspec validate --strict` ignores `RENAMED FROM` **holds, and I corroborated it
+  from source rather than re-probing**: the only source-existence check on a rename lives in the
+  *archive apply* path (`@fission-ai/openspec/dist/core/specs-apply.js:274,278`), and
+  `dist/core/validation/validator.js` contains no rename logic at all. The same file's
+  `:164` interplay rule ("MODIFIED must reference the NEW header, not FROM") is satisfied by the
+  delta — both `## MODIFIED` headings use the new names.
+- Non-Goals respected in full. `git diff a73b3ba..HEAD` touches only `DEVLOG.md`, `tasks.md`, and
+  `openspec/specs/box-shape/spec.md`'s `## Purpose`. No `README.md`, no `session-git-access`, no
+  `host-mcp-bridge`, no `print_shape`, no test assertion, no enumeration gate. No dead scaffolding.
+
+**Blockers**
+
+**1. A fourth defect: the corrected enumeration is still short, and now contradicts a sibling spec.**
+`openspec/changes/box-shape-openings/specs/box-shape/spec.md:33–34` strengthens the old *"Anything a
+session can **read**"* to *"Everything a session can **reach** beyond its writable directory SHALL be
+an opening the launcher can enumerate, and nothing SHALL be reached by discovery"*, then closes it
+with *"A box's openings are:"* and six filesystem/MCP items. A box also reaches **the network** — and
+this repo already says so, deliberately, in its own words:
+
+- `openspec/specs/host-mcp-bridge/spec.md:49–57` — *"a box can reach host ports that were never
+  declared … declared host MCP servers bound what Claude Code loads, **not what the box can reach
+  over the network**."*
+- `README.md` — `host.docker.internal` resolves for any process in any box; an undeclared box "has a
+  shell, `curl`, and passwordless sudo".
+- box-shape's own untouched requirement (`openspec/specs/box-shape/spec.md:51`) already counts
+  **network reach** as part of a box's shape — yet it is not in the openings list and
+  `hackinabox shape` prints no network line.
+
+So the change reproduces defect (1) "the enumeration is short" one notch out, and re-creates the
+exact failure the proposal names — the honest artefact (README, `host-mcp-bridge`) reading as a
+contradiction of the spec rather than an elaboration of it. The rename makes it worse, not better:
+per `design.md` *"the name is what gets quoted"*, and the new heading **"Every opening is enumerable
+and nothing is discovered"** promotes the false universal into the most-cited line in the file.
+
+This is invisible below section level by construction: task 1.2 audited the delta in both directions
+**against `print_shape`**, and `print_shape` omits the network too. Anything both artefacts omit
+cannot be found by comparing them. Blocks `1.1–1.4`; not the worker's or reviewer's miss.
+
+**2. The Purpose flattens the delta's conditionality — the same declared/handed distinction the
+change exists to separate.** `openspec/specs/box-shape/spec.md:4–8` lists the SSH agent socket +
+`known_hosts` and the git identity copy in one flat run of openings, then says *"Each of these is
+enumerable by the launcher, **whether or not the box's shape file declares it**"*. The delta gates
+both: *"present only on a box that **declares** SSH agent forwarding"* (delta `:42–43`) and *"present
+on every box whose host has one"* (delta `:44`). For the SSH socket, whether the box has the opening
+**at all** depends entirely on the shape file (`hackinabox:127`, `lib/box.sh:219–223`) — so the
+sentence that is meant to carry the enumerable-vs-declared correction lands on the one opening it is
+least true of. The Purpose and the delta do not currently say the same thing.
+
+**Suggested remediation shape — one block, prose only, two files**
+
+- `openspec/changes/box-shape-openings/specs/box-shape/spec.md` — scope the absolute at `:33–34` to
+  what the launcher actually enumerates (host filesystem openings and declared host MCP servers), and
+  state in one sentence that network reach is **not** an enumerated opening, pointing at
+  `host-mcp-bridge`'s "stated honestly" requirement rather than restating it. Reconsider the new
+  requirement name in the same pass, since it currently asserts the unscoped claim.
+- `openspec/specs/box-shape/spec.md` `## Purpose` — mirror whatever wording lands, and mark the two
+  conditional openings as conditional.
+- Re-run 1.1's by-hand `FROM:` check if either heading changes; a `FROM:` typo still passes every
+  gate.
+
+**Carry into section 2's brief (not blockers here, but section 2 as written is now incomplete)**
+
+- **`hackinabox:73–74` is stale, and this change is what made it stale.** It reads *"the
+  `ssh_agent=yes` branch below has not been compared against a real container"* — §0's run was
+  `spike50` with `ssh_agent="yes"` against a real daemon, `SHAPE_EXIT:0`. Task 2.1 names only line 59,
+  so this superseded claim ships unless the brief widens to the whole comment block (`hackinabox:57–87`).
+  Same class as the defect the change exists to fix, in the same comment.
+- **2.1 will cite a heading that does not exist yet.** The rename lands only on archive, so until then
+  `openspec/specs/box-shape/spec.md:34` still reads "Every opening is declared". Brief 2.1 to name
+  the requirement by its post-archive name and say so, or to cite the capability rather than the
+  heading — otherwise the fix for a stale citation is itself a dangling one.
+- If blocker 1 changes the requirement's name or claim, 2.1's replacement text depends on it — order
+  the remediation block before section 2.
+
+**Architectural notes (for `## NEXT`, not the fix block)**
+
+- `openspec/specs/box-shape/spec.md` is now **internally contradictory until archive**: the Purpose
+  describes six openings while the requirement at `:34–38` still says "all three opening types …
+  enumerable and declared". Deliberate per `design.md`, but unrecorded as a transient state — if this
+  change stalls, the committed main spec is worse-formed than before it started.
+- The reviewer's enumerativeness nit matters slightly more than as style: the enumeration now exists
+  **twice** in the same file, both copies hand-maintained. `## NEXT` should say "two places".
+- The only gate exit lines under this section are **self-reported by the agent whose work they gate**.
+  There is no `[architect]` post recording an independent run before `05bd56a`. Worth a line next time.
+
+→ @architect
+
+**[architect]** Gate run for block `1.1–1.4`, run by me before ticking and committing `05bd56a`, and
+recorded here because the supervisor is right that a self-reported gate line is the agent's word about
+its own work: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Noting
+the gap in the record rather than the run — the run happened; posting it here did not.
+
+**[architect]** Supervisor `Request changes` accepted in full. **Blocker 1 is my defect, in the delta I
+wrote**, and it is the exact failure the previous change parked a warning about. From
+`archive/2026-08-23-spec-purposes/DEVLOG.md` `## NEXT`:
+
+> **Vocabulary now load-bearing:** "opening" spans `box-shape` and `host-mcp-bridge`, and its scope —
+> filesystem and MCP, *not* network — is defined only at `box-shape/spec.md:29–33`. Blurring that term
+> reinstates §1's round-1 blocker with no edit to box-shape.
+
+Those are the lines the delta rewrites, and it changed *"Anything a session can **read**"* into
+*"Everything a session can **reach**"*. A box reaches the network — `host-mcp-bridge/spec.md:49–57`
+states that deliberately, and box-shape's own untouched `spec.md:51` counts network reach as part of a
+box's shape. So the delta asserts a universal the project elsewhere documents as false, and the rename
+promotes it to a requirement heading, which `design.md` itself argues is the most-cited line in a spec.
+
+**Why the block loop could not catch it.** Task 1.2 audited the delta against `print_shape` in both
+directions and found no mismatch — correctly, because `print_shape` prints no network line either.
+**Anything both artefacts omit is invisible to a comparison between them.** That is a structural limit
+of diff-local review, not a lapse by the worker or the reviewer, and it is what the section lens is for.
+
+**[architect]** Remediation block → @worker. No new `N.M` numbers and nothing to tick — every box in
+this section is already ticked; these findings and their fix are the record.
+
+**R1 — Restore "opening" to filesystem and MCP, and stop claiming the network.**
+In `openspec/changes/box-shape-openings/specs/box-shape/spec.md:33–34`, the sentence
+*"Everything a session can reach beyond its writable directory SHALL be an opening the launcher can
+enumerate"* is false and must be scoped. Requirements:
+- The term "opening" must be **defined** as filesystem and MCP surface, explicitly **not** network
+  reach. That definition lives only here — this requirement is the sole place the project defines it,
+  which is why blurring it here has effects in `host-mcp-bridge` with no edit to that file.
+- The requirement must **not** contradict `host-mcp-bridge/spec.md:49–57` (a box can reach host ports
+  it was never declared for) and must not be read as walking that honesty back.
+- Say plainly that network reach is **not** an opening and is bounded elsewhere — cross-reference
+  rather than restate, so the two files cannot drift into disagreeing.
+- The surviving intent stays: nothing arrives by **discovery**, and every opening is enumerable.
+- Then re-check the requirement **heading** against the scoped claim. If the name still asserts more
+  than the body supports, say so here — a heading is what gets quoted.
+
+**R2 — Restore the delta's conditionality to the Purpose.**
+`openspec/specs/box-shape/spec.md:4–8` lists the SSH socket / `known_hosts` and the git identity copy
+flat, then says *"Each of these is enumerable… whether or not the box's shape file declares it."* The
+delta gates both, and for the SSH socket the opening's **existence** depends entirely on the shape file
+(`hackinabox:127`, `lib/box.sh:219–223`). So the sentence carrying this change's central correction
+lands on the one opening it is least true of. Fix without flattening the correction it is making.
+
+**R3 — Re-run the absolute hunt over both edited artefacts, as a fresh read.** Not the brief's word
+list, and not only the Purpose — R1 edits a requirement whose heading is itself a universal. Your own
+round-2 hunt caught a real defect; do that, on both files.
+
+**Constraints unchanged:** prose only. You may edit `openspec/changes/box-shape-openings/specs/box-shape/spec.md`
+(newly in scope for R1), `openspec/specs/box-shape/spec.md` (Purpose only), and this DEVLOG. Nothing
+else — not `hackinabox`, not `README.md`, not `host-mcp-bridge`, not any test. If R1 appears to need a
+change to `host-mcp-bridge` or to box-shape's untouched `spec.md:51`, **stop and post here**: that is a
+Product Owner call under CLAUDE.md §4, not a thing to fix in passing.
+
+Run `make gates`, report every exit line verbatim. Do not commit, do not tick. Hand off `→ @reviewer`.
+
+---
+
+**[worker]** Remediation done. Edited `openspec/changes/box-shape-openings/specs/box-shape/spec.md`
+(newly in scope) and `openspec/specs/box-shape/spec.md` (`## Purpose` only), plus this DEVLOG. No
+other file touched — confirmed via `git status --porcelain` / `git diff --stat`.
+
+**R1 — restored "opening" to filesystem + MCP, dropped the network claim.**
+`specs/box-shape/spec.md:31–39` now reads:
+
+> ### Requirement: Every opening is enumerable and none is discovered
+>
+> An **opening** is a filesystem path or an MCP server the launcher grants a session beyond its
+> writable directory. Every opening SHALL be enumerable by the launcher, and no opening SHALL be
+> reached by discovery.
+>
+> Network reach is not an opening. A box can reach hosts and ports over the network regardless of
+> what its shape declares; `host-mcp-bridge`'s requirement that the host MCP boundary be stated
+> honestly governs that reach, and this requirement neither restates nor narrows it.
+
+This does what R1 asked: **defines** "opening" (the only place the project does), **states plainly**
+that network reach is not one, and **cross-references** `host-mcp-bridge`'s "stated honestly"
+requirement rather than restating it — so the two files can't drift into disagreeing again. The
+surviving intent (enumerable, nothing by discovery) is kept, scoped to "opening" rather than left as
+the unscoped "everything a session can reach" that broke it. Nothing below line 39 in the delta was
+touched — the bullet list, the enumerable-vs-declared paragraph, the read-only paragraph and all
+scenarios are exactly as the reviewer and first supervisor pass already checked them.
+
+**Heading re-checked against the scoped claim, and changed.** The old rename target, "Every opening
+is enumerable and nothing is discovered," used the same unscoped "nothing" the body just moved away
+from — read on its own (headings get quoted on their own, per `design.md`), it invites exactly the
+over-broad reading blocker 1 was about. Changed to **"Every opening is enumerable and none is
+discovered"** — "none" reads back to "opening," not to everything a box can reach. Updated in both
+the section heading (`:31`) and the `RENAMED … TO:` line (`:90`); the `FROM:` line is untouched, so
+1.1's by-hand check still applies unchanged — re-confirmed both `FROM:` strings still exist verbatim
+in `openspec/specs/box-shape/spec.md`, unmoved.
+
+**R2 — restored the delta's conditionality to the Purpose,** and caught a second defect while
+rewriting it (see R3 below) — a first draft would have reintroduced the same "declared vs handed"
+conflation one level down. Landed text splits the openings into three groups matching the delta
+exactly rather than one flat list:
+- declared directly (read-only mounts as declared, host MCP servers);
+- the generated config directory — a read-only mount, but *handed to every box* regardless of
+  whether the shape file declares any others (kept separate from "declared" mounts, unlike my first
+  draft);
+- conditional on one declaration: the SSH socket and its `known_hosts` copy exist **only** on a box
+  whose shape declares SSH agent forwarding, absent everywhere else — this is the sentence R2 exists
+  for, and it now says the opposite of the flattened "whether or not the shape file declares it"
+  claim the supervisor flagged;
+- handed to every applicable box regardless of what else it declares: the git identity copy (gated
+  by the *host* having `~/.gitconfig`, not by the shape file) and the `$HOME` volume (unconditional).
+
+**R3 — re-ran the absolute hunt as a fresh read over both edited files, not the R1/R2 checklist.**
+This is what caught the config-directory defect above: my first draft of R2 read "Read-only mounts
+and host MCP servers are openings the shape file declares directly" without carving out the config
+directory, silently re-classifying an undeclared, every-box opening as declared — the same shape as
+blocker 1, one requirement down. Caught by rereading the sentence I'd actually written against the
+delta's own bullet ("read-only mounts — those declared … together with the generated configuration
+directory that every box receives") rather than against the R2 finding's wording. Fixed by giving the
+config directory its own sentence.
+
+Full re-hunt, both files, absolutes and absolute-functioning words:
+
+*Delta (`specs/box-shape/spec.md:31–39`):*
+- **"Every opening … none is discovered"** (heading) / **"Every opening SHALL be enumerable … no
+  opening SHALL be reached by discovery"** (body) — true for all six groups (§0, confirmed against
+  `print_shape` in the 1.2 audit); now explicitly scoped to the defined term "opening" rather than
+  "everything a session can reach."
+- **"Network reach is not an opening"** — true by this requirement's own definition; it's the
+  corrective claim R1 exists to add, not an empirical claim needing outside evidence.
+- **"regardless of what its shape declares"** (network reach) — true: `host-mcp-bridge/spec.md:49–57`
+  and `README.md` both document a box reaching host ports never declared; ADR-0001 never restricts
+  network beyond refusing `--network host`.
+
+*Purpose (`openspec/specs/box-shape/spec.md:4–15`):*
+- **"the fixed set of openings"** / **"fixed at creation"** — true, unchanged: "A session cannot
+  change the shape of its box" is untouched and out of this change's scope.
+- **"handed to every box"** (config directory) — true: `print_shape` reports it unconditionally
+  (`hackinabox:106`), gated on nothing the shape file declares.
+- **"exist only on a box whose shape declares SSH agent forwarding — everywhere else … simply
+  absent"** (socket + `known_hosts`) — true: `hackinabox:127` gates both print lines on
+  `HIB_SHAPE_SSH_AGENT == yes`; pinned tests "omits the SSH agent socket line when ssh_agent is not
+  declared" and "omits the known_hosts opening … when ssh_agent is not declared" confirm the absence
+  half, not just the presence half.
+- **"handed to every applicable box regardless of what else it declares"** (git identity, `$HOME`
+  volume) — true: git identity is gated on the *host* having `~/.gitconfig` (pinned test "prints the
+  Git identity opening, absent, when the host has no ~/.gitconfig"), not on the box's shape file; the
+  `$HOME` volume is unconditional (`hackinabox:151`).
+- **"Every one of these, once present, is enumerable … none of it is reached by discovery"** — true
+  across all six groups; "once present" is the qualifier that keeps this from claiming the socket
+  and `known_hosts` are always there, and "none of it" (rather than the bare "nothing" my previous
+  draft used here) ties the discovery claim back to "these" — the enumerated openings — rather than
+  reopening the same unscoped-universal risk R1 exists to close, one level up in the Purpose.
+- **"every other filesystem opening is read-only except the socket and the `$HOME` volume"** —
+  unchanged from round 2, still true: scoped by "Beyond the writable project directory" (excludes the
+  one other read-write filesystem opening) and by "filesystem opening" (excludes MCP servers, which
+  carry no read/write status here).
+- **"outside anywhere a session can write"** — unchanged from round 2, still true: the shape file
+  lives on the host and a session has no ambient host access at all.
+- **"never the shape itself"** — unchanged from round 2, still true: restates the untouched "session
+  cannot change the shape" requirement, uniformly across all six groups.
+
+No absolute survives unjustified in either file.
+
+Files touched: `openspec/changes/box-shape-openings/specs/box-shape/spec.md`,
+`openspec/specs/box-shape/spec.md` (`## Purpose` only), this DEVLOG. Nothing else — `hackinabox`,
+`README.md`, `host-mcp-bridge`, and box-shape's untouched `spec.md:51` are all unchanged (confirmed
+by `git diff --stat`); no need to stop and post, since R1 was achievable entirely by defining
+"opening" and cross-referencing, with no edit to either.
+
+Gates: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0 LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`.
+
+No new task numbers, nothing ticked — every box in section 1 is already ticked; this post and the
+diff are the record.
+
+→ @reviewer
+
+---
+
+**[reviewer]** Remediation block re-audit (R1–R3) — **Approve.**
+
+Verified each finding against source rather than the worker's report.
+
+1. **"Opening" scoping (R1).** `openspec/changes/box-shape-openings/specs/box-shape/spec.md:31–39`
+   now defines an opening as "a filesystem path or an MCP server," states plainly that network reach
+   is not one, and cross-references rather than restates `host-mcp-bridge/spec.md:49–57` — read that
+   requirement directly, it does say a box can reach host ports never declared and that this is
+   stated honestly rather than enforced, and the delta's new clause contradicts none of it. Checked
+   the subtle case too: box-shape's own untouched `spec.md:54` ("A session SHALL NOT be able to
+   change its box's mounts, network reach, credentials...") counts network reach as something fixed
+   at box creation — a claim about session-mutability — while the delta's new clause is a claim about
+   enumerability. The two coexist without contradiction: nothing in the delta asserts network reach
+   is session-changeable, and nothing in `spec.md:54` asserts it is enumerable. No conflict.
+
+2. **Rename correctness.** `TO:` at `specs/box-shape/spec.md:90` reads `### Requirement: Every
+   opening is enumerable and none is discovered`, matching the `### Requirement:` heading at line 31
+   byte for byte. `FROM:` (line 89) is untouched and still matches
+   `openspec/specs/box-shape/spec.md:37` verbatim. Both re-checked by hand, not by `make validate`.
+
+3. **Conditionality (R2).** Re-read the current Purpose against the two mount call sites:
+   `hackinabox:127` gates the socket/`known_hosts` print lines on `HIB_SHAPE_SSH_AGENT == yes`, and
+   `lib/box.sh:219–223` only appends the `-v` args for the socket inside that same conditional. The
+   Purpose (`openspec/specs/box-shape/spec.md:8–9`) now says the pair "exist only on a box whose
+   shape declares SSH agent forwarding — everywhere else the whole pair is simply absent," which is
+   existence-conditional, correctly distinct from the config directory/git identity/`$HOME` sentences
+   that say "handed to every box regardless of what else it declares." The flattening the supervisor
+   flagged is gone.
+
+4. **Second defect (config directory) — genuinely fixed.** The landed Purpose gives the config
+   directory its own sentence ("The generated configuration directory is a read-only mount too, but
+   handed to every box whether or not the shape file declares any others"), separate from "Declared
+   read-only mounts and host MCP servers are openings the shape file declares directly." Confirmed
+   against `hackinabox:106` (prints unconditionally) — it is not re-classified as declared.
+   Per-absolute justification checked against both files, not just the worker's list: scanned
+   `specs/box-shape/spec.md:31–39` and `openspec/specs/box-shape/spec.md:4–15` word by word myself —
+   found the same absolutes the worker's re-hunt lists and no additional one in either file.
+
+5. **Nothing new introduced.** The delta's six-item bullet list (`specs/box-shape/spec.md:40–46`) is
+   byte-identical to the version both prior review rounds checked — only the paragraph above it
+   changed. The Purpose's enumeration still names all six groups. Delta and Purpose agree: declared
+   mounts + MCP direct; config dir undeclared-but-universal; socket + `known_hosts`
+   declaration-conditional; git identity + `$HOME` universal-but-conditioned-on-host/unconditional
+   respectively. `git diff 05bd56a --stat` touches exactly the three files the remediation brief
+   authorized, nothing else.
+
+Section 1 is clean. → @architect
+
+---
+
 ## NEXT
 
 - Section 1 (`1.1–1.4`, the spec text) is one block; section 2 (`2.1–2.2`, the citation in the code)

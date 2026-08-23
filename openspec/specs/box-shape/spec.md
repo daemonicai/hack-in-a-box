@@ -2,11 +2,14 @@
 
 ## Purpose
 A box's shape is the fixed set of openings it is given: one writable host directory for the project
-it's working on, and what else it can reach beyond that — read-only mounts, including the generated
-configuration directory every box receives; host MCP servers; the forwarded SSH agent socket
-together with the copy of the host's `known_hosts`; the copy of the host's git identity; and the
-box's own `$HOME` volume. Each of these is enumerable by the launcher, whether or not the box's
-shape file declares it, and nothing is reached by discovery. Beyond the writable project directory,
+it's working on, and what else it can reach beyond that. Declared read-only mounts and host MCP
+servers are openings the shape file declares directly. The generated configuration directory is a
+read-only mount too, but handed to every box whether or not the shape file declares any others. The
+forwarded SSH agent socket, and the copy of the host's `known_hosts` that comes with it, exist only
+on a box whose shape declares SSH agent forwarding — everywhere else the whole pair is simply
+absent. The copy of the host's git identity and the box's own `$HOME` volume are handed to every
+applicable box regardless of what else it declares. Every one of these, once present, is enumerable
+by the launcher, and none of it is reached by discovery. Beyond the writable project directory,
 every other filesystem opening is read-only except the socket and the `$HOME` volume, which are
 read-write by design. That's fixed at creation, outside anywhere a session can write, and a session
 can change what's inside it freely but never the shape itself; changing the shape is the Product

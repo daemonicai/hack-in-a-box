@@ -28,10 +28,15 @@ in the box's enumerated openings rather than described as read-only.
 - **THEN** the write succeeds
 - **AND** no host directory other than the project has been written to
 
-### Requirement: Every opening is enumerable and nothing is discovered
+### Requirement: Every opening is enumerable and none is discovered
 
-Everything a session can reach beyond its writable directory SHALL be an opening the launcher can
-enumerate, and nothing SHALL be reached by discovery.
+An **opening** is a filesystem path or an MCP server the launcher grants a session beyond its
+writable directory. Every opening SHALL be enumerable by the launcher, and no opening SHALL be
+reached by discovery.
+
+Network reach is not an opening. A box can reach hosts and ports over the network regardless of what
+its shape declares; `host-mcp-bridge`'s requirement that the host MCP boundary be stated honestly
+governs that reach, and this requirement neither restates nor narrows it.
 
 A box's openings are:
 
@@ -82,4 +87,4 @@ opening is rather than describing all of them as read-only mounts.
 - TO: `### Requirement: A box has exactly one writable host directory`
 
 - FROM: `### Requirement: Every opening is declared`
-- TO: `### Requirement: Every opening is enumerable and nothing is discovered`
+- TO: `### Requirement: Every opening is enumerable and none is discovered`
