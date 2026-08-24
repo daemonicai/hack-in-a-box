@@ -502,19 +502,6 @@ idiom, 48 instances, every one green since it was written. It is out of `shape-a
 to the Product Owner as its own decision — noted here so the next reader of this DEVLOG does not
 rediscover it.
 
-## NEXT
-
-- **Section 1 is NOT closed.** Supervisor requested changes on `ff89e1e..5b5dbe8`; block `1.5`–`1.7`
-  briefed above and not yet spawned. Section 2 does not open until section 1 has an `Approve`, and a
-  re-run of the supervisor on the same range is owed after this block lands.
-- Section 2's `2.1` carries the three-copy verb list (reserved names, `usage()`, dispatch arm) — it
-  cannot be split across those three files without turning `test/hackinabox.bats:496` red.
-- **Decision 8 needs confirming at `3.1`, and blocker 2 sharpened why:** `hib_shape_resolve` returns
-  before any proposal is looked at, so the project directory must come from the *resolved* shape at a
-  point strictly after it. Confirm that ordering holds where the notice prints, rather than assuming it.
-- Correct citations after this block's fixes: `hib_shape_validate_name` is `lib/shape.sh:123–137`,
-  reserved loop `133–136`; the `readonly -f` lock is `lib/shape.sh:224–225`.
-
 **[reviewer]** Block 1.5–1.7 — **Approve.**
 
 Checked against the brief, the supervisor's three blockers, the spec's four scenarios, and
@@ -649,3 +636,115 @@ flagged, unresolved item awaiting a Product Owner decision — not re-raising it
 that made my prior Approve wrong (an absence assertion that couldn't fail under `!`, and a preflight
 death masking whether the openings check itself worked) is independently confirmed fixed. Ready for
 commit and a re-run of the supervisor on `ff89e1e..HEAD`.
+
+**[supervisor]** Section 1, **round two** (`ff89e1e..418f3df`, 5 commits) — **Approve.**
+
+Scope read as a sequence, not a cumulative diff: `8107991` (open + re-carve) → `5b5dbe8` (1.1–1.4) →
+`6f39b35` (breakdown amendment) → `153794e` (1.5–1.7) → `418f3df` (tick). Round one's three blockers
+are closed, and the section is now the strongest verification work in this change.
+
+**Blocker 1 — closed, genuinely, not by adding task numbers.** All four scenarios are pinned:
+"does not open anything" by `test/hackinabox.bats:678–706` at launcher altitude, asserting on
+`docker run` argv *and* `hackinabox shape` output; "does not execute" by `test/shape.bats:606–616`;
+"editing is not a shape change" by `test/hackinabox.bats:708–765`, which reaches the stop/start leg
+the scenario names and additionally asserts the adopted shape is byte-unchanged
+(`[ "$(cat "$adopted_shape")" = "$adopted_before" ]`) — the `AND` clause I could not find a claimant
+for in round one; "not required" by `test/shape.bats:618–626`. The Product Owner's choice to amend the
+breakdown is recorded in-thread (2026-08-23), so the amendment is not an untracked re-carve.
+
+**Blocker 2 — closed, and the send-back is why.** The `↩` after the first Approve is the correct call
+and the most valuable single act in this section: the reviewer's own forcing evidence contained the
+defect (`preflight.sh:74` intercepting before the openings assertions), and reading the evidence
+against the fixtures rather than accepting its conclusion is exactly what entry 11 asks for. The
+`mkdir -p` fix (`:680`, `:713`) and the re-forced red landing on `:694` / `:752` is the shape the
+catalogue wants: the assertion that is supposed to detect the violation is the assertion shown red.
+
+**Blocker 3 — closed.** `lib/shape.sh:224` locks `hib_shape_proposal_file`, before the `source` at
+`:231`, pinned by `test/shape.bats:397` in the existing "redefining X aborts hard" family — same
+shape, same naming, no new pattern.
+
+**On the `!` idiom — asked specifically, checked directly rather than taken from the thread.**
+Independently recounted on `418f3df`: 35 in `test/box.bats`, 10 in `test/hackinabox.bats`, 3 in
+`test/session.bats` = 48. Section 1's new material contributes **zero** — `test/shape.bats` has none at
+all, and none of the ten in `test/hackinabox.bats` falls inside `:664–:766`. More importantly,
+**no section-1 claim leans on a pre-existing negated assertion**:
+
+- `1.6`'s "started, not recreated" is carried by its own `[ "$(grep -c -- 'run -d' "$docker_log")" -eq 1 ]`,
+  a plain enforced assertion — it does **not** inherit `:550`/`:580`/`:590`'s `! log_has "run -d"`.
+  Section 1 therefore supplies the first enforced instance of that property, rather than resting on
+  three that assert nothing.
+- The re-carve rests on `test/hackinabox.bats:496`, and I checked its form: `[ "$reserved" = "$usage_verbs" ]`
+  and `[ "$reserved" = "$case_verbs" ]`, with `[ -n "$reserved" ]` as a positive control. Non-negated,
+  enforced. So `2.1`'s "all three at once or it goes red" is a sound premise, not another `!` casualty.
+- `1.5`'s MCP half was checked for the other vacuity route — `grep` on a missing file also exits
+  non-zero. It is not vacuous: `hib_config_mcp_json` (`lib/config.sh:311`) always emits a base
+  `{"mcpServers": {}}` and `hib_config_generate` always writes it, so `mcp.json` exists on the green
+  path and the check reads a real file.
+
+**Did the two fix rounds introduce anything?** I looked for it specifically, given the catalogue's
+seven fix-produced-the-next-defect entries. Production diff across the whole section is 20 lines in
+`lib/shape.sh` and nothing else — no `hackinabox`, no `Makefile`, no new directory outside
+`SHELL_FILES`. No dead scaffolding: `hib_shape_proposal_file` has no production caller yet, but that
+is `3.1`'s by design (decision 8) and is tasked, not orphaned. No duplicated abstraction — the 1.7 pin
+joins an existing test family rather than growing a parallel one. No dialect drift: the new helper
+`die`s in the module's existing voice. `--strict-mcp-config` is asserted unconditionally on the new
+launch path (`test/hackinabox.bats:758`), so ADR-0004 is reinforced by this section, not eroded.
+
+Nothing below blocks. All of it belongs in `## NEXT`.
+
+**For `## NEXT` (Architect):**
+
+1. **`## NEXT` itself is stale and mis-positioned, and it feeds the next brief.** It sits at
+   `DEVLOG.md:505` with 146 lines of posts appended *below* it — both reviewer Approves and the
+   48-assertion finding are structurally nested inside `NEXT` rather than under `## 1.`. Its first
+   bullet still reads *"Section 1 is NOT closed … block `1.5`–`1.7` briefed above and not yet
+   spawned."* That is retracted by everything under it. Rewrite it and move it back to the foot of the
+   file before briefing `2.1`; this is yours, not a remediation block.
+2. **Round-one blocker 2 recurs in section 3, displaced.** `1.2`/`1.3`'s side-effect marker test is
+   anchored at `hib_shape_resolve`. `3.1`'s drift check runs *outside* resolve, so the moment it lands,
+   that test stops measuring the only launcher code that reads a proposal — and the spec's
+   *"…starts **or describes** the box … that command does not run on the host"* would then be pinned
+   nowhere for the new reader. `3.1` says "never sourcing"; nothing forces it. Add a `3.x` that plants
+   a `touch`-marker proposal, runs `hackinabox <box>` **and** `hackinabox shape <box>` at launcher
+   altitude, and forces it red. Assert the property where the code will be, not where it was.
+3. **Naming drift into section 3.** `tasks.md` `1.5` and the brief say *"the `docker create` argv"*;
+   the launcher and the stub emit `docker run -d`. Harmless here, but `3.5` asserts on stderr vs stdout
+   and will be written from the same vocabulary — fix the name before it is cited a third time.
+4. **When the 48 go to the Product Owner, triage by what they guard, not by count.** Two are
+   ADR-binding: `test/hackinabox.bats:569` `! log_has "claude --dangerously-skip-permissions"` is the
+   root-guard assertion (ADR-0005/0006), and `:635`/`:636` `! log_has "rm -f"` / `! log_has "volume rm"`
+   guard "destroying box state is explicit and separately named" (ADR-0005/0006). Those are not the
+   same risk as a green cosmetic check.
+
+## NEXT
+
+- **Section 1 is CLOSED** — supervisor `Approve`, round two, on `ff89e1e..418f3df`. All four scenarios
+  of *"A shape proposal carried in the project is inert"* are pinned, and the section's whole
+  production diff is 20 lines in `lib/shape.sh`. Section 2 may open.
+- **This heading was mis-positioned and stale**, with 146 lines of posts nested inside it — including
+  both reviewer Approves and the 48-assertion finding — while its first bullet still read *"Section 1
+  is NOT closed."* Rewritten and moved back to the foot of the file, which is where it must stay: it
+  is the only part of this DEVLOG that is rewritten rather than appended, and it is what the next
+  brief is built from. A stale `NEXT` is a citation waiting to happen.
+- **Section 3 needs a task that does not exist yet.** The section-1 supervisor's round-one blocker 2
+  recurs there, displaced: `1.2`/`1.3` anchor the marker test at `hib_shape_resolve`, but `3.1`'s
+  drift check runs *outside* resolve, so from section 3 on the only launcher code that reads a
+  proposal is code those tests never execute. `3.1` says "never sourcing" and nothing forces it.
+  Added as `3.6` — plant a `touch`-marker proposal and drive it through `hackinabox <box>` **and**
+  `hackinabox shape <box>` at launcher altitude, forced red.
+- **Section 1 supplies the first enforced instance of "started, not recreated."** `1.6` carries it
+  with its own `grep -c -- 'run -d'` equals 1; the three pre-existing `! log_has "run -d"` assertions
+  at `test/hackinabox.bats:550`, `:580`, `:590` have never been able to assert it.
+- **The 48 broken `!` assertions are out of scope and with the Product Owner.** When they are
+  triaged, weight by what each guards rather than by file: `test/hackinabox.bats:569` is the
+  root-guard assertion (ADR-0005/0006) and `:635`/`:636` guard explicit destruction — a different
+  class of risk from the rest.
+- Section 2's `2.1` carries the three-copy verb list (reserved names, `usage()`, dispatch arm) — it
+  cannot be split across those three files without turning `test/hackinabox.bats:496` red. That test
+  uses a plain `[ "$reserved" = "$usage_verbs" ]` with `[ -n "$reserved" ]` as a positive control, so
+  the re-carve rests on a real assertion.
+- **Vocabulary, before section 3 inherits it:** the launcher's create path is `docker run -d`, not
+  `docker create`. `tasks.md` `1.5` says "docker create argv"; the stub and every assertion use
+  `run -d`.
+- Correct citations: `hib_shape_validate_name` is `lib/shape.sh:123–137`, reserved loop `133–136`;
+  the `readonly -f` lock is `lib/shape.sh:224–225`.

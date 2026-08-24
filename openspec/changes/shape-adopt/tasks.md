@@ -13,7 +13,7 @@
       new path is optional rather than assumed.
 - [x] 1.5 Pin the spec's *"A proposal does not open anything"* scenario at launcher altitude: a
       proposal declaring a read-only mount and an MCP server the adopted shape does not, asserted
-      against `hackinabox shape`'s output and the `docker create` argv — not against a side effect.
+      against `hackinabox shape`'s output and the `docker run -d` argv — not against a side effect.
       Added after the section-1 supervisor found no task in the change claimed this scenario.
 - [x] 1.6 Pin the spec's *"Editing a proposal is not a shape change"* scenario, including the
       stop/start leg the scenario names, which nothing currently exercises.
@@ -58,6 +58,13 @@
       should be) and confirm the session still starts, rather than asserting it from the code's shape.
 - [ ] 3.5 Test the notice fires on drift and is silent without it, asserting on stderr specifically so
       a notice cannot leak into stdout the launcher hands to Claude.
+
+- [ ] 3.6 Force `3.1`'s "never sourcing" claim at **launcher altitude**, which `1.2`/`1.3` cannot
+      reach: they anchor at `hib_shape_resolve`, and `3.1`'s check runs outside it, so from section 3
+      on the only launcher code reading a proposal is code those tests never execute. Plant a
+      `touch`-marker proposal and drive it through `hackinabox <box>` **and** `hackinabox shape <box>`,
+      then force it red. Added after the section-1 supervisor found the round-one anchoring blocker
+      recurs here, displaced.
 
 ## 4. Documentation and the ADR amendment
 
