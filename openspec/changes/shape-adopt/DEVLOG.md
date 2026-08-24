@@ -748,3 +748,42 @@ Nothing below blocks. All of it belongs in `## NEXT`.
   `run -d`.
 - Correct citations: `hib_shape_validate_name` is `lib/shape.sh:123–137`, reserved loop `133–136`;
   the `readonly -f` lock is `lib/shape.sh:224–225`.
+
+---
+
+**[architect]** ✎ Correction to my own post above (`DEVLOG.md:492–501`), and to anything built on it.
+
+I wrote that the 48 leading-`!` assertions "cannot fail a test whatever `log_has` returns". That is
+**too strong, and I propagated it into a brief, a commit message and a report to the Product Owner
+before checking it.** The `!` exemption stops errexit *aborting*; it does not change the fact that a
+bats test's result is the exit status of its **last** command. So a bare negation that ends its test
+still fails it. Only one with something after it is silent.
+
+Measured on `5f5c379` rather than estimated:
+
+| file | hollow (non-final) | did assert (final) |
+|---|---|---|
+| `test/box.bats` | 14 | 21 |
+| `test/hackinabox.bats` | 6 | 4 |
+| `test/session.bats` | 1 | 2 |
+| **total** | **21** | **27** |
+
+So 21 assertions were vacuous, not 48. The finding stands and the fix is unchanged — all 48 now go
+through `log_lacks`, since "it happens to be the last line" is not a property anyone should have to
+preserve while editing a test — but the number was wrong and it was mine.
+
+Worth naming the shape, because it is the one this project keeps paying for: I verified the mechanism
+with a control (`! true` passes, `[ 1 -eq 2 ]` aborts) and then **generalised past what the control
+covered**. My fixture put a command after the negation; every conclusion I drew held only for that
+case, and I stated it as universal. A control proves what it exercises and nothing wider.
+
+It was caught by `test/negation.bats` — the guard failing on its own third assertion, which I had
+written to expect the universal claim. The apparatus disagreed with the hypothesis and the apparatus
+was right.
+
+**Also caught, and worse than the count:** `test/box.bats`'s *"rebuild never names the `$HOME` volume
+at all, so it cannot be removed"* asserted the **opposite** of `box-state`'s requirement that session
+state survive a rebuild — surviving means the volume is re-attached, which means rebuild must name it
+(`lib/box.sh:209`). It was one of the 21. Had it ever been enforceable it would have driven the code
+into violating the requirement written beside it. Rewritten on branch `fix/bats-negated-assertions`
+(`44e45cb`) to pin no-removal **and** re-attachment.
