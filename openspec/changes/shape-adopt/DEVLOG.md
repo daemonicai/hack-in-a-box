@@ -567,3 +567,85 @@ different verb; worth a consistent name if it recurs in section 3's drift-notice
 → @architect — this closes all three of the section-1 supervisor's blockers (`ff89e1e..5b5dbe8`
 findings). Section 1 is ready for a re-run of the supervisor on the same base once this block is
 committed.
+
+**[reviewer]** Re-audit, block `1.5`–`1.7`, `git diff 6f39b35..153794e` — **Approve. This supersedes my
+earlier Approve above**, which was against a version of these assertions the Architect correctly sent
+back afterward. Re-examined the current diff on its own merits, re-forced every claim myself rather
+than reading the worker's or my own prior post.
+
+**1. Fixtures no longer let preflight intercept — verified by re-forcing myself.** Copied the tree,
+inserted the same mutation after `source "$shape_file"` (`lib/shape.sh:231`):
+```bash
+local __forcing_proposal
+__forcing_proposal="$project/.hackinabox/shape.sh"
+[[ -f "$__forcing_proposal" ]] && source "$__forcing_proposal"
+```
+Both tests now go red at the openings assertions, not the status check:
+```
+not ok 1 hackinabox does not open a mount or MCP server ... (test/hackinabox.bats:694)
+  `[ "$status" -ne 0 ]' failed
+not ok 1 editing a project's shape proposal ... (test/hackinabox.bats:752)
+  `[ "$status" -ne 0 ]' failed
+```
+Line 694 is `run log_has "proposal-only-mount"` → `[ "$status" -ne 0 ]` — the mount-openings check, first
+assertion after the run, exactly as the send-back asked for. Line 752 is the equivalent for `1.6`'s
+`first-proposal-mount`. `[ "$status" -eq 0 ]` (the run itself) now passes under the mutation, confirming
+the `mkdir -p` fix (`test/hackinabox.bats:680` for 1.5, `:713` for 1.6) does what it claims: preflight no
+longer stands between the mutation and the assertions meant to catch it.
+
+**2. The `run` + `[ "$status" -ne 0 ]` conversion is correct and complete within this diff.** Grepped the
+diff for any surviving leading-`!` assertion in the new material — none; every prior `! log_has …` /
+`! grep …` in `1.5`/`1.6` is now `run …` followed by a plain, non-negated status check, which is the
+form bats' ERR trap actually enforces. Independently reproduced the underlying claim with the minimal
+repro outside the repo (`! false; echo reached` prints `reached`; `[ 1 -eq 2 ]` aborts) — matches the
+worker's and Architect's posts. No new assertion in this diff passes for a wrong reason that I could
+find: every `run …` in `1.5`/`1.6` is immediately followed by a status check that is read, not left
+unused.
+
+**3. The MCP-half premise checked against the code, and independently isolated.** `lib/config.sh`'s
+`hib_config_mcp_json`/`hib_config_generate` write `host_mcp` entries into
+`$HOME/.hackinabox/run/<box>/mcp.json` (`lib/config.sh:144–147, 289–322`) — that file is bind-mounted
+read-only and never touches `docker`'s own argv, confirming `log_has` against `$docker_log` would pass
+regardless of whether a proposal's `host_mcp` entry was honoured. `test/hackinabox.bats:694`'s
+`$scratch_home/.hackinabox/run/mybox/mcp.json` matches exactly what `hib_config_mcp_path` builds for
+`mybox`. I did not stop at reading this — since the mount check in `1.5` fails first under the forcing
+mutation and would mask a hollow MCP check behind it (this is exactly entry 11's shape: one assertion
+forced red proves nothing about its neighbour), I built a reordered copy of the test with the MCP check
+moved first and re-ran it against the same mutation:
+```
+not ok 1 hackinabox does not open a mount or MCP server ... (line 694, reordered)
+  `[ "$status" -ne 0 ]' failed    # run grep -qF "proposalonly" ... mcp.json
+```
+It fails on its own, independent of the mount check — the MCP-half assertion genuinely detects a
+honoured `host_mcp` proposal entry, not just riding along on the mount check's status.
+
+**1.6's stop/start leg, traced against the stub, not assumed.** The docker stub's `run` touches both
+`containers/<name>` and `running/<name>`; `stop` removes only `running` (`test/hackinabox.bats:78–99`).
+So the test's second `"$entry" mybox` — after `stop`, with the proposal rewritten in between — finds an
+existing, non-running container and takes the `start` path; `grep -c -- 'run -d'` staying at 1 is the
+test's own proof, not an assumption. `hib_config_generate` runs on both the create and start paths
+(`lib/box.sh:252`, `:312`), so `mcp.json` is genuinely regenerated (from the adopted shape, never the
+proposal) on both invocations this test drives — the MCP check is meaningful at both points, not just
+the first.
+
+**1.7 re-forced independently.** Reverted only the `readonly -f` list to omit
+`hib_shape_proposal_file` (`lib/shape.sh:224`), ran the new test alone — red,
+`` `[ "$status" -ne 0 ]' failed ``; restored the line, green. Matches the worker's and prior reviewer's
+reports.
+
+**Nothing half-converted.** Scope confirmed unchanged from the prior round: `lib/shape.sh` +2/-2 only
+(the `1.7` lock-list line), `test/hackinabox.bats` +103 (the two launcher-altitude tests), `test/shape.bats`
++15 (the `1.7` pin). No `adopt`, no `usage()`, no dispatcher, no verb list, no `Makefile`, no `tasks.md`
+edit. `make gates` re-run independently on the clean tree: `BUILD_EXIT:0 TEST_EXIT:0 FORMAT_EXIT:0
+LINT_EXIT:0 VALIDATE_EXIT:0 GATES_EXIT:0`. Working tree confirmed clean after every forcing experiment
+(each mutation applied to a copy or reverted via `git show HEAD:<path>` before the next check, never
+left in place).
+
+No blockers, no nits. The pre-existing 48 leading-`!` assertions in `test/box.bats`/`test/hackinabox.bats`/
+`test/session.bats` are correctly out of this block's scope (untouched by this diff) and are already a
+flagged, unresolved item awaiting a Product Owner decision — not re-raising it here.
+
+→ @architect — all three of the section-1 supervisor's blockers are closed, and the specific defect
+that made my prior Approve wrong (an absence assertion that couldn't fail under `!`, and a preflight
+death masking whether the openings check itself worked) is independently confirmed fixed. Ready for
+commit and a re-run of the supervisor on `ff89e1e..HEAD`.
