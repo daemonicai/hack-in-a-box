@@ -15,7 +15,7 @@ archived change — which is where nobody looks.
 
 ## The shapes that recur
 
-Nine distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
+Ten distinct mechanisms so far. Recognising the shape is faster than rediscovering the instance.
 
 1. **Scoped to nothing.** The check runs, passes, and covers almost none of the material — because
    its scope was derived from what existed when it was written. Instances 1, 7. The standing remedy
@@ -24,7 +24,8 @@ Nine distinct mechanisms so far. Recognising the shape is faster than rediscover
 2. **Unreachable cleanup.** A trap or handler that is present, correctly written, and never executes
    on the path it exists for. Instances 3, 4, 6.
 3. **An assertion that cannot fail.** The test passes against both the bug and the fix. Instances 5,
-   10, 11, 13, 15, 16, 17.
+   10, 11, 13, 15, 16, 17, 19 — 19 is the largest, at 21 simultaneous instances of one idiom, and the
+   only one where a hollow assertion encoded a demand that contradicted its own capability's spec.
 4. **The wrong runtime.** The check exercises a shell, shell version, or environment that production
    never uses. Instance 7, 12.
 5. **A failure the language swallows.** The command fails, the status is discarded by the construct
@@ -46,6 +47,13 @@ Nine distinct mechanisms so far. Recognising the shape is faster than rediscover
    run against the subject that fail to measure it, while this one never reaches the subject at all —
    a secondary record stands in for it. The remedy is a reading order, not a check: a parked note says
    something *was* true, and only the source says whether it *is*.
+10. **The control proved a narrower claim than the one drawn from it.** The apparatus worked, the
+   control fired, and the inference still overreached — because the fixture exercised one case and
+   the conclusion was stated for all of them. Instance 19: `! cmd` was shown not to abort a test, in
+   a fixture that happened to place a command after it, and "a bare negation can never fail" was
+   propagated from that. Distinguish from 17, where the instrument is broken: here the instrument is
+   sound and the *generalisation* is the defect, which is harder to see precisely because the
+   evidence is real. Ask what the control did **not** vary.
 
 **Shape 6 outranks the rest.** This project's standing defence against a lucky single reading (entry
 9) is *repeat until you have a number* — and shape 6 is exactly what defeats that defence. Runs 6
@@ -653,6 +661,62 @@ briefs. Its first catch was a claim that never reached a brief.
 **Fix:** none available in code — no gate reads a `NEXT`, and one that tried would be entry 12's
 "gate claiming otherwise" all over again. What is available is the reading order, recorded as shape 9
 below: a parked note states that something *was* open, and the source states whether it *is*.
+
+---
+
+### 19. An idiom that asserted nothing, 21 times, and one test that demanded a spec violation
+
+**Found during `shape-adopt` section 1, 2026-08-23/24.** A worker reworking a block noticed that
+`! log_has "x"` — the suite's idiom for "this string is absent from the docker log" — cannot fail a
+test. A command negated with a leading `!` is on POSIX's `errexit` exemption list, alongside
+`if`/`while` conditions and non-final `&&`/`||` elements, so neither `set -e` nor bats' `ERR` trap
+sees the failure.
+
+**The boundary is narrower than it first looks, and getting it wrong is half this entry.** The
+exemption stops errexit *aborting*; it does not change the fact that a bats test's result is the exit
+status of its **last** command. A bare negation that ends its test still fails it. Only one with
+something after it is silent. Measured across the three suites: **21 hollow, 27 that happened to sit
+last** — not 48. Whether an assertion asserted anything depended on whether someone later appended a
+line below it.
+
+**The defect it was hiding.** `test/box.bats` carried *"rebuild never names the `$HOME` volume at all,
+so it cannot be removed"*. `box-state` requires session state, history and caches to **survive** a
+rebuild — which means the volume is re-attached, which means rebuild must name it (`lib/box.sh:209`,
+`-v "$volume:$home_container"`). The test asserted the opposite of the requirement it sat beside. It
+was one of the 21, so it never ran, and nothing ever said so. **Had it been enforceable it would have
+driven the code into violating the requirement** — a hollow assertion is not merely absent coverage;
+it can encode a wrong demand that only stays harmless because it is inert. Rewritten to pin
+no-removal *and* re-attachment, the positive half the original omitted.
+
+**The fix produced two further instances, both in the fixing pass** — the pattern this file already
+records seven times over:
+
+- The first mechanical conversion inserted the helper with a `perl` replacement string containing
+  `$1`, which perl expanded to the **capture group** rather than leaving it as the shell positional.
+  The generated helper read `log_lacks() { ! grep -qF -- "log_has() {…}" ""; }` — grepping for the
+  text of a function definition inside an empty filename, never matching, therefore **always
+  returning 0**. All 48 converted assertions passed unconditionally, the suite went green, and the
+  conclusion "all fixed, nothing broke" was one step away. Caught only by forcing a converted
+  assertion in situ against a string the same test asserted was present.
+- The universal claim *"a bare negation can never fail a test"* was verified with a control — `! true`
+  in a test passes, a plain `[ 1 -eq 2 ]` aborts — and then **generalised past what that control
+  covered**. The fixture happened to place a command after the negation, so it exercised only the
+  non-final case. The claim was stated as universal and propagated into a commit message, a DEVLOG
+  post and a report to the Product Owner before anything checked it.
+
+**Cost:** none shipped. The rebuild test was wrong rather than the rebuild code, and the two
+fix-round defects were caught inside the same session.
+**Found by:** a worker reading the idiom while reworking an unrelated block; then, for the broken
+helper, forcing a converted assertion rather than trusting a green suite; then, for the
+overgeneralisation, `test/negation.bats` **failing its own third assertion** — the guard had been
+written to expect the universal claim, and the apparatus disagreed with the author and was right.
+**Fix:** the negation moved inside a helper (`log_lacks() { ! grep -qF -- "$1" "$docker_log"; }`), so
+every call site is a plain command errexit can see, at all 48 sites rather than only the 21 — "it
+happens to be the last line" is not a property anyone should have to preserve while editing a test.
+`test/negation.bats` pins the whole thing by running bats on a fixture and reading the result, since
+"does this abort a test" cannot be observed from inside the test it aborts: the helper failing, the
+helper not false-alarming, both boundary cases, a control that ordinary assertions do fail, the shape
+of every `log_lacks` definition, and that no bare idiom returns.
 
 ---
 

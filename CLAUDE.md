@@ -99,7 +99,7 @@ Neither hook constrains you. You commit, you tick, you spawn the agents.
 **A guard, trap, gate or assertion that has never been observed failing is not evidence.** Force the
 failure and watch it fire, or you have not checked it — you have only read it.
 
-This is not a general maxim; it is this project's most expensive recurring defect. **Eighteen instances
+This is not a general maxim; it is this project's most expensive recurring defect. **Nineteen instances
 so far — `docs/near-misses.md` is the count of record, and this line rots the moment it disagrees with
 it.** Fixes for a previous instance keep producing the next one, and **none was ever caught by a
 passing test suite** — by construction, because each *is* a passing suite that isn't measuring what it
@@ -107,7 +107,9 @@ claims. They were caught by forcing failures, by reading across blocks, once by 
 asking a question, once by the Product Owner running the tool for real, once by a supervisor reading
 a section's *instrument* against the code it claimed to reproduce, once by writing the next
 change's proposal against a requirement that had already shipped, and once by reading the specs
-*before* writing a proposal against a parked note that a later change had already closed.
+*before* writing a proposal against a parked note that a later change had already closed, and once by
+a guard failing its own assertion because its author had written it to expect an overgeneralised
+claim.
 
 **Forcing the failure once is necessary and not always sufficient.** Entry 9 is the Architect
 observing an *intermittent* property a single time and recording the lucky reading as a rule — which
