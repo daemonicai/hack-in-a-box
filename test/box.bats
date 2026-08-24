@@ -172,6 +172,12 @@ mark_stopped_container() { touch "$docker_state/containers/$1"; }
 mark_image() { printf '%s' "${2:-2026-01-01T00:00:00Z}" >"$docker_state/images/$1"; }
 mark_volume() { touch "$docker_state/volumes/$1"; }
 log_has() { grep -qF -- "$1" "$docker_log"; }
+# The negation must live INSIDE this helper. A bare `! cmd` is on POSIX's
+# errexit exemption list (alongside `if`/`while` conditions and non-final
+# `&&`/`||` elements), so `! log_has x` cannot fail a test whatever log_has
+# returns. 48 assertions across three suites were written that way and
+# asserted nothing. Forced: see test/negation.bats.
+log_lacks() { ! grep -qF -- "$1" "$docker_log"; }
 
 # path_without_jq
 # $PATH with every directory that resolves an executable `jq` removed, so a
@@ -300,7 +306,7 @@ hib_box_ensure_image "myproj"'
 hib_box_ensure_image "myproj"'
   [ "$status" -eq 0 ]
   [ "$output" = "hackinabox-base:latest" ]
-  ! log_has "build"
+  log_lacks "build"
 }
 
 @test "ensure_image dies naming the fix when the base image is missing and there is no Dockerfile" {
@@ -310,7 +316,7 @@ hib_box_ensure_image "myproj"'
   [ "$status" -ne 0 ]
   [[ "$output" == *"hackinabox-base:latest"* ]]
   [[ "$output" == *"make image"* ]]
-  ! log_has "build"
+  log_lacks "build"
 }
 
 @test "ensure_image dies naming the box when docker build itself fails" {
@@ -352,8 +358,8 @@ hib_shape_resolve "myproj"
 hib_box_create "myproj"'
   [ "$status" -eq 0 ]
   log_has "run -d --name hackinabox-myproj -v hackinabox-myproj-home:/home/hib -v $scratch_home/proj:$scratch_home/proj -v $scratch_home/.hackinabox/run/myproj:/run/hackinabox:ro hackinabox-base:latest"
-  ! log_has "settings.json:/run/hackinabox/settings.json"
-  ! log_has "mcp.json:/run/hackinabox/mcp.json"
+  log_lacks "settings.json:/run/hackinabox/settings.json"
+  log_lacks "mcp.json:/run/hackinabox/mcp.json"
 }
 
 @test "create mounts every declared readonly_mounts entry, read-only, at its own host path" {
@@ -390,8 +396,8 @@ hib_box_create "myproj"'
 hib_shape_resolve "myproj"
 hib_box_create "myproj"'
   [ "$status" -eq 0 ]
-  ! log_has "ssh-agent.sock"
-  ! log_has "SSH_AUTH_SOCK"
+  log_lacks "ssh-agent.sock"
+  log_lacks "SSH_AUTH_SOCK"
 }
 
 @test "create sets GIT_SSH_COMMAND at the known_hosts container path only when ssh_agent=yes" {
@@ -414,7 +420,7 @@ hib_box_create "myproj"'
 hib_shape_resolve "myproj"
 hib_box_create "myproj"'
   [ "$status" -eq 0 ]
-  ! log_has "GIT_SSH_COMMAND"
+  log_lacks "GIT_SSH_COMMAND"
 }
 
 @test "create with no prior resolve dies naming the box, not with an unbound-variable error" {
@@ -448,7 +454,7 @@ hib_box_create "myproj"'
   run_box_script 'hib_box_ensure_running "myproj"'
   [ "$status" -eq 0 ]
   log_has "run -d --name hackinabox-myproj"
-  ! log_has "start --"
+  log_lacks "start --"
 }
 
 @test "ensure_running starts, and does not recreate, a box whose container already exists" {
@@ -457,7 +463,7 @@ hib_box_create "myproj"'
   run_box_script 'hib_box_ensure_running "myproj"'
   [ "$status" -eq 0 ]
   log_has "start -- hackinabox-myproj"
-  ! log_has "run -d"
+  log_lacks "run -d"
 }
 
 @test "ensure_running on a missing declared mount creates and starts nothing" {
@@ -470,8 +476,8 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [[ "$output" == *"$scratch_home/does-not-exist"* ]]
   # docker info (the reachability check) does run; create/start must not.
   log_has "info"
-  ! log_has "run -d"
-  ! log_has "start --"
+  log_lacks "run -d"
+  log_lacks "start --"
 }
 
 @test "ensure_running with the docker socket unreachable creates and starts nothing" {
@@ -496,8 +502,8 @@ hib_box_ensure_running \"myproj\"" _ "$repo_root"
   [ "$status" -ne 0 ]
   [[ "$output" == *"'jq' is required"* ]]
   log_has "info"
-  ! log_has "run -d"
-  ! log_has "start --"
+  log_lacks "run -d"
+  log_lacks "start --"
 }
 
 @test "ensure_running with an unreachable host SSH agent creates and starts nothing" {
@@ -508,8 +514,8 @@ ssh_agent=yes
   run_box_script 'hib_box_ensure_running "myproj"' SSH_ADD_STUB_EXIT=2
   [ "$status" -ne 0 ]
   [[ "$output" == *"no host SSH agent could be reached"* ]]
-  ! log_has "run -d"
-  ! log_has "start --"
+  log_lacks "run -d"
+  log_lacks "start --"
 }
 
 @test "ensure_running with the base image missing creates and starts nothing" {
@@ -518,9 +524,9 @@ ssh_agent=yes
   [ "$status" -ne 0 ]
   [[ "$output" == *"hackinabox-base:latest"* ]]
   [[ "$output" == *"make image"* ]]
-  ! log_has "build"
-  ! log_has "run -d"
-  ! log_has "start --"
+  log_lacks "build"
+  log_lacks "run -d"
+  log_lacks "start --"
 }
 
 # --- docs/near-misses.md #8: the innermost guard is what propagates --------
@@ -553,8 +559,8 @@ ssh_agent=yes
   [[ "$output" == *"docker build failed"* ]]
   [[ "$output" == *"myproj"* ]]
   log_has "build -t hackinabox-myproj:latest"
-  ! log_has "run -d"
-  ! log_has "start --"
+  log_lacks "run -d"
+  log_lacks "start --"
 }
 
 # --- hib_box_stop (5.5) -------------------------------------------------------
@@ -582,7 +588,7 @@ ssh_agent=yes
   run_box_script 'hib_box_stop "myproj"' DOCKER_STUB_INFO_EXIT=1
   [ "$status" -ne 0 ]
   [[ "$output" == *"container runtime is not running"* ]]
-  ! log_has "stop --"
+  log_lacks "stop --"
 }
 
 # --- hib_box_container_state / hib_box_image_created (5.6) -------------------
@@ -661,17 +667,30 @@ zebra" ]
   [ "$status" -eq 0 ]
   log_has "rm -f -- hackinabox-myproj"
   log_has "run -d --name hackinabox-myproj"
-  ! log_has "restart"
+  log_lacks "restart"
 }
 
-@test "rebuild never names the \$HOME volume at all, so it cannot be removed" {
+# The original of this test asserted rebuild "never names the $HOME volume at
+# all, so it cannot be removed". That is the opposite of what box-state
+# requires: session state, history and caches SHALL survive a rebuild, which
+# means the volume must be RE-ATTACHED, which means rebuild must name it --
+# see lib/box.sh:209, `-v "$volume:$home_container"`. The assertion could
+# never fail (a bare `! log_has` is exempt from errexit), so nothing ever
+# reported that the test demanded a violation of the requirement it sat next
+# to. Rewritten to pin the guarantee that was actually intended: rebuild must
+# not DESTROY the volume, and must keep mounting it.
+@test "rebuild re-attaches the \$HOME volume and never removes it" {
   mark_image "hackinabox-base:latest"
   mark_container "hackinabox-myproj"
   write_shape "myproj" 'project="$HOME/proj"'
   run_box_script 'hib_box_rebuild "myproj"'
   [ "$status" -eq 0 ]
-  ! log_has "hackinabox-myproj-home"
-  ! log_has "volume"
+  # Kept, not destroyed: no volume-removal verb reaches docker at all.
+  log_lacks "volume rm"
+  log_lacks "volume prune"
+  # And positively re-attached -- the half the original omitted, and the half
+  # box-state's "state survives rebuild" actually rests on.
+  log_has "hackinabox-myproj-home:"
 }
 
 @test "rebuild on a box with no existing container just creates it (no docker rm attempted)" {
@@ -679,7 +698,7 @@ zebra" ]
   write_shape "myproj" 'project="$HOME/proj"'
   run_box_script 'hib_box_rebuild "myproj"'
   [ "$status" -eq 0 ]
-  ! log_has "rm -f"
+  log_lacks "rm -f"
   log_has "run -d --name hackinabox-myproj"
 }
 
@@ -700,7 +719,7 @@ readonly_mounts=( "$HOME/does-not-exist" )
   run_box_script 'hib_box_rebuild "myproj"'
   [ "$status" -ne 0 ]
   [[ "$output" == *"$scratch_home/does-not-exist"* ]]
-  ! log_has "run -d"
+  log_lacks "run -d"
 }
 
 # The SSH-agent check, unlike the mount check above, stays skipped: whether
@@ -724,7 +743,7 @@ ssh_agent=yes
   [ "$status" -ne 0 ]
   [[ "$output" == *"docker rm failed"* ]]
   [[ "$output" == *"myproj"* ]]
-  ! log_has "run -d"
+  log_lacks "run -d"
 }
 
 # --- hib_box_reset (5.5) -------------------------------------------------------
@@ -744,14 +763,14 @@ ssh_agent=yes
   [[ "$output" == *"hackinabox-myproj-home"* ]]
   log_has "rm -f -- hackinabox-myproj"
   log_has "volume rm -- hackinabox-myproj-home"
-  ! log_has "$scratch_home/proj"
+  log_lacks "$scratch_home/proj"
 }
 
 @test "reset removes the volume even when the box's container was never created" {
   mark_volume "hackinabox-myproj-home"
   run_box_script_stdin "yes" 'hib_box_reset "myproj"'
   [ "$status" -eq 0 ]
-  ! log_has "rm -f"
+  log_lacks "rm -f"
   log_has "volume rm -- hackinabox-myproj-home"
 }
 
@@ -761,8 +780,8 @@ ssh_agent=yes
   run_box_script_stdin "no" 'hib_box_reset "myproj"'
   [ "$status" -ne 0 ]
   [[ "$output" == *"cancelled"* ]]
-  ! log_has "rm -f"
-  ! log_has "volume rm"
+  log_lacks "rm -f"
+  log_lacks "volume rm"
 }
 
 @test "reset with a blank answer (empty line, not 'yes') destroys nothing" {
@@ -771,8 +790,8 @@ ssh_agent=yes
   run_box_script_stdin "" 'hib_box_reset "myproj"'
   [ "$status" -ne 0 ]
   [[ "$output" == *"cancelled"* ]]
-  ! log_has "rm -f"
-  ! log_has "volume rm"
+  log_lacks "rm -f"
+  log_lacks "volume rm"
 }
 
 # Block C review, blocker 2 / near-miss #10: a here-string (`<<<""`, used
@@ -791,8 +810,8 @@ ssh_agent=yes
   run_box_script_closed_stdin 'hib_box_reset "myproj"'
   [ "$status" -ne 0 ]
   [[ "$output" == *"cancelled"* ]]
-  ! log_has "rm -f"
-  ! log_has "volume rm"
+  log_lacks "rm -f"
+  log_lacks "volume rm"
 }
 
 @test "reset dies naming the box when docker volume rm fails" {

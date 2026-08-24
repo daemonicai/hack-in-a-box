@@ -125,6 +125,12 @@ write_shape() {
 
 mark_container() { touch "$docker_state/containers/$1"; }
 log_has() { grep -qF -- "$1" "$docker_log"; }
+# The negation must live INSIDE this helper. A bare `! cmd` is on POSIX's
+# errexit exemption list (alongside `if`/`while` conditions and non-final
+# `&&`/`||` elements), so `! log_has x` cannot fail a test whatever log_has
+# returns. 48 assertions across three suites were written that way and
+# asserted nothing. Forced: see test/negation.bats.
+log_lacks() { ! grep -qF -- "$1" "$docker_log"; }
 
 run_session_script() {
   local script=$1
@@ -266,7 +272,7 @@ hib_session_argv "myproj"' DOCKER_STUB_PATH_EXIT=1
   [ "$status" -ne 0 ]
   [[ "$output" == *"myproj"* ]]
   [[ "$output" == *"hackinabox myproj"* ]]
-  ! log_has "start --"
+  log_lacks "start --"
 }
 
 @test "shell starts (never creates) an existing box's container" {
@@ -275,8 +281,8 @@ hib_session_argv "myproj"' DOCKER_STUB_PATH_EXIT=1
   run_session_script 'hib_shell_argv "myproj"'
   [ "$status" -eq 0 ]
   log_has "start -- hackinabox-myproj"
-  ! log_has "run -d"
-  ! log_has "run --"
+  log_lacks "run -d"
+  log_lacks "run --"
 }
 
 @test "shell assembles docker exec -it, the resolved PATH, -w, and plain interactive bash (no flag) at the container" {
