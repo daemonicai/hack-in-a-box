@@ -199,6 +199,12 @@ mark_container() {
 mark_stopped_container() { touch "$docker_state/containers/$1"; }
 mark_volume() { touch "$docker_state/volumes/$1"; }
 log_has() { grep -qF -- "$1" "$docker_log"; }
+# The negation must live INSIDE this helper. A bare `! cmd` is on POSIX's
+# errexit exemption list (alongside `if`/`while` conditions and non-final
+# `&&`/`||` elements), so `! log_has x` cannot fail a test whatever log_has
+# returns. 48 assertions across three suites were written that way and
+# asserted nothing. Forced: see test/negation.bats.
+log_lacks() { ! grep -qF -- "$1" "$docker_log"; }
 
 @test "hackinabox exists and is executable" {
   [ -f "$entry" ]
@@ -547,7 +553,7 @@ readonly_mounts=( "$HOME/does-not-exist" )
   run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" mybox
   [ "$status" -eq 0 ]
   log_has "start -- hackinabox-mybox"
-  ! log_has "run -d"
+  log_lacks "run -d"
   log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -w $scratch_home/proj -- hackinabox-mybox claude"
 }
 
@@ -566,7 +572,7 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -ne 0 ]
   [[ "$output" == *"uid 0"* ]]
   [[ "$output" == *"root"* ]]
-  ! log_has "claude --dangerously-skip-permissions"
+  log_lacks "claude --dangerously-skip-permissions"
 }
 
 # --- hackinabox shell: 5.4, and the 9.3 start-not-create decision -----------
@@ -577,7 +583,7 @@ readonly_mounts=( "$HOME/does-not-exist" )
   run env HOME="$scratch_home" PATH="$stub_bin:$PATH" "$entry" shell mybox
   [ "$status" -eq 0 ]
   log_has "start -- hackinabox-mybox"
-  ! log_has "run -d"
+  log_lacks "run -d"
   log_has "exec -it -e PATH=/usr/local/bin:/usr/bin:/bin -w $scratch_home/proj -- hackinabox-mybox bash"
 }
 
@@ -587,8 +593,8 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -ne 0 ]
   [[ "$output" == *"mybox"* ]]
   [[ "$output" == *"hackinabox mybox"* ]]
-  ! log_has "run -d"
-  ! log_has "start --"
+  log_lacks "run -d"
+  log_lacks "start --"
 }
 
 # --- hackinabox stop/rebuild/reset (5.5) ------------------------------------
@@ -609,8 +615,8 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -eq 0 ]
   log_has "rm -f -- hackinabox-mybox"
   log_has "run -d --name hackinabox-mybox"
-  ! log_has "restart"
-  ! log_has "volume"
+  log_lacks "restart"
+  log_lacks "volume"
 }
 
 @test "hackinabox reset, confirmed, destroys the container and volume end to end, never the project directory" {
@@ -621,7 +627,7 @@ readonly_mounts=( "$HOME/does-not-exist" )
   [ "$status" -eq 0 ]
   log_has "rm -f -- hackinabox-mybox"
   log_has "volume rm -- hackinabox-mybox-home"
-  ! log_has "$scratch_home/proj"
+  log_lacks "$scratch_home/proj"
   [ -d "$scratch_home/proj" ]
 }
 
@@ -632,8 +638,8 @@ readonly_mounts=( "$HOME/does-not-exist" )
   run bash -c "echo no | env HOME='$scratch_home' PATH='$stub_bin:$PATH' '$entry' reset mybox"
   [ "$status" -ne 0 ]
   [[ "$output" == *"cancelled"* ]]
-  ! log_has "rm -f"
-  ! log_has "volume rm"
+  log_lacks "rm -f"
+  log_lacks "volume rm"
 }
 
 # --- hackinabox list (5.6) ---------------------------------------------------
